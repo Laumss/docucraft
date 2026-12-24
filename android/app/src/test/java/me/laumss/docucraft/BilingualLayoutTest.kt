@@ -20,7 +20,30 @@ class BilingualLayoutTest : ConversionPanelFixture() {
     private fun tab(key: String) {
         root.tap(Strings.t(key))
         drain(getField(getField<WorkQueue>(panel, "selection"), "executor"))
+        if (getField<Boolean>(root, "pending")) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(450, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
         layout()
+    }
+
+    @Test fun webTranslatorIsReadyWithoutAPhone() {
+        open("txt")
+        tab("tab_bilingual")
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        main.idle()
+        val ping = org.robolectric.Shadows.shadowOf(app).broadcastIntents.last {
+            it.action == "me.laumss.notipal.TRANSLATE_REQUEST" && it.getStringExtra("kind") == "ping"
+        }
+        app.sendBroadcast(android.content.Intent("me.laumss.notipal.TRANSLATE_RESULT")
+            .setPackage(app.packageName)
+            .putExtra("caller", "docucraft").putExtra("id", ping.getStringExtra("id"))
+            .putExtra("ok", true).putExtra("phone", false).putExtra("serial", false)
+            .putExtra("model", "deepseek-flash"))
+        main.idle()
+        layout()
+        assertTrue(Strings.t("bi_notipal_ready", "deepseek-flash") in texts())
     }
 
     private fun checkColumns(width: Int, height: Int) {

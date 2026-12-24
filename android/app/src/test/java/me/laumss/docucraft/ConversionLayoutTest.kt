@@ -356,6 +356,10 @@ class ConversionLayoutTest : ConversionPanelFixture() {
     private fun tab(key: String) {
         root.tap(Strings.t(key))
         drain(getField(getField<WorkQueue>(panel, "selection"), "executor"))
+        if (getField<Boolean>(root, "pending")) {
+            shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(450, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
         layout()
     }
 
