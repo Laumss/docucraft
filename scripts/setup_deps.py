@@ -130,7 +130,7 @@ def build_mingw(src, dest, version):
     subprocess.run(["cmake", "-S", src, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
                     "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                     "-DCMAKE_C_COMPILER=gcc", "-DCMAKE_CXX_COMPILER=g++", f"-DCMAKE_INSTALL_PREFIX={dest}",
-                    f"-DNCNN_VERSION_STRING={version}", "-DNCNN_VULKAN=OFF", "-DNCNN_SHARED_LIB=OFF",
+                    f"-DNCNN_VERSION={version}", "-DNCNN_VULKAN=OFF", "-DNCNN_SHARED_LIB=OFF",
                     "-DNCNN_BUILD_TOOLS=OFF", "-DNCNN_BUILD_EXAMPLES=OFF", "-DNCNN_BUILD_BENCHMARK=OFF"],
                    check=True)
     subprocess.run(["cmake", "--build", build, "--target", "install", "-j", os.getenv("JOBS", "4")], check=True)
