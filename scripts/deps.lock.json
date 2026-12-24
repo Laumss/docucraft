@@ -1,0 +1,66 @@
+{
+  "mupdf": {
+    "url": "https://mupdf.com/downloads/archive/mupdf-1.24.10-source.tar.gz",
+    "mirror": "https://mirror.metanet.ch/BLFS/conglomeration/mupdf/mupdf-1.24.10-source.tar.gz",
+    "sha256": "939285b5f97caf770fd46cbe7e6cc3a695ab19bb5bfaf5712904549cef390b7b",
+    "checksum_source": "https://github.com/Homebrew/homebrew-core/blob/234fcc913e5353617b0791a183c08ae6cf55f59e/Formula/m/mupdf.rb",
+    "patches": {
+      "0001-html-css-float.patch": "03d03fcbde325b4ef3cb2db8dc3bb3d678b569898cfa82df9eb6a5c9881b0d17",
+      "0002-html-widow-orphan-balance.patch": "2cac3caf80c8115246b351a1323e6a9492d1928c8e73d773f1999f7856290527",
+      "0003-html-standalone-image-pages.patch": "0f51367b979e4dd55318e801b4045877ef97ab6985eb5b8549fda8104dcdc832",
+      "0004-html-small-standalone-images.patch": "f68746e4db37d35e9bbb7515a8bd583c09bedd8f624adc13b2f7e15a45fdca1e",
+      "0005-epub-nav-toc.patch": "3a65a70de411e7ab089f563dd9791d01e0f6cfc85f8f02edda311c34cd7b3460"
+    },
+    "patched": {
+      "source/html/css-apply.c": "ba404dd32307a7c0ac36eaec2d60a312ef4e5100a2fc2dd87d7110d499d46771",
+      "source/html/css-parse.c": "c7de0c96382ffc64f9d205e13fecf32b568b34b6d2c972b58854ab976326fe14",
+      "source/html/epub-doc.c": "e6b80446fa9f83ac9e0a6f3efa231e0973b810ea8848e094c9377d6dd49a2f29",
+      "source/html/html-imp.h": "abe5495ad158e2d01c2e8faae863a3b5e039d82e2e40c317178da8f9450ca525",
+      "source/html/html-layout.c": "b3688322881f3528371f98f69e5cb6a1ec6b0394bff962884e27932212bf8e3d",
+      "source/html/html-parse.c": "7c8b2cfbd408d8d3b9bacd23bc23df0528083b210a78bb46a31ac7e843bf4777"
+    },
+    "local_libraries": {
+      "arm64-v8a": {
+        "libmupdf.a": "aeda23498713fda330c522b2c715ed4b1140e76272556c29c4d24cedf8b01bc6",
+        "libmupdf-third.a": "a9e56ab5c6609547f65cd445c11a5419d6afe7b27b13f6fb1d2c3bab6413b3fc"
+      },
+      "linux-x86_64": {
+        "libmupdf.a": "bace999726865331b63a21874c04fba053263daf13007c0a1c58de1df87ec532",
+        "libmupdf-third.a": "f0597b23d4e2d9666aff8f9025eb0aad0ff4d967c95ee4afa0ce5858d9e7e179"
+      },
+      "x86_64": {
+        "libmupdf.a": "ebdc9ff8f8b35dd2360f59093cc09cc9c6afb704c485c77e39edbac95fea2712",
+        "libmupdf-third.a": "a982c4cb66bf121ac0b5519f4736d0749ca7d13f49c281ad0f11ebad205b383c"
+      }
+    }
+  },
+  "ncnn": {
+    "base": "https://github.com/Tencent/ncnn/releases/download/20261020",
+    "version": "20261020",
+    "archives": {
+      "arm64-v8a": {
+        "file": "ncnn-20261020-android.zip",
+        "sha256": "62a9edb493ceb42a5c9cbf2d3a79b3f44bff06c625134ffb64d183dcc42c25fc"
+      },
+      "linux-x86_64": {
+        "file": "ncnn-20261020-ubuntu-2204-shared.zip",
+        "sha256": "d3152bf1bc0003b41f7cc8f50636df4fa28c87e63afaa21122e5f4bf759f50ca"
+      },
+      "mingw-x86_64": {
+        "file": "ncnn-20261020-full-source.zip",
+        "sha256": "699d9acc67489eee0993a551ca1ebc247bbf0f4e33babe1dec810e6a9a52b988"
+      }
+    },
+    "local_android_library": "a338bb84487bc2d4b47f65f00736e890efa22aebaf50ce72e42799fa61951c40"
+  },
+  "ppocr": {
+    "base": "https://raw.githubusercontent.com/nihui/ncnn-android-ppocrv5/458269b48a434a4301070f83f7ce90e8fd11180f/app/src/main",
+    "files": {
+      "assets/PP_OCRv5_mobile_det.ncnn.bin": "857a96bc963725105b78a178dfcc3c0c3db1a7b9eef32244367b2cb105ccf60b",
+      "assets/PP_OCRv5_mobile_det.ncnn.param": "358f459680ae0e7a73e477469e529ce116f68c629019ec7a0b6457d2d9117934",
+      "assets/PP_OCRv5_mobile_rec.ncnn.bin": "49d9907a55ba20fa6637f9f788f66ab00793bc8ce57a733a09dbe86b9a2e3db0",
+      "assets/PP_OCRv5_mobile_rec.ncnn.param": "f52a6586ac3338d8c350db0c9f3c55ff2ecd3763327f9bc7f0efc091f8a63e74",
+      "jni/ppocrv5_dict.h": "bb7397a57300fccbf86cf527ad199b12a0a2e3ccec8afc636af2f9ee695bbd11"
+    }
+  }
+}

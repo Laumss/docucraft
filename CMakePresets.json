@@ -1,0 +1,27 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "base", "hidden": true, "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
+        "DOCUCRAFT_BUILD_CLI": "ON",
+        "DOCUCRAFT_DOCX": "ON",
+        "DOCUCRAFT_MOBI": "ON"
+      }
+    },
+    {"name": "linux-cli", "inherits": "base"},
+    {"name": "linux-tests", "inherits": "base", "cacheVariables": {"DOCUCRAFT_BUILD_TESTS": "ON"}},
+    {"name": "windows-mingw-gui", "inherits": "base", "cacheVariables": {"DOCUCRAFT_BUILD_GUI": "ON"}}
+  ],
+  "buildPresets": [
+    {"name": "linux-cli", "configurePreset": "linux-cli"},
+    {"name": "linux-tests", "configurePreset": "linux-tests"},
+    {"name": "windows-mingw-gui", "configurePreset": "windows-mingw-gui"}
+  ],
+  "testPresets": [
+    {"name": "linux-tests", "configurePreset": "linux-tests", "execution": {"noTestsAction": "error"}}
+  ]
+}

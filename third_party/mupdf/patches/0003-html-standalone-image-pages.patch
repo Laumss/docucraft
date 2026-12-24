@@ -1,0 +1,231 @@
+--- a/source/html/html-imp.h
++++ b/source/html/html-imp.h
+@@ -487,6 +487,9 @@ struct fz_html_flow_s
+ 	/* Whether this node is currently taken as a line break */
+ 	unsigned int breaks_line : 1;
+ 
++	/* Hardcopy EPUB policy: a standalone image owns one content page. */
++	unsigned int full_page_image : 1;
++
+ 	/* Whether this word node can be split or consists of a single glyph cluster */
+ 	unsigned int atomic : 1;
+ 
+--- a/source/html/html-parse.c
++++ b/source/html/html-parse.c
+@@ -268,6 +268,7 @@ static fz_html_flow *add_flow(fz_context *ctx, fz_pool *pool, fz_html_box *top,
+ 	flow->bidi_level = 0;
+ 	flow->markup_lang = 0;
+ 	flow->breaks_line = 0;
++	flow->full_page_image = 0;
+ 	flow->box = inline_box;
+ 	(*top->s.build.flow_tail) = flow;
+ 	top->s.build.flow_tail = &flow->next;
+@@ -306,11 +307,14 @@ static void add_flow_word(fz_context *ctx, fz_pool *pool, fz_html_box *top, fz_
+ 	flow->markup_lang = lang;
+ }
+ 
+-static void add_flow_image(fz_context *ctx, fz_pool *pool, fz_html_box *top, fz_html_box *inline_box, fz_image *img)
++static void add_flow_image(fz_context *ctx, fz_pool *pool, fz_html_box *top, fz_html_box *inline_box, fz_image *img, int full_page)
+ {
+ 	fz_html_flow *flow = add_flow(ctx, pool, top, inline_box, FLOW_IMAGE, 0);
+ 	if (flow)
++	{
+ 		flow->content.image = fz_keep_image(ctx, img);
++		flow->full_page_image = full_page;
++	}
+ }
+ 
+ static void add_flow_anchor(fz_context *ctx, fz_pool *pool, fz_html_box *top, fz_html_box *inline_box)
+@@ -581,7 +585,7 @@ static fz_image *load_svg_image(fz_context *ctx, fz_archive *zip, const char *ba
+ 	return img;
+ }
+ 
+-static void generate_image(fz_context *ctx, fz_html_box *box, fz_image *img, struct genstate *g)
++static void generate_image(fz_context *ctx, fz_html_box *box, fz_image *img, struct genstate *g, int full_page)
+ {
+ 	fz_html_box *flow;
+ 	fz_pool *pool = g->pool;
+@@ -599,9 +603,11 @@ static void generate_image(fz_context *ctx, fz_html_box *box, fz_image *img, str
+ 	{
+ 		fz_try(ctx)
+ 		{
+-			add_flow_sbreak(ctx, pool, flow, box);
+-			add_flow_image(ctx, pool, flow, box, img);
+-			add_flow_sbreak(ctx, pool, flow, box);
++			if (!full_page)
++				add_flow_sbreak(ctx, pool, flow, box);
++			add_flow_image(ctx, pool, flow, box, img, full_page);
++			if (!full_page)
++				add_flow_sbreak(ctx, pool, flow, box);
+ 		}
+ 		fz_always(ctx)
+ 		{
+@@ -939,10 +945,74 @@ static fz_html_box *gen2_table_cell(fz_context *ctx, struct genstate *g, fz_html
+ 	return this_box;
+ }
+ 
++static int hardcopy_block_tag(const char *tag)
++{
++	static const char *tags[] = {
++		"address", "article", "aside", "blockquote", "body", "caption",
++		"dd", "div", "dl", "dt", "figcaption", "figure", "footer",
++		"form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
++		"hr", "html", "li", "main", "nav", "ol", "p", "pre",
++		"section", "table", "tbody", "td", "tfoot", "th", "thead",
++		"tr", "ul"
++	};
++	size_t i;
++	if (!tag)
++		return 0;
++	for (i = 0; i < sizeof(tags) / sizeof(tags[0]); ++i)
++		if (!strcmp(tag, tags[i]))
++			return 1;
++	return 0;
++}
++
++static int hardcopy_node_has_text(fz_xml *node)
++{
++	fz_xml *child;
++	const char *text = fz_xml_text(node);
++	if (text && !is_all_white(text))
++		return 1;
++	for (child = fz_xml_down(node); child; child = fz_xml_next(child))
++		if (hardcopy_node_has_text(child))
++			return 1;
++	return 0;
++}
++
++/* Follow transparent inline wrappers until the containing block. Text beside
++ * the image makes it an inline illustration; standalone image branches get a
++ * dedicated content page. */
++static int hardcopy_image_is_inline(fz_xml *node, const fz_css_style *style)
++{
++	fz_xml *current = node;
++	if (style->css_float != FLOAT_NONE)
++		return 1;
++	while (current)
++	{
++		fz_xml *parent = fz_xml_up(current);
++		fz_xml *sibling;
++		if (!parent)
++			break;
++		for (sibling = fz_xml_down(parent); sibling; sibling = fz_xml_next(sibling))
++		{
++			const char *tag;
++			if (sibling == current)
++				continue;
++			tag = fz_xml_tag(sibling);
++			if (tag && hardcopy_block_tag(tag))
++				continue;
++			if (hardcopy_node_has_text(sibling))
++				return 1;
++		}
++		if (hardcopy_block_tag(fz_xml_tag(parent)))
++			break;
++		current = parent;
++	}
++	return 0;
++}
++
+ static void gen2_image_common(fz_context *ctx, struct genstate *g, fz_html_box *root_box, fz_xml *node, fz_image *img, int display, fz_css_style *style)
+ {
+ 	fz_html_box *img_block_box;
+ 	fz_html_box *img_inline_box;
++	int full_page = !hardcopy_image_is_inline(node, style);
+ 
+ 	if (display == DIS_INLINE || display == DIS_INLINE_BLOCK)
+ 	{
+@@ -949,7 +1012,7 @@ static void gen2_image_common(fz_context *ctx, struct genstate *g, fz_html_box *r
+ 		root_box = find_inline_context(ctx, g, root_box);
+ 		img_inline_box = new_box(ctx, g, node, BOX_INLINE, style);
+ 		append_box(ctx, root_box, img_inline_box);
+-		generate_image(ctx, img_inline_box, img, g);
++		generate_image(ctx, img_inline_box, img, g, full_page);
+ 	}
+ 	else
+ 	{
+@@ -960,7 +1023,7 @@ static void gen2_image_common(fz_context *ctx, struct genstate *g, fz_html_box *r
+ 		root_box = find_inline_context(ctx, g, img_block_box);
+ 		img_inline_box = new_box(ctx, g, NULL, BOX_INLINE, style);
+ 		append_box(ctx, root_box, img_inline_box);
+-		generate_image(ctx, img_inline_box, img, g);
++		generate_image(ctx, img_inline_box, img, g, full_page);
+ 	}
+ }
+ 
+--- a/source/html/html-layout.c
++++ b/source/html/html-layout.c
+@@ -950,11 +950,22 @@ static void layout_flow(fz_context *ctx, layout_data *ld, fz_html_box *box, fz_ht
+ 			if (node->box->style->width.unit != N_AUTO && node->box->style->height.unit == N_AUTO)
+ 				node->h = (aspect == 0) ? 0 : (node->w / aspect);
+ 
+-			/* Shrink image to fit on one page if needed */
+-			if (max_w > 0 && node->w > max_w)
+-				xs = max_w / node->w;
+-			if (max_h > 0 && node->h > max_h)
+-				ys = max_h / node->h;
++			/* Standalone plates use the full content box. Inline images retain
++			 * their intrinsic size and are reduced when required. */
++			if (node->full_page_image)
++			{
++				if (max_w > 0 && node->w > 0)
++					xs = max_w / node->w;
++				if (max_h > 0 && node->h > 0)
++					ys = max_h / node->h;
++			}
++			else
++			{
++				if (max_w > 0 && node->w > max_w)
++					xs = max_w / node->w;
++				if (max_h > 0 && node->h > max_h)
++					ys = max_h / node->h;
++			}
+ 			s = fz_min(xs, ys);
+ 			node->w = node->w * s;
+ 			node->h = node->h * s;
+@@ -990,6 +1003,45 @@ static void layout_flow(fz_context *ctx, layout_data *ld, fz_html_box *box, fz_ht
+ 	/* Now collate the measured nodes into a line. */
+ 	while (node)
+ 	{
++		if (!restart && node->type == FLOW_IMAGE && node->full_page_image)
++		{
++			float used, page_start, y;
++			if (line != node)
++			{
++				int line_align = (align == TA_JUSTIFY) ? TA_LEFT : align;
++				if (flush_balanced_flow_line(ctx, box, ld, line_limit, line_w,
++					line_align, indent, line, node, 0, NULL, &page_balance))
++					return;
++			}
++
++			used = ld->page_h > 0
++				? fmodf(box->s.layout.b - ld->page_top, ld->page_h) : 0;
++			if (used < 0)
++				used += ld->page_h;
++			page_start = box->s.layout.b;
++			if (ld->page_h > 0 && used > 0.01f && ld->page_h - used > 0.01f)
++				page_start += ld->page_h - used;
++			y = page_start + fz_max(0, (ld->page_h - node->h) * 0.5f);
++			box->s.layout.b = y;
++			layout_line(ctx, 0, line_limit, node->w, TA_CENTER,
++				node, node->next, box, node->h, node->h);
++			box->s.layout.b = ld->page_h > 0 ? page_start + ld->page_h : y + node->h;
++
++			node = node->next;
++			line = node;
++			line_w = 0;
++			candidate = NULL;
++			candidate_w = 0;
++			desperate = NULL;
++			desperate_w = 0;
++			indent = 0;
++			set_flow_float_region(ld, box, top, line_h_guess);
++			line_limit = box->s.layout.w;
++			page_balance.recent_count = 0;
++			page_balance.page = -1;
++			page_balance.lines_on_page = 0;
++			continue;
++		}
+ 
+ 		switch (node->type)
+ 		{

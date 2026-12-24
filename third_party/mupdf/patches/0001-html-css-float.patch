@@ -1,0 +1,332 @@
+--- a/source/html/html-imp.h
++++ b/source/html/html-imp.h
+@@ -178,6 +178,9 @@
+ 	PRO_WHITE_SPACE,
+ 	PRO_WIDOWS,
+ 	PRO_WIDTH,
++	/* hardcopy: Upstream MuPDF does not recognize CSS float. Match it by name
++	 * in css-parse.c so rebuilding does not require gperf. */
++	PRO_FLOAT,
+ 	PRO_WORD_SPACING,
+ 
+ 	/* Number of real properties. */
+@@ -212,6 +215,7 @@
+ enum { V_VISIBLE, V_HIDDEN, V_COLLAPSE };
+ enum { PB_AUTO, PB_ALWAYS, PB_AVOID, PB_LEFT, PB_RIGHT };
+ enum { TD_NONE, TD_UNDERLINE, TD_LINE_THROUGH };
++enum { FLOAT_NONE, FLOAT_LEFT, FLOAT_RIGHT };
+ 
+ enum {
+ 	WS_COLLAPSE = 1,
+@@ -277,9 +281,11 @@
+ 	unsigned int small_caps : 1;
+ 	unsigned int text_decoration: 2;
+ 	unsigned int overflow_wrap : 1;
+-	/* Ensure the extra bits in the bitfield are copied
+-	 * on structure copies. */
+-	unsigned int blank : 3;
++	/* hardcopy: consume two of the three spare bits without changing the
++	 * structure size. */
++	unsigned int css_float : 2;
++	/* Ensure the extra bit in the bitfield is copied on structure copies. */
++	unsigned int blank : 1;
+ 	fz_css_number line_height;
+ 	fz_css_number leading;
+ 	fz_css_color background_color;
+--- a/source/html/css-parse.c
++++ b/source/html/css-parse.c
+@@ -189,10 +189,16 @@
+ static fz_css_property *fz_new_css_property(fz_context *ctx, fz_pool *pool, const char *name, fz_css_value *value, int spec)
+ {
+ 	struct css_property_info *info = css_property_lookup(name, strlen(name));
+-	if (info)
++	int key = info ? info->key : -1;
++
++	/* hardcopy: float is absent from the generated gperf table in MuPDF 1.24. */
++	if (!strcmp(name, "float"))
++		key = PRO_FLOAT;
++
++	if (key >= 0)
+ 	{
+ 		fz_css_property *prop = fz_pool_alloc(ctx, pool, sizeof *prop);
+-		prop->name = info->key;
++		prop->name = key;
+ 		prop->value = value;
+ 		prop->spec = spec;
+ 		prop->important = 0;
+@@ -1087,6 +1093,8 @@
+ {
+ 	const char *name = "unknown";
+ 	size_t i;
++	if (key == PRO_FLOAT)
++		return "float";
+ 	for (i = 0; i < nelem(css_property_list); ++i)
+ 		if (*css_property_list[i].name && css_property_list[i].key == key)
+ 			name = css_property_list[i].name;
+--- a/source/html/css-apply.c
++++ b/source/html/css-apply.c
+@@ -1360,6 +1360,14 @@
+ 		else style->overflow_wrap = OVERFLOW_WRAP_NORMAL;
+ 	}
+ 
++	value = value_from_property(match, PRO_FLOAT);
++	if (value)
++	{
++		if (!strcmp(value->data, "left")) style->css_float = FLOAT_LEFT;
++		else if (!strcmp(value->data, "right")) style->css_float = FLOAT_RIGHT;
++		else style->css_float = FLOAT_NONE;
++	}
++
+ 	style->line_height = number_from_property(match, PRO_LINE_HEIGHT, 1.2f, N_SCALE);
+ 	style->leading = number_from_property(match, PRO_LEADING, 0, N_UNDEFINED);
+ 
+--- a/source/html/html-layout.c
++++ b/source/html/html-layout.c
+@@ -519,13 +519,97 @@
+ 
+ typedef struct
+ {
++	fz_html_box *owner;
++	float x0, x1, y0, y1;
++	int side;
++} layout_float;
++
++typedef struct
++{
+ 	fz_pool *pool;
+ 	float page_top;
+ 	float page_h;
+ 	hb_buffer_t *hb_buf;
+ 	fz_html_restarter *restart;
++	layout_float *floats;
++	int float_count;
++	int float_cap;
+ } layout_data;
+ 
++static void add_layout_float(fz_context *ctx, layout_data *ld, fz_html_box *owner,
++	float x0, float x1, float y0, float y1, int side)
++{
++	layout_float *f;
++	if (ld->float_count == ld->float_cap)
++	{
++		int new_cap = ld->float_cap ? ld->float_cap * 2 : 8;
++		ld->floats = fz_realloc_array(ctx, ld->floats, new_cap, layout_float);
++		ld->float_cap = new_cap;
++	}
++	f = &ld->floats[ld->float_count++];
++	f->owner = owner;
++	f->x0 = x0;
++	f->x1 = x1;
++	f->y0 = y0;
++	f->y1 = y1;
++	f->side = side;
++}
++
++static int box_is_within(fz_html_box *box, fz_html_box *ancestor)
++{
++	while (box)
++	{
++		if (box == ancestor)
++			return 1;
++		box = box->up;
++	}
++	return 0;
++}
++
++static float layout_float_region(layout_data *ld, fz_html_box *box, float y, float h,
++	float *xp, float *wp)
++{
++	float left = box->s.layout.x;
++	float right = left + box->s.layout.w;
++	float next_bottom = 0;
++	int i;
++
++	for (i = 0; i < ld->float_count; ++i)
++	{
++		layout_float *f = &ld->floats[i];
++		/* A float excludes line boxes in later descendant blocks of its
++		 * containing block, not just flows that are direct children. */
++		if (!box_is_within(box, f->owner) || y >= f->y1 || y + h <= f->y0)
++			continue;
++		if (f->x1 <= left || f->x0 >= right)
++			continue;
++		if (f->side == FLOAT_LEFT)
++			left = fz_max(left, f->x1);
++		else if (f->side == FLOAT_RIGHT)
++			right = fz_min(right, f->x0);
++		if (next_bottom == 0 || f->y1 < next_bottom)
++			next_bottom = f->y1;
++	}
++
++	*xp = left;
++	*wp = fz_max(0, right - left);
++	return next_bottom;
++}
++
++static void set_flow_float_region(layout_data *ld, fz_html_box *box, fz_html_box *top, float line_h)
++{
++	float next_bottom;
++	do
++	{
++		next_bottom = layout_float_region(ld, top, box->s.layout.b, line_h,
++			&box->s.layout.x, &box->s.layout.w);
++		if (box->s.layout.w >= top->s.layout.em || next_bottom <= box->s.layout.b)
++			break;
++		box->s.layout.b = next_bottom;
++	}
++	while (1);
++}
++
+ static int flush_line(fz_context *ctx, fz_html_box *box, layout_data *ld, float page_w, float line_w, int align, float indent, fz_html_flow *a, fz_html_flow *b, fz_html_restarter *restart)
+ {
+ 	float avail, line_h, baseline;
+@@ -628,6 +712,7 @@
+ 	fz_html_flow *node, *line, *candidate, *desperate;
+ 	fz_html_flow *start_flow = NULL;
+ 	float line_w, candidate_w, desperate_w, indent;
++	float line_limit, line_h_guess;
+ 	int align;
+ 	fz_html_restarter *restart = ld->restart;
+ 
+@@ -648,6 +733,9 @@
+ 	box->s.layout.y = top->s.layout.b;
+ 	box->s.layout.w = top->s.layout.w;
+ 	box->s.layout.b = box->s.layout.y;
++	line_h_guess = fz_from_css_number_scale(top->style->line_height, em);
++	if (line_h_guess <= 0)
++		line_h_guess = em;
+ 
+ 	if (restart && restart->start)
+ 	{
+@@ -753,6 +841,9 @@
+ 		}
+ 	}
+ 
++	set_flow_float_region(ld, box, top, line_h_guess);
++	line_limit = box->s.layout.w;
++
+ 	node = box->u.flow.head;
+ 	if (start_flow)
+ 	{
+@@ -783,7 +874,7 @@
+ 
+ 		case FLOW_WORD:
+ 			/* Allow desperate breaking in middle of word if overflow-wrap: break-word. */
+-			if (line_w + node->w > box->s.layout.w && !candidate)
++			if (line_w + node->w > line_limit && !candidate)
+ 			{
+ 				if (!node->atomic && node->box->style->overflow_wrap == OVERFLOW_WRAP_BREAK_WORD)
+ 				{
+@@ -823,7 +914,7 @@
+ 		/* If we see a hard break...
+ 		 * or the line doesn't fit, and we have a candidate breakpoint...
+ 		 * then we can flush the line so far. */
+-		if (node->type == FLOW_BREAK || (line_w > box->s.layout.w && (candidate || desperate)))
++		if (node->type == FLOW_BREAK || (line_w > line_limit && (candidate || desperate)))
+ 		{
+ 			int line_align = align;
+ 			fz_html_flow *break_at;
+@@ -843,7 +934,7 @@
+ 				break_w = desperate_w;
+ 			}
+ 
+-			if (flush_line(ctx, box, ld, box->s.layout.w, break_w, line_align, indent, line, break_at, restart))
++			if (flush_line(ctx, box, ld, line_limit, break_w, line_align, indent, line, break_at, restart))
+ 				return;
+ 
+ 			line = break_at;
+@@ -854,8 +945,10 @@
+ 			desperate_w = 0;
+ 			indent = 0;
+ 			line_w = 0;
++			set_flow_float_region(ld, box, top, line_h_guess);
++			line_limit = box->s.layout.w;
+ 		}
+-		else if (restart && (restart->flags & FZ_HTML_RESTARTER_FLAGS_NO_OVERFLOW) && line_w > box->s.layout.w)
++		else if (restart && (restart->flags & FZ_HTML_RESTARTER_FLAGS_NO_OVERFLOW) && line_w > line_limit)
+ 		{
+ 			/* We are in 'no-overflow' mode, and the line doesn't fit.
+ 			 * This means our first box is too wide to ever fit in a box of this width. */
+@@ -875,7 +968,7 @@
+ 	if (line)
+ 	{
+ 		int line_align = (align == TA_JUSTIFY) ? TA_LEFT : align;
+-		flush_line(ctx, box, ld, box->s.layout.w, line_w, line_align, indent, line, NULL, restart);
++		flush_line(ctx, box, ld, line_limit, line_w, line_align, indent, line, NULL, restart);
+ 	}
+ }
+ 
+@@ -1343,6 +1436,7 @@
+ 	float *border = box->u.block.border;
+ 	float *padding = box->u.block.padding;
+ 	float auto_w;
++	int float_base = ld->float_count;
+ 	int eop = 0;
+ 
+ 	assert(fz_html_box_has_boxes(box));
+@@ -1400,8 +1494,11 @@
+ 
+ 	/* Finalize position and width. */
+ 	auto_w = top->s.layout.w - (margin[L] + margin[R] + border[L] + border[R] + padding[L] + padding[R]);
+-	box->s.layout.x = top->s.layout.x + margin[L] + border[L] + padding[L];
+ 	box->s.layout.w = fz_from_css_number(box->style->width, em, auto_w, auto_w);
++	if (style->css_float == FLOAT_RIGHT)
++		box->s.layout.x = top->s.layout.x + top->s.layout.w - margin[R] - border[R] - padding[R] - box->s.layout.w;
++	else
++		box->s.layout.x = top->s.layout.x + margin[L] + border[L] + padding[L];
+ 
+ 	/* Start with our content being zero height. */
+ 	box->s.layout.b = box->s.layout.y;
+@@ -1424,15 +1521,23 @@
+ 
+ 		if (child->type == BOX_BLOCK || child->type == BOX_TABLE)
+ 		{
++			int floated = child->type == BOX_BLOCK && child->style->css_float != FLOAT_NONE && !restart;
+ 			assert(fz_html_box_has_boxes(child));
+ 			if (child->type == BOX_BLOCK)
+ 				layout_block(ctx, ld, child, box);
+ 			else
+ 				layout_table(ctx, ld, child, box);
+ 
+-			/* Unless we're still skipping, the base of our box must now be at least as
+-			 * far down as the child, plus the childs spacing. */
+-			if (!restart || restart->start == NULL)
++			if (floated)
++			{
++				float x0 = child->s.layout.x - child->u.block.padding[L] - child->u.block.border[L] - child->u.block.margin[L];
++				float x1 = child->s.layout.x + child->s.layout.w + child->u.block.padding[R] + child->u.block.border[R] + child->u.block.margin[R];
++				float y0 = child->s.layout.y - child->u.block.padding[T] - child->u.block.border[T] - child->u.block.margin[T];
++				float y1 = child->s.layout.b + child->u.block.padding[B] + child->u.block.border[B] + child->u.block.margin[B];
++				add_layout_float(ctx, ld, box, x0, x1, y0, y1, child->style->css_float);
++			}
++			/* Floats are removed from normal flow; ordinary blocks advance it. */
++			else if (!restart || restart->start == NULL)
+ 			{
+ 				box->s.layout.b = advance_for_spacing(ctx, ld,
+ 					child->s.layout.b,
+@@ -1465,6 +1570,17 @@
+ 	if (restart && (restart->start != NULL || restart->end != NULL))
+ 		return;
+ 
++	/* Keep floats active for following siblings in this containing block, then
++	 * make the pragmatic EPUB choice of expanding the block to contain them. */
++	if (!restart)
++	{
++		int i;
++		for (i = float_base; i < ld->float_count; ++i)
++			if (ld->floats[i].owner == box && ld->floats[i].y1 > box->s.layout.b)
++				box->s.layout.b = ld->floats[i].y1;
++		ld->float_count = float_base;
++	}
++
+ 	/* reserve space for the list mark */
+ 	if (box->list_item && box->s.layout.y == box->s.layout.b)
+ 	{
+@@ -1750,6 +1866,7 @@
+ 	}
+ 	fz_always(ctx)
+ 	{
++		fz_free(ctx, ld.floats);
+ 		if (unlocked)
+ 			fz_hb_lock(ctx);
+ 		hb_buffer_destroy(ld.hb_buf);

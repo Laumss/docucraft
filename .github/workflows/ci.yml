@@ -1,0 +1,126 @@
+name: DocuCraft
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  lint-and-js:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: |
+          python3 scripts/test_release_docs.py
+          python3 scripts/test_setup_deps.py
+          python3 scripts/test_check_plugin.py
+          npm run typecheck
+          npm test
+          mkdir -p build/generated
+          node_modules/.bin/react-native bundle --platform android --entry-file index.js --dev false --bundle-output build/generated/index.bundle --assets-dest build/generated
+
+  core-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            third_party/downloads
+            third_party/mupdf-prebuilt
+          key: linux-${{ hashFiles('scripts/deps.lock.json', 'scripts/build_mupdf.sh', 'third_party/mupdf/patches/*') }}
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build zlib1g-dev fonts-dejavu-core fontconfig
+          python3 -m pip install -r tests/requirements.txt
+          python3 scripts/setup_deps.py --ocr-target linux-x86_64
+          bash scripts/build_mupdf.sh --target linux-x86_64
+          cmake --preset linux-tests
+          cmake --build --preset linux-tests -j4
+          ctest --preset linux-tests --output-on-failure
+
+  desktop-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: make mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib mingw-w64-x86_64-ninja
+      - uses: actions/cache@v4
+        with:
+          path: |
+            third_party/downloads
+            third_party/mupdf-prebuilt
+            third_party/ncnn
+          key: mingw-${{ hashFiles('scripts/deps.lock.json', 'scripts/build_mupdf.ps1', 'third_party/mupdf/patches/*') }}
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:PATH = "$env:RUNNER_TEMP\msys64\mingw64\bin;$env:RUNNER_TEMP\msys64\usr\bin;$env:PATH"
+          python -m pip install -r tests/requirements.txt
+          python scripts/setup_deps.py --ocr-target mingw-x86_64
+          ./scripts/build_mupdf.ps1
+          cmake --preset windows-mingw-gui
+          cmake --build --preset windows-mingw-gui -j4
+          cmake --build --preset windows-mingw-gui -j4 --target gui_contracts gui_process_tests gui_companion_tests
+          ./build/windows-mingw-gui/gui/tests/gui_contracts.exe
+          ./build/windows-mingw-gui/gui/tests/gui_process_tests.exe
+          ./build/windows-mingw-gui/gui/tests/gui_companion_tests.exe
+          python tests/cli_contract_test.py build/windows-mingw-gui/cli/docucraft-cli.exe
+          python tests/run_pdf_regression.py seams build/windows-mingw-gui/cli/docucraft-cli.exe
+
+  android-plugin:
+    runs-on: ubuntu-latest
+    env:
+      DOCUCRAFT_REQUIRE_OCR: 'ON'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            third_party/downloads
+            third_party/mupdf-prebuilt
+          key: android-ndk27d-${{ hashFiles('scripts/deps.lock.json', 'scripts/build_mupdf.sh', 'third_party/mupdf/patches/*') }}
+      - run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager | sort -V | tail -n 1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.3.13750724' 'cmake;3.22.1'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+      - run: |
+          npm ci
+          python3 scripts/setup_deps.py --ocr-target arm64-v8a
+          bash scripts/build_mupdf.sh --target android-arm64-v8a
+          bash android/gradlew -p android :app:testDebugUnitTest
+          ./buildPlugin.sh --variant dev
+          ./buildPlugin.sh --variant release --use-existing-bundle
+          python3 scripts/check_plugin.py build/outputs/DocuCraft-{dev,release}.snplg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DocuCraft
+          path: build/outputs/*.snplg
+          if-no-files-found: error

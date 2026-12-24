@@ -1,0 +1,161 @@
+--- a/source/html/html-layout.c
++++ b/source/html/html-layout.c
+@@ -648,6 +648,129 @@ static int flush_line(fz_context *ctx, fz_html_box *box, layout_data *ld, float
+ 	return 0;
+ }
+ 
++/* Keep a short history of laid out lines so automatic page breaks can enforce
++ * the CSS initial widow/orphan value of two. MuPDF's normal EPUB layout is a
++ * continuous flow; re-laying the final one or two lines before any following
++ * content is placed gives the next page a balanced paragraph fragment. */
++typedef struct balanced_flow_line_s
++{
++	fz_html_flow *start;
++	fz_html_flow *end;
++	float page_w;
++	float line_w;
++	float indent;
++	float baseline;
++	float height;
++	int align;
++	int page;
++} balanced_flow_line;
++
++typedef struct flow_page_balance_s
++{
++	balanced_flow_line recent[2];
++	int recent_count;
++	int page;
++	int lines_on_page;
++} flow_page_balance;
++
++static int flow_page_index(float y, float page_top, float page_h)
++{
++	if (page_h <= 0)
++		return 0;
++	return (int)floorf((y - page_top + 0.01f) / page_h);
++}
++
++static int flush_balanced_flow_line(fz_context *ctx, fz_html_box *box,
++	layout_data *ld, float page_w, float line_w, int align, float indent,
++	fz_html_flow *a, fz_html_flow *b, int has_more,
++	fz_html_restarter *restart, flow_page_balance *balance)
++{
++	float baseline, line_h, avail, y, page_start, after;
++	int page, lines_on_page, move_count, first_saved, i;
++	balanced_flow_line saved;
++
++	if (restart || ld->page_h <= 0 || !balance)
++		return flush_line(ctx, box, ld, page_w, line_w, align, indent,
++			a, b, restart);
++
++	line_h = measure_line(a, b, &baseline);
++	y = box->s.layout.b;
++	avail = ld->page_h - fmodf(y - ld->page_top, ld->page_h);
++	if (line_h > avail)
++		y += avail;
++	page = flow_page_index(y, ld->page_top, ld->page_h);
++	lines_on_page = balance->page == page ? balance->lines_on_page : 0;
++	page_start = ld->page_top + page * ld->page_h;
++	after = page_start + ld->page_h - (y + line_h);
++
++	/* A multi-line paragraph beginning in the final line slot starts on the
++	 * next page, giving its opening fragment two lines. */
++	if (has_more && lines_on_page == 0 && y > page_start + 0.01f
++		&& after + 0.01f < line_h)
++	{
++		box->s.layout.b = page_start + ld->page_h;
++		y = box->s.layout.b;
++		page++;
++		page_start += ld->page_h;
++		lines_on_page = 0;
++	}
++
++	/* When the closing line would stand alone, move enough recent lines from
++	 * the preceding page to form a two-line continuation. A two-line opening
++	 * fragment moves as a unit, yielding a three-line continuation. */
++	if (!has_more && balance->recent_count > 0
++		&& page > balance->recent[balance->recent_count - 1].page)
++	{
++		move_count = balance->lines_on_page <= 2
++			? balance->lines_on_page : 1;
++		if (move_count > balance->recent_count)
++			move_count = balance->recent_count;
++		first_saved = balance->recent_count - move_count;
++		box->s.layout.b = page_start;
++		for (i = first_saved; i < balance->recent_count; ++i)
++		{
++			balanced_flow_line *old = &balance->recent[i];
++			layout_line(ctx, old->indent, old->page_w, old->line_w,
++				old->align, old->start, old->end, box,
++				old->baseline, old->height);
++			box->s.layout.b += old->height;
++			old->page = page;
++		}
++		lines_on_page = move_count;
++	}
++
++	y = box->s.layout.b;
++	if (flush_line(ctx, box, ld, page_w, line_w, align, indent,
++		a, b, restart))
++		return 1;
++	page = flow_page_index(y, ld->page_top, ld->page_h);
++
++	saved.start = a;
++	saved.end = b;
++	saved.page_w = page_w;
++	saved.line_w = line_w;
++	saved.indent = indent;
++	saved.baseline = baseline;
++	saved.height = line_h;
++	saved.align = align;
++	saved.page = page;
++	if (balance->recent_count < 2)
++		balance->recent[balance->recent_count++] = saved;
++	else
++	{
++		balance->recent[0] = balance->recent[1];
++		balance->recent[1] = saved;
++	}
++	if (balance->page == page)
++		balance->lines_on_page = lines_on_page + 1;
++	else
++	{
++		balance->page = page;
++		balance->lines_on_page = lines_on_page + 1;
++	}
++	return 0;
++}
++
+ static void break_word_for_overflow_wrap(fz_context *ctx, fz_html_flow *node, layout_data *ld)
+ {
+ 	hb_buffer_t *hb_buf = ld->hb_buf;
+@@ -716,5 +839,8 @@ static void layout_flow(fz_context *ctx, layout_data *ld, fz_html_box *box, fz_h
+ 	int align;
+ 	fz_html_restarter *restart = ld->restart;
++	flow_page_balance page_balance = { 0 };
+ 
+ 	float em = box->s.layout.em;
++
++	page_balance.page = -1;
+ 	indent = box->is_first_flow ? fz_from_css_number(top->style->text_indent, em, top->s.layout.w, 0) : 0;
+@@ -934,7 +1060,9 @@ static void layout_flow(fz_context *ctx, layout_data *ld, fz_html_box *box, fz_h
+ 				break_w = desperate_w;
+ 			}
+ 
+-			if (flush_line(ctx, box, ld, line_limit, break_w, line_align, indent, line, break_at, restart))
++			if (flush_balanced_flow_line(ctx, box, ld, line_limit, break_w,
++				line_align, indent, line, break_at, break_at != NULL,
++				restart, &page_balance))
+ 				return;
+ 
+ 			line = break_at;
+@@ -968,6 +1096,7 @@ static void layout_flow(fz_context *ctx, layout_data *ld, fz_html_box *box, fz_h
+ 	if (line)
+ 	{
+ 		int line_align = (align == TA_JUSTIFY) ? TA_LEFT : align;
+-		flush_line(ctx, box, ld, line_limit, line_w, line_align, indent, line, NULL, restart);
++		flush_balanced_flow_line(ctx, box, ld, line_limit, line_w,
++			line_align, indent, line, NULL, 0, restart, &page_balance);
+ 	}
+ }

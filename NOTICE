@@ -1,72 +1,212 @@
-DocuCraft: document conversion core, command line tool and desktop GUI
-Copyright (C) 2026 DocuCraft contributors
+DocuCraft — Supernote document conversion tool
+Copyright (C) 2026 Hardcopy contributors
 
-Licensed under the GNU Affero General Public License v3.0 or later
-(AGPL-3.0-or-later). See LICENSE.
+DocuCraft is free software under the GNU Affero General Public License,
+version 3 or any later version (AGPL-3.0-or-later). See LICENSE for the
+terms, including source availability and network interaction, and the
+disclaimer of warranty.
 
-Third-party components
-----------------------
+Third-party components retain their own copyright and license notices.
+This inventory identifies sources, including optional and build-only code.
+Keep the applicable license texts, notices and corresponding source with
+distributions as required by their terms. Paths are relative to the source
+checkout after running the relevant setup steps in README.md.
 
-MuPDF 1.24.10 with DocuCraft changes (cpp/third_party/mupdf-src, git submodule)
-  Copyright (C) 2006-2024 Artifex Software, Inc.
-  Licensed under AGPL-3.0-or-later.
-  Source of the version used here: https://github.com/Laumss/docucraft-mupdf
-  (branch docucraft/1.24.10; the changes are listed in README.DocuCraft.md).
-  Upstream: https://mupdf.com/
-  Statically linked when HARDCOPY_PDFIN=ON: PDF input, PDF page rendering,
-  the EPUB layout engine, JPEG encoding. libmupdf-third bundles further
-  libraries (FreeType, HarfBuzz, libjpeg, OpenJPEG, jbig2dec, lcms2mt, zlib,
-  gumbo-parser, MuJS, extract), each under its own license; see the
-  thirdparty/ directory of the MuPDF source.
+Native core and data
+--------------------
 
-FreeType 2.13.2 (cpp/third_party/freetype)
-  Portions of this software are copyright (C) 2023 The FreeType Project
-  (https://freetype.org). All rights reserved.
-  Used under the FreeType License (see docs/FTL.TXT in that directory).
+FreeType 2.13.2 and MuPDF's FreeType 2.13.0
+  Portions of this software are copyright © 1996-2023 The FreeType Project
+  (www.freetype.org). All rights reserved. FreeType License (FTL) or
+  GPL-2.0-or-later. See third_party/freetype/LICENSE.TXT and
+  third_party/freetype/docs/FTL.TXT, including the references to the
+  BDF/PCF drivers, gzip (zlib) and HarfBuzz-derived code.
 
-Dear ImGui 1.90.4 (cpp/third_party/imgui)
-  Copyright (c) 2014-2024 Omar Cornut. MIT License (see LICENSE.txt).
-  Used by the desktop GUI only.
+libdeflate 1.26 — MIT, third_party/libdeflate/COPYING
+  Copyright 2016 Eric Biggers, Copyright 2024 Google LLC.
+libwebp 1.6.0 decoder — BSD-3-Clause with additional patent grant
+  Copyright (c) 2010, Google Inc. All rights reserved.
+  third_party/libwebp/COPYING and third_party/libwebp/PATENTS
+minizip-ng 4.0.7 — zlib, third_party/minizip-ng/LICENSE
+  Nathan Moinvaziri and contributors. Includes MiniZip compatibility code.
+  Also uses platform zlib (Jean-loup Gailly and Mark Adler).
+pugixml 1.14 — MIT, third_party/pugixml/LICENSE.md
+  Copyright (c) 2006-2023 Arseny Kapoulkine.
+stb_image 2.30 — MIT or public domain, third_party/stb/LICENSE
+  Copyright (c) 2017 Sean Barrett.
+nlohmann/json 3.11.3 — MIT, third_party/nlohmann-json/LICENSE.MIT
+  Copyright (c) 2013-2022 Niels Lohmann. Includes Björn Hoehrmann's UTF-8
+  decoder and Florian Loitsch's Grisu2 (MIT), and Evan Nemerson's Hedley
+  (CC0). See third_party/nlohmann-json/docs/mkdocs/docs/home/license.md.
 
-libdeflate 1.26 (cpp/third_party/libdeflate)
-  Copyright 2016 Eric Biggers, Copyright 2024 Google LLC. MIT License (see COPYING).
+OpenCC — Apache-2.0, https://github.com/BYVoid/OpenCC
+  Copyright (c) 2010-2024 Carbo Kuo and contributors.
+  core/parser/STCharacters.txt, TSCharacters.txt and the derived tables
+  zh_convert_table.inc (first variants) and zh_phrase_table.inc (derived
+  from STPhrases and TSPhrases) support Chinese script conversion.
 
-libjpeg-turbo 3.0.3 (cpp/third_party/libjpeg-turbo)
-  IJG License, Modified (3-clause) BSD License and zlib License (see LICENSE.md).
-  Used only when MuPDF is not available.
+MuPDF and bundled dependencies
+------------------------------
 
-libwebp 1.6.0 (cpp/third_party/libwebp, decoder sources only)
-  Copyright 2010 Google Inc. BSD 3-Clause License with an additional patent
-  grant (see COPYING and PATENTS).
+MuPDF 1.24.10 — AGPL-3.0-or-later
+  Copyright (C) 2004-2024 Artifex Software, Inc.
+  https://mupdf.com/downloads/archive/mupdf-1.24.10-source.tar.gz
+  scripts/deps.lock.json pins the source and patch hashes.
+  third_party/mupdf/PATCHES.md describes the five local HTML/EPUB patches.
+  See third_party/mupdf-src/README, COPYING and individual source headers.
+  The static SDK reuses the bundled HarfBuzz (fzhb_* symbols) and libjpeg.
 
-minizip-ng 4.0.7 (cpp/third_party/minizip-ng)
-  zlib License (see LICENSE).
+The following paths are relative to third_party/mupdf-src/thirdparty/.
+See Makethird in the MuPDF root for the archive build.
 
-nlohmann/json 3.11.3 (cpp/third_party/nlohmann-json)
-  Copyright (c) 2013-2022 Niels Lohmann. MIT License (see LICENSE.MIT).
+  freetype/LICENSE.TXT — FreeType, see above
+  gumbo-parser/COPYING — Gumbo HTML parser, Google Inc., Apache-2.0
+  harfbuzz/COPYING — HarfBuzz 6.0.0, Google and contributors, Old MIT
+  harfbuzz/src/ms-use/COPYING — Microsoft Corporation, MIT
+  libjpeg/README — IJG libjpeg 9e, see LEGAL ISSUES
+    Copyright (C) 1991-2022 Thomas G. Lane, Guido Vollbeding.
+    This software is based in part on the work of the Independent JPEG Group.
+  jbig2dec/LICENSE and COPYING — Artifex Software, AGPL-3.0-or-later
+  openjpeg/LICENSE — OpenJPEG 2.5.0, UCL and contributors, BSD-2-Clause
+  lcms2/COPYING — Little CMS, Marti Maria Saguer, MIT
+  mujs/COPYING — MuJS, Artifex Software, ISC
+  zlib/LICENSE — zlib 1.2.13, Jean-loup Gailly and Mark Adler, zlib
+  extract/COPYING — Extract, GNU AGPL v3
 
-pugixml 1.14 (cpp/third_party/pugixml)
-  Copyright (c) 2006-2023 Arseny Kapoulkine. MIT License (see LICENSE.md).
+The source archive also contains curl (curl/COPYING), FreeGLUT
+(freeglut/COPYING), Leptonica (leptonica/leptonica-license.txt) and
+Tesseract (tesseract/LICENSE). The documented library builds disable
+Tesseract and GLUT. DocuCraft OCR uses the separate models below.
 
-stb (cpp/third_party/stb)
-  Copyright (c) 2017 Sean Barrett. MIT License or public domain (see LICENSE).
+Other MuPDF notices, relative to third_party/mupdf-src/
+  resources/README and resources/cmaps/ — Adobe CMap and mapping data
+  resources/fonts/droid/NOTICE — Droid, Android Open Source Project, Apache-2.0
+  resources/fonts/han/LICENSE.txt — Source Han Serif, SIL OFL 1.1
+  resources/fonts/noto/COPYING — Noto, SIL OFL 1.1
+  resources/fonts/sil/OFL.txt — Charis, SIL International, SIL OFL 1.1
+  resources/fonts/urw/OFL.txt — URW fonts, SIL OFL 1.1
+  See source/fitz/ for the individual notices in ucdn.c (Grigori Goronzy,
+  ISC), bidi.c and bidi-std.c (Picsel, ASMUS and Unicode terms), ftoa.c
+  (Florian Loitsch), icc34.h (SunSoft), crypt-aes.c (Christophe Devine),
+  crypt-arc4.c (Kalle Kaukonen) and crypt-md5.c (Alexander Peslyak).
 
-ncnn 20261020 (not in the repository; see cpp/third_party/ncnn/README.md)
-  Copyright (C) 2017 Tencent. BSD 3-Clause License (see
-  cpp/third_party/ncnn/LICENSE.txt). Source: https://github.com/Tencent/ncnn/tree/20261020
-  Linked when the prebuilt libraries are present, for OCR.
+OCR
+---
 
-PP-OCRv5 mobile models (cpp/third_party/ppocr)
-  Models by PaddlePaddle PaddleOCR, Apache License 2.0
-  (https://github.com/PaddlePaddle/PaddleOCR). ncnn conversions, character
-  dictionary (ppocrv5_dict.h) and the detection/recognition pipeline that
-  cpp/hardcopy/ocr/ppocr.cpp is adapted from by Tencent, BSD 3-Clause
-  (https://github.com/nihui/ncnn-android-ppocrv5). Embedded in the library.
+ncnn 20261020 — BSD-3-Clause, Copyright (C) 2017 Tencent.
+  https://github.com/Tencent/ncnn/releases/tag/20261020
+  See third_party/ncnn-LICENSE.txt for terms and additional components
+  including neon_mathfun, sse_mathfun and avx_mathfun. The Android SDK
+  is static, Linux uses libncnn.so.1, MinGW builds from the source archive.
 
-OpenCC dictionaries (cpp/hardcopy/parser/zh_convert_table.inc,
-zh_phrase_table.inc, STCharacters.txt, TSCharacters.txt)
-  Copyright (c) 2010-2024 Carbo Kuo and contributors. Apache License 2.0.
-  https://github.com/BYVoid/OpenCC
-  Character tables are the first variant of STCharacters/TSCharacters;
-  phrase tables are generated from STPhrases/TSPhrases by
-  scripts/gen_zh_phrases.py.
+PP-OCRv5 mobile detection and recognition models — PaddleOCR, Apache-2.0
+  https://github.com/PaddlePaddle/PaddleOCR
+  ncnn conversions, ppocrv5_dict.h and the example pipeline adapted in
+  core/ocr/ppocr.cpp come from ncnn-android-ppocrv5 (BSD-3-Clause).
+  Copyright (C) 2025 THL A29 Limited, a Tencent company.
+  https://raw.githubusercontent.com/nihui/ncnn-android-ppocrv5/458269b48a434a4301070f83f7ce90e8fd11180f/app/src/main
+  See scripts/deps.lock.json for all four model files and dictionary hashes.
+
+Windows GUI
+-----------
+
+Dear ImGui 1.90.4 — MIT, third_party/imgui/LICENSE.txt
+  Copyright (c) 2014-2024 Omar Cornut. Includes Win32/OpenGL3 backends,
+  imgl3w (public domain, backends/imgui_impl_opengl3_loader.h) and
+  modified stb_rect_pack, stb_textedit and stb_truetype (imstb_*.h).
+  ProggyClean, Copyright (c) 2004, 2005 Tristan Grimmer, MIT.
+  imgui_draw.cpp credits Japan's Agency for Cultural Affairs and Ministry
+  of Justice for the Joyo/Jinmeiyo Kanji ranges (CC BY 4.0).
+  https://creativecommons.org/licenses/by/4.0/
+
+Android and React Native
+------------------------
+
+Production Metro bundle, MIT packages from package-lock.json
+  react 19.0.0, react-native 0.79.2, scheduler 0.25.0, metro-runtime 0.82.5,
+  @react-native/assets-registry 0.79.2, @react-native/js-polyfills 0.79.2,
+  @react-native/normalize-colors 0.79.2, @react-native/virtualized-lists 0.79.2
+    Meta Platforms, Inc. and affiliates
+  sn-plugin-lib 0.2.3 — Copyright (c) 2025 xiaodong.xu
+  @babel/runtime 7.29.7 — Sebastian McKenzie and contributors
+  abort-controller 3.0.0, event-target-shim 5.0.1 — Toru Nagashima
+  base64-js 1.5.1 — Jameson Little
+  invariant 2.2.4, regenerator-runtime 0.13.11 — Facebook, Inc.
+  memoize-one 5.2.1 — Alexander Reardon
+  nullthrows 1.1.1 — Andres Suarez
+  promise 8.3.0 — Forbes Lindesay
+  stacktrace-parser 0.1.11 — Georg Tavonius
+  whatwg-fetch 3.6.20 — GitHub, Inc.
+  See the package metadata and license files under node_modules/ after npm ci.
+
+Direct Android dependencies in android/app/build.gradle
+  com.google.zxing:core:3.5.3 — ZXing authors, Apache-2.0
+  com.facebook.react:react-android:0.79.2 — React Native, Meta, MIT
+  com.facebook.react:hermes-android:0.79.2 — Hermes, Meta, MIT
+  The host supplies the RN and Hermes native libraries. APK packaging
+  excludes duplicate native libraries before signing.
+
+Transitive Android runtime inventory, grouped by project
+  AndroidX (Apache-2.0) — Activity, Annotation, AppCompat, Arch Core,
+  Autofill, Collection, Concurrent Futures, Core/KTX, CursorAdapter,
+  CustomView, DrawerLayout, Emoji2, Fragment, Interpolator, Lifecycle,
+  Loader, ProfileInstaller, ResourceInspection, SavedState, Startup,
+  SwipeRefreshLayout, Tracing, VectorDrawable, VersionedParcelable, ViewPager.
+  Meta — fbjni 0.7.0, Fresco 3.6.0 (Drawee, image pipeline, memory,
+  middleware, native filters, transcoder, UI, URI modification and Vito),
+  Infer annotations 0.18.0, SoLoader 0.12.1, Yoga ProGuard annotations 1.19.0.
+  Bolts Tasks 1.4.0, FindBugs JSR-305 3.0.2, Guava ListenableFuture 1.0,
+  javax.inject 1, JetBrains annotations 13.0, Kotlin annotations JVM 1.3.72,
+  Kotlin stdlib 2.0.21 (JDK 7/8 adapters 1.8.0), kotlinx.coroutines 1.6.4.
+  Square OkHttp and okhttp-urlconnection 4.9.2, Okio 2.9.0 (Apache-2.0).
+  OkHttp's Public Suffix List is under MPL-2.0, see the packaged
+  okhttp3/internal/publicsuffix/NOTICE and https://publicsuffix.org/list/.
+  Inspect the resolved artifacts and their own notices for each build.
+  bash android/gradlew -p android :app:dependencies --configuration releaseRuntimeClasspath
+
+Bundled sample documents
+------------------------
+
+android/app/src/main/assets/sample_paper.pdf — CC BY 4.0
+  Excerpt (journal pages 127–133, PDF pages 11–17) from:
+  Jesse Dunietz, Lori Levin, and Jaime Carbonell. 2017. "Automatically
+  Tagging Constructions of Causation and Their Slot-Fillers."
+  Transactions of the Association for Computational Linguistics (TACL),
+  vol. 5, pp. 117–133.
+  Copyright (C) 2017 Association for Computational Linguistics.
+  Source: https://aclanthology.org/Q17-1009.pdf
+  License: https://creativecommons.org/licenses/by/4.0/
+  Modified by extracting pages 127–133 to demonstrate two-column PDF
+  rendering and Paper columns mode.
+
+android/app/src/main/assets/sample_comic.pdf — CC BY 4.0
+  Four pages from Pepper&Carrot by David Revoy, paired side-by-side into
+  two wide double-page spreads to demonstrate comic split preview.
+  Copyright (C) David Revoy (www.davidrevoy.com).
+  Source: https://www.peppercarrot.com/
+  License: https://creativecommons.org/licenses/by/4.0/
+  Modified by pairing adjacent pages horizontally into a two-page PDF.
+
+Toolchains, tests and source-only materials
+------------------------------------------
+
+Android uses NDK r27d, including LLVM libc++, compiler runtime and static
+OpenMP. See the NDK's NOTICE files. Desktop runtime dependencies vary by
+toolchain and include GCC's libstdc++, libgcc and libgomp, Linux glibc or
+MinGW-w64 runtime components. Check the runtime notices for any DLLs or
+shared objects distributed with a build.
+
+Gradle wrapper 8.13 (Apache-2.0), Android Gradle Plugin 8.8.2 and Kotlin
+plugin 2.0.21. See android/gradlew and android/gradle/wrapper/.
+Android test dependencies include Robolectric 4.14.1, JUnit 4.13.2 and
+org.json 20240303. PDF regression tests use PyMuPDF and PyMuPDFb 1.24.10
+(Artifex Software, GNU AGPL v3).
+Babel, Metro, React Native CLI, TypeScript, Jest, React Test Renderer and
+type definitions are listed in package.json and pinned in package-lock.json.
+
+Vendored examples and tests retain their own terms.
+See third_party/imgui/docs/FONTS.md (Cousine, Droid Sans, Karla, ProggyTiny and Roboto),
+examples/libs/glfw/COPYING.txt and examples/libs/usynergy/uSynergy.h.
+See also third_party/stb/tests/pngsuite/PngSuite.LICENSE,
+third_party/stb/data/herringbone/license.txt, third_party/nlohmann-json/LICENSES/
+and third_party/nlohmann-json/tests/thirdparty/ (Fuzzer, doctest, fifo_map and imapdl).

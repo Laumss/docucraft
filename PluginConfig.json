@@ -1,0 +1,26 @@
+{
+  "name": "DocuCraft",
+  "author": "Yalums",
+  "pluginID": "ih0tyg5dw2caehtg",
+  "pluginKey": "me_laumss_docucraft",
+  "iconPath": "./assets/ic_print.png",
+  "desc": {
+    "en": "DocuCraft is a fast document typesetting, PDF enhancement, and LAN printing plugin for Supernote. Powered by a 10x+ faster engine with live preview, visual font picker, and experimental batch conversion, it renders EPUB, MOBI, AZW3, DOCX, TXT, Markdown, PDF, CBZ, and images to your exact E Ink resolution while keeping a hidden searchable text layer.\n\n[ Reflowable Books & Note Mode ]\n➤ Layouts & Spreads: Switch between Compact, Book, Relaxed, Note Mode (reserving space for handwriting), Vertical CJK, and Book Spread with customizable two page gap spacing, or save up to 10 personal presets.\n➤ Fonts & Aids: Load custom TTF, OTF, or TTC fonts across three fallback slots, add custom page backgrounds, guide lines, dark mode, footer progress bars, Simplified/Traditional conversion, and bilingual books.\n\n[ Scanned PDF Clarity, Split & OCR ]\n➤ Crisp Scanned PDFs: Make faint or shadowed scans read sharp with independent clarity, sharpness, background shadow removal, font weight, ink darkness, and image contrast controls.\n➤ Papers & Reflow: Auto crop margins, split dual column papers into single columns, stitch two pages onto one sheet, shrink page count with Compact pages, or run built in OCR to reflow scanned PDFs with accurate highlight tracking.\n\n[ Comics & Borderless Templates ]\n➤ Manga Optimization: Supports EPUB, CBZ, PDF, MOBI, AZW3, and ZIP with Bayer/Floyd Steinberg dithering, softer heavy inks, 4 side margins, JP right to left reading, spread keep/merge/split, and blank page trimming.\n➤ Borderless Templates: Combine images into full bleed PDF note templates matched to your screen.\n\n[ Direct LAN Printing & Color Markups ]\n➤ Direct Printing: Print notes and documents straight over Wi Fi (up to 600 DPI) with color ink mapping, multi file queueing, automatic linked note inclusion, imposition, and duplex support.\n➤ Editable PDF Markups: Export handwriting and highlights as standard movable color PDF annotations with accurate layer alignment.",
+    "zh_CN": "DocuCraft 是专为 Supernote 打造的文档精排、PDF 增强与局域网直打插件。10 倍提速引擎配合实时预览、字效实时渲染与实验性批量转换，可将 EPUB、MOBI、AZW3、DOCX、TXT、Markdown、PDF、CBZ 与图片按屏幕分辨率精准输出，避开模糊缩放并保留可搜索文字层。\n\n【流式排版与笔记模式】\n➤ 丰富版式：内置紧排、书排、阔排、笔记模式（预留手写批注区域）、传统竖排与双联页，支持双联页自定义间距，并可保存最多 10 组个人偏好样式。\n➤ 字体与辅助：三字槽自定义 TTF/OTF/TTC 字体防缺字，支持自定义页面背景、手写行线、黑底白字、页脚进度条、简繁转换与双语对照书。\n\n【扫描版 PDF 清晰增强与重排】\n➤ 扫描件更清晰：高自由度独立调节清晰度、锐度、去背景阴影、字重、墨色与插图对比度，发灰或带阴影的扫描版 PDF 也能清晰锐利、不压黑配图。\n➤ 分栏与 OCR：支持双栏论文单栏切分、双页拼接、四周页边距与自动裁边、Compact 省页，以及内置 OCR 将扫描 PDF 重排为流式文本并精准追踪划选高亮。\n\n【漫画优化与无白边模板】\n➤ 漫画精修：支持多种漫画格式、两种 256 灰阶抖动、调淡过重墨色、大屏四周留白、日漫右翻、跨页保持/合页/拆页与自动去白页。\n➤ 无白边模板：多图一键合成贴合屏幕分辨率的满版 PDF 笔记模板。\n\n【局域网直打与彩色批注导出】\n➤ 局域网直打：免电脑直连多款打印机（最高 600 DPI），支持黑白笔迹彩色映射、多文件合并打印、自动拉取笔记外部链接页面、拼版与双面打印。\n➤ 彩色批注导出：将手写与荧光笔导出为电脑可移动、可编辑的彩色 PDF 批注，图层精准对齐。",
+    "zh_TW": "DocuCraft 是專為 Supernote 打造的文件精排、PDF 增強與區網直印外掛。10 倍提速引擎搭配即時預覽、字型效果即時渲染與實驗性批次轉換，可將 EPUB、MOBI、AZW3、DOCX、TXT、Markdown、PDF、CBZ 與圖片依螢幕解析度精準輸出，避開縮放模糊並保留可搜尋文字層。\n\n【流式排版與筆記模式】\n➤ 豐富版式：內建緊排、書排、闊排、筆記模式（預留手寫批註空間）、傳統直排與雙聯頁，支援雙聯頁自訂間距，最多可儲存 10 組個人偏好樣式。\n➤ 字型與輔助：三字槽自訂 TTF/OTF/TTC 字型防缺字，支援自訂頁面背景、手寫行線、黑底白字、頁尾進度條、簡繁轉換與雙語對照書。\n\n【掃描版 PDF 清晰增強與重排】\n➤ 掃描件更清晰：高自由度獨立調整清晰度、銳度、去背景陰影、字重、墨色與插圖對比度，發灰或帶陰影的掃描版 PDF 也能清晰銳利、不壓黑配圖。\n➤ 分欄與 OCR：支援雙欄論文單欄切分、雙頁拼接、四周頁邊距與自動裁邊、Compact 省頁，以及內建 OCR 將掃描 PDF 重排為流式文字並精準追蹤選取高亮。\n\n【漫畫最佳化與無白邊範本】\n➤ 漫畫精修：支援多種漫畫格式、兩種 256 灰階抖動、調淡過重墨色、大螢幕四周留白、日漫右翻、跨頁保持/合頁/拆頁與自動去白頁。\n➤ 無白邊範本：多圖一鍵合成貼合螢幕解析度的滿版 PDF 筆記範本。\n\n【區網直印與彩色批註匯出】\n➤ 區網直印：免電腦直連多款印表機（最高 600 DPI），支援黑白筆跡彩色映射、多檔合併列印、自動加入筆記外部連結頁面、拼版與雙面列印。\n➤ 彩色批註匯出：將手寫與螢光筆匯出為電腦可移動、可編輯的彩色 PDF 批註，圖層精準對齊。",
+    "ja": "DocuCraft は Supernote 向けの文書組版・PDF 強化・LAN 直接印刷プラグインです。10 倍高速化したエンジンにリアルタイムプレビュー、実書体フォント選択、実験的一括変換を備え、EPUB・MOBI・AZW3・DOCX・TXT・Markdown・PDF・CBZ・画像を画面解像度ぴったりに鮮明出力し、検索可能なテキスト層も保持します。\n\n【リフロー組版とノートモード】\n➤ 多彩なレイアウト：高密度、書籍、ゆったり、ノートモード（手書きメモ用の余白を確保）、縦書き、見開き 2 頁に対応。見開きの中央間隔も自在に調整でき、最大 10 件のカスタムスタイルを保存できます。\n➤ フォントと補助機能：3 枠のカスタム TTF/OTF/TTC フォント、カスタム背景画像、罫線、白黒反転、フッター進捗バー、簡繁変換、対訳ブック出力に対応します。\n\n【スキャン PDF の鮮明化・分割・OCR】\n➤ スキャン PDF をより鮮明に：鮮明度、シャープネス、背景の影除去、文字の太さ、濃さ、挿絵コントラストを個別に高自由度調整でき、薄いスキャン文書も画像を潰さずくっきり表示します。\n➤ 論文分割と OCR：2 段組み論文の 1 段分割、2 頁結合、余白調整と自動トリミング、Compact 省頁、内蔵 OCR によるリフローと正確なハイライト追従に対応します。\n\n【コミック最適化とフチなしテンプレート】\n➤ 漫画最適化：2 種の 256 階調ディザリング、濃いインクの緩和、大画面向け四方余白、右開き、見開きの保持・結合・分割、白紙自動削除に対応。\n➤ フチなしテンプレート：複数画像から画面解像度に合う余白なし PDF ノートテンプレートを作成できます。\n\n【LAN 直接印刷とカラー注釈書き出し】\n➤ 直接印刷：PC 不要で対応プリンターへ最大 600 DPI 出力。カラーマッピング、複数ファイル一括印刷、ノート内外部リンクの自動取り込み、面付け、両面印刷に対応。\n➤ 編集可能カラー注釈：手書きとマーカーを PC で編集できる標準カラー PDF 注釈として、レイヤーずれなく書き出します。"
+  },
+  "versionCode": "12129",
+  "versionName": "1.0.239",
+  "jsMainPath": "index",
+  "uses-permissions": [
+    "plugin.permission.FILE:READ",
+    "plugin.permission.FILE:WRITE",
+    "plugin.permission.FILE:DELETE",
+    "plugin.permission.INTERNET"
+  ],
+  "nativeCodePackage": "/app.npk",
+  "reactPackages": [
+    "me.laumss.docucraft.PrintLayoutPackage"
+  ]
+}

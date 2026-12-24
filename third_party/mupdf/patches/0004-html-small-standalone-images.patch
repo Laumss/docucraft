@@ -1,0 +1,47 @@
+--- a/source/html/html-imp.h
++++ b/source/html/html-imp.h
+@@ -492,6 +492,8 @@
+ 
+ 	/* Hardcopy EPUB policy: a standalone image owns one content page. */
+ 	unsigned int full_page_image : 1;
++	/* Set at layout: full_page_image and large enough to be a plate. */
++	unsigned int page_plate : 1;
+ 
+ 	/* Whether this word node can be split or consists of a single glyph cluster */
+ 	unsigned int atomic : 1;
+--- a/source/html/html-parse.c
++++ b/source/html/html-parse.c
+@@ -269,6 +269,7 @@
+ 	flow->markup_lang = 0;
+ 	flow->breaks_line = 0;
+ 	flow->full_page_image = 0;
++	flow->page_plate = 0;
+ 	flow->box = inline_box;
+ 	(*top->s.build.flow_tail) = flow;
+ 	top->s.build.flow_tail = &flow->next;
+--- a/source/html/html-layout.c
++++ b/source/html/html-layout.c
+@@ -951,8 +951,12 @@
+ 				node->h = (aspect == 0) ? 0 : (node->w / aspect);
+ 
+ 			/* Standalone plates use the full content box. Inline images retain
+-			 * their intrinsic size and are reduced when required. */
+-			if (node->full_page_image)
++			 * their intrinsic size and are reduced when required. A standalone
++			 * image that is small next to the content box (logo, ornament,
++			 * icon) is no illustration: it keeps its size in the text flow. */
++			node->page_plate = node->full_page_image && max_w > 0 && max_h > 0
++				&& (node->w >= max_w * 0.45f || node->h >= max_h * 0.35f);
++			if (node->page_plate)
+ 			{
+ 				if (max_w > 0 && node->w > 0)
+ 					xs = max_w / node->w;
+@@ -1001,7 +1005,7 @@
+ 	/* Now collate the measured nodes into a line. */
+ 	while (node)
+ 	{
+-		if (!restart && node->type == FLOW_IMAGE && node->full_page_image)
++		if (!restart && node->type == FLOW_IMAGE && node->page_plate)
+ 		{
+ 			float used, page_start, y;
+ 			if (line != node)

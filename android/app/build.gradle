@@ -1,0 +1,150 @@
+import groovy.json.JsonSlurper
+import java.util.zip.ZipFile
+
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+
+def repo = rootProject.projectDir.parentFile
+def metadata = new JsonSlurper().parse(new File(repo, "PluginConfig.json"))
+def rnVersion = new JsonSlurper().parse(new File(repo, "package.json")).dependencies["react-native"]
+def hasOcrSdk = new File(repo, "third_party/ncnn/arm64-v8a/lib/libncnn.a").isFile()
+def requireOcr = findProperty("DOCUCRAFT_REQUIRE_OCR") ?: System.getenv("DOCUCRAFT_REQUIRE_OCR") ?:
+    (hasOcrSdk ? "ON" : "OFF")
+def ndkHome = System.getenv("ANDROID_NDK_HOME")
+def signing = ["PATH", "PASSWORD", "ALIAS", "KEY_PASSWORD"].collectEntries {
+    [(it): System.getenv("DOCUCRAFT_KEYSTORE_${it}")]
+}
+if (signing.values().any() && !signing.values().every()) {
+    throw new GradleException("Set all DOCUCRAFT_KEYSTORE_{PATH,PASSWORD,ALIAS,KEY_PASSWORD} variables")
+}
+
+android {
+    namespace "me.laumss.docucraft"
+    compileSdk 35
+    ndkVersion "27.3.13750724"
+    if (ndkHome && file(ndkHome).parentFile?.name != "ndk") {
+        ndkPath ndkHome
+    }
+    defaultConfig {
+        applicationId "me.laumss.docucraft"
+        minSdk 27
+        targetSdk 35
+        versionCode metadata.versionCode.toInteger()
+        versionName metadata.versionName
+        ndk { abiFilters "arm64-v8a" }
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_static", "-DDOCUCRAFT_REQUIRE_OCR=${requireOcr}",
+                          "-DDOCUCRAFT_DOCX=ON", "-DDOCUCRAFT_MOBI=ON"
+                targets "docucraft_jni"
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path file("src/main/cpp/CMakeLists.txt")
+            version "3.22.1"
+        }
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    signingConfigs {
+        if (signing.PATH) {
+            production {
+                storeFile file(signing.PATH)
+                storePassword signing.PASSWORD
+                keyAlias signing.ALIAS
+                keyPassword signing.KEY_PASSWORD
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signing.PATH ? signingConfigs.production : signingConfigs.debug
+        }
+    }
+    packaging {
+        jniLibs {
+            excludes += [
+                "libc++_shared", "libfbjni", "libhermes", "libhermestooling", "libjsctooling",
+                "libimagepipeline", "libjsi", "libnative-filters", "libnative-imagetranscoder",
+                "libreactnative"
+            ].collect { "**/${it}.so".toString() }
+        }
+    }
+}
+
+dependencies {
+    testImplementation "org.robolectric:robolectric:4.14.1"
+    implementation "com.google.zxing:core:3.5.3"
+    testImplementation "junit:junit:4.13.2"
+    testImplementation "org.json:json:20240303"
+    implementation "com.facebook.react:react-android:${rnVersion}"
+    implementation "com.facebook.react:hermes-android:${rnVersion}"
+}
+
+def generated = new File(repo, "build/generated")
+def bundle = tasks.register("bundlePlugin", Exec) {
+    workingDir repo
+    inputs.files(["index.js", "babel.config.js", "metro.config.js", "tsconfig.json",
+                  "package.json", "package-lock.json"].collect { new File(repo, it) })
+    inputs.dir(new File(repo, "assets"))
+    inputs.dir(new File(repo, "src"))
+    outputs.dir(generated)
+    doFirst {
+        if (project.hasProperty("useExistingBundle")) {
+            throw new GradleException("Bundle missing or stale. Rebuild without --use-existing-bundle.")
+        }
+        delete generated
+        generated.mkdirs()
+    }
+    commandLine "node", "node_modules/react-native/cli.js", "bundle", "--entry-file", "index.js",
+        "--platform", "android", "--dev", "false", "--max-workers", "2",
+        "--bundle-output", new File(generated, "index.bundle"), "--assets-dest", generated
+}
+
+["Debug": "dev", "Release": "release"].each { variant, flavor ->
+    def type = variant.toLowerCase(Locale.ROOT)
+    def apk = layout.buildDirectory.file("outputs/apk/${type}/app-${type}.apk")
+    def custom = layout.buildDirectory.file("outputs/apk/${type}/app-${type}-custom.apk")
+    def prepare = tasks.register("buildCustomApk${variant}") {
+        dependsOn "assemble${variant}"
+        inputs.file(apk)
+        outputs.file(custom)
+        doLast {
+            def file = apk.get().asFile
+            new ZipFile(file).withCloseable { archive ->
+                def libs = archive.entries().findAll { it.name.endsWith(".so") }*.name
+                if (libs != ["lib/arm64-v8a/libdocucraft_jni.so"]) {
+                    throw new GradleException("Unexpected plugin libraries: ${libs}")
+                }
+            }
+            java.nio.file.Files.copy(file.toPath(), custom.get().asFile.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+    tasks.register("packagePlugin${variant}", Zip) {
+        dependsOn bundle, prepare
+        archiveFileName = "DocuCraft-${flavor}.snplg"
+        destinationDirectory = new File(repo, "build/outputs")
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+        duplicatesStrategy = DuplicatesStrategy.FAIL
+        from(new File(repo, metadata.iconPath))
+        from(new File(repo, "PluginConfig.json")) {
+            filteringCharset = "UTF-8"
+            filter { line -> line.replace(metadata.iconPath, "/" + new File(metadata.iconPath).name) }
+        }
+        from(custom) { rename { "app.npk" } }
+        from(generated) { include "index.bundle", "drawable*/**", "raw/**" }
+        doFirst {
+            if (!new File(generated, "index.bundle").length()) {
+                throw new GradleException("Missing host bundle")
+            }
+        }
+    }
+}
