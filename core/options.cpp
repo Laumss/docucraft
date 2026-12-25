@@ -97,6 +97,8 @@ bool parseOptions(const std::string& jsonStr, Options* out, std::string* errMsg)
     readIfPresent(j, "pdfHeaderCutPercent", out->pdfHeaderCutPercent);
     readIfPresent(j, "pdfFooterCutPercent", out->pdfFooterCutPercent);
     readIfPresent(j, "pdfMaxOutputPages", out->pdfMaxOutputPages);
+    readIfPresent(j, "epubIndexOnly", out->epubIndexOnly);
+    readIfPresent(j, "epubPreviewChapter", out->epubPreviewChapter);
     readIfPresent(j, "pdfPreviewSourcePage", out->pdfPreviewSourcePage);
     readIfPresent(j, "pdfWatermarkThreshold", out->pdfWatermarkThreshold);
     readIfPresent(j, "pdfGamma", out->pdfGamma);

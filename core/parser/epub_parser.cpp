@@ -376,6 +376,7 @@ bool epubContainsMath(const std::filesystem::path& path) {
 
 bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
                EpubPreview* preview) {
+    const bool scoped = preview && (preview->indexOnly || !preview->chapter.empty());
     auto* imagePaths = preview ? &preview->imagePaths : nullptr;
     if (preview) {
         preview->partial = false;
@@ -438,7 +439,8 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
             bool isCss = media == "text/css"
                 || (href.size() > 4
                     && href.compare(href.size() - 4, 4, ".css") == 0);
-            if (isCss) {
+            if (currentJobCancelled()) return false;
+            if (isCss && !scoped) {
                 std::string cssText;
                 std::string cssPath = resolvePath(opfDir, href);
                 if (!cssPath.empty() && zip.readText(cssPath, &cssText)) {
@@ -474,7 +476,6 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
         return true;
     }
     bool firstItemref = true;
-    int sourceSpineIndex = 0;
     std::vector<std::string> spinePaths;
     EpubFootnoteStats footnotes;
     for (auto ir : childrenNamed(spine, "itemref")) {
@@ -504,10 +505,59 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
         std::string docPath = resolvePath(opfDir, href_it->second);
         if (docPath.empty()) continue;
 
-        if (preview && preview->opening && sourceSpineIndex >= 8) {
+        if (!zip.contains(docPath)) continue;
+        if (preview && preview->opening && spinePaths.size() >= 8) {
             preview->partial = true;
             break;
         }
+        spinePaths.push_back(std::move(docPath));
+    }
+    if (currentJobCancelled()) return false;
+
+    std::map<std::string, int> spineByPath;
+    for (size_t i = 0; i < spinePaths.size(); ++i)
+        spineByPath.emplace(spinePaths[i], (int)i);
+    if (!navPath.empty()) {
+        std::string navXml;
+        if (zip.readText(navPath, &navXml))
+            parseEpub3Nav(navXml, navPath, out, spineByPath, log);
+    }
+    const std::string tocId = spine.attribute("toc").as_string();
+    auto tocIt = idToHref.find(tocId);
+    if (tocIt != idToHref.end() && out->epubToc.empty()) {
+        const std::string ncxPath = resolvePath(opfDir, tocIt->second);
+        std::string ncxXml;
+        if (zip.readText(ncxPath, &ncxXml))
+            parseEpubNcx(ncxXml, ncxPath, out, spineByPath, log);
+    }
+    if (log && !out->epubToc.empty()) {
+        char msg[96];
+        std::snprintf(msg, sizeof(msg), "EPUB navigation entries: %zu",
+                      out->epubToc.size());
+        log->log(LogLevel::Info, "epub", msg);
+    }
+    if (preview && preview->indexOnly) return !currentJobCancelled();
+
+    int first = 0, end = (int)spinePaths.size();
+    if (scoped) {
+        bool found = preview->chapter == "front";
+        for (size_t i = 0; i < out->epubToc.size(); ++i) {
+            const auto& entry = out->epubToc[i];
+            if (entry.sourceSpineIndex < 0) continue;
+            if (!found) {
+                if (out->epubTarget(i) != preview->chapter) continue;
+                first = entry.sourceSpineIndex;
+                found = true;
+            } else if (entry.sourceSpineIndex >= first) {
+                end = std::max(first + 1, entry.sourceSpineIndex + (entry.fragment.empty() ? 0 : 1));
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    for (int sourceSpineIndex = first; sourceSpineIndex < end; ++sourceSpineIndex) {
+        if (currentJobCancelled()) return false;
+        const auto& docPath = spinePaths[sourceSpineIndex];
         std::string xhtml;
         if (!zip.readText(docPath, &xhtml)) {
             if (log) log->log(LogLevel::Warn, "epub", ("missing spine entry: " + docPath).c_str());
@@ -528,6 +578,7 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
             return zip.readText(resolvePath(docDir, src), data);
         };
         ctx.registerFonts = [&](const auto& css, const auto& href) {
+            if (scoped) return;
             const auto base = href.empty() ? docDir : parentPath(resolvePath(docDir, href));
             registerFontsFromCss(css, base, fontEntries, out, &zip, log);
         };
@@ -561,8 +612,7 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
                 }
             }
         }
-        spinePaths.push_back(docPath);
-        ++sourceSpineIndex;
+
     }
     if (log && (footnotes.moved > 0 || footnotes.unresolved > 0)) {
         char msg[120];
@@ -602,28 +652,6 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
         }
     }
 
-    std::map<std::string, int> spineByPath;
-    for (size_t i = 0; i < spinePaths.size(); ++i)
-        spineByPath.emplace(spinePaths[i], (int)i);
-    if (!navPath.empty()) {
-        std::string navXml;
-        if (zip.readText(navPath, &navXml))
-            parseEpub3Nav(navXml, navPath, out, spineByPath, log);
-    }
-    const std::string tocId = spine.attribute("toc").as_string();
-    auto tocIt = idToHref.find(tocId);
-    if (tocIt != idToHref.end() && out->epubToc.empty()) {
-        const std::string ncxPath = resolvePath(opfDir, tocIt->second);
-        std::string ncxXml;
-        if (zip.readText(ncxPath, &ncxXml))
-            parseEpubNcx(ncxXml, ncxPath, out, spineByPath, log);
-    }
-    if (log && !out->epubToc.empty()) {
-        char msg[96];
-        std::snprintf(msg, sizeof(msg), "EPUB navigation entries: %zu",
-                      out->epubToc.size());
-        log->log(LogLevel::Info, "epub", msg);
-    }
     return true;
 }
 

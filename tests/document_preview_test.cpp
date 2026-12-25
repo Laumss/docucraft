@@ -685,6 +685,14 @@ fs::path writeEpub(const fs::path& epub, const std::vector<std::pair<std::string
     std::string manifest, spine;
     for (size_t i = 0; i < files.size(); ++i) {
         const std::string id = "c" + std::to_string(i);
+        if (files[i].first == "nav.xhtml") {
+            manifest += R"(<item id="nav" properties="nav" href="nav.xhtml" media-type="application/xhtml+xml"/>)";
+            continue;
+        }
+        if (files[i].first == "toc.ncx") {
+            manifest += R"(<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>)";
+            continue;
+        }
         if (files[i].first == "photo.jpg") {
             manifest += R"(<item id="photo" href="photo.jpg" media-type="image/jpeg"/>)";
             continue;
@@ -697,7 +705,7 @@ fs::path writeEpub(const fs::path& epub, const std::vector<std::pair<std::string
                     "\" media-type=\"application/xhtml+xml\"/>";
         spine += "<itemref idref=\"" + id + "\"/>";
     }
-    add("main.opf", "<package><manifest>" + manifest + "</manifest><spine>" + spine + "</spine></package>");
+    add("main.opf", "<package><manifest>" + manifest + "</manifest><spine toc=\"ncx\">" + spine + "</spine></package>");
     for (const auto& [path, text] : files) add(path, text);
     assert(zip.close());
     return epub;
@@ -707,6 +715,54 @@ std::string paragraphs(const std::string& line, int n) {
     std::string out;
     for (int i = 0; i < n; ++i) out += "<p>" + line + std::to_string(i) + ".</p>";
     return out;
+}
+
+void bilingualEpubIndexAndChapter() {
+    Fixture f;
+    auto extract = [&](const fs::path& path, json opts) {
+        auto dir = f.dir / "out";
+        fs::remove_all(dir);
+        assert(ink_extract(path.u8string().c_str(), opts.dump().c_str(), dir.u8string().c_str(),
+                           "chapter", nullptr, nullptr, nullptr, nullptr) == INK_OK);
+        return json::parse(std::ifstream(dir / "source.json"));
+    };
+    const auto path = writeEpub(f.dir / "chapters.epub", {
+        {"nav.xhtml", R"(<html><body><nav epub:type="toc"><ol>
+            <li><a href="one.xhtml">First</a><ol><li><a href="one.xhtml#sub">Second</a></li></ol></li>
+            <li><a href="end.xhtml#last">End</a></li></ol></nav></body></html>)"},
+        {"before.xhtml", "<html><body><p>preface</p></body></html>"},
+        {"one.xhtml", R"(<html><body><p>before</p><img src="photo.jpg"/><h2 id="sub">start</h2></body></html>)"},
+        {"mid.xhtml", "<html><body><p>continued</p></body></html>"},
+        {"end.xhtml", R"(<html><body><p>tail</p><h1 id="last">after</h1><img src="photo.jpg"/></body></html>)"},
+        {"photo.jpg", "photo"}
+    });
+    const json index = extract(path, {{"epubIndexOnly", true}});
+    assert(index["blocks"].empty());
+    assert(index["sections"].size() == 4 && index["sections"][2]["level"] == 2);
+    assert(std::distance(fs::directory_iterator(f.dir / "out"), fs::directory_iterator{}) == 1);
+    const auto key = index["sections"][2].at("target");
+    const auto chapter = extract(path, {{"epubPreviewChapter", key}});
+    auto text = chapter["blocks"].dump();
+    assert(text.find("start") != std::string::npos && text.find("continued") != std::string::npos);
+    assert(text.find("tail") != std::string::npos && text.find("after") == std::string::npos);
+    assert(text.find("before") == std::string::npos && text.find("preface") == std::string::npos);
+    assert(std::distance(fs::directory_iterator(f.dir / "out"), fs::directory_iterator{}) == 1);
+    const auto first = extract(path, {{"epubPreviewChapter", index["sections"][1]["target"]}});
+    assert(first["blocks"].dump().find("start") == std::string::npos);
+    assert(first["blocks"].dump().find("img_") != std::string::npos);
+    const auto full = extract(path, json::object());
+    assert(full["sections"][2]["target"] == key);
+    assert(full["sections"][1]["lastBlock"] == full["sections"][2]["lastBlock"]);
+    auto ncx = writeEpub(f.dir / "old.epub", {
+        {"toc.ncx", R"(<ncx><navMap><navPoint><navLabel><text>NCX</text></navLabel>
+            <content src="a.xhtml"/></navPoint></navMap></ncx>)"},
+        {"a.xhtml", "<html><body><p>body</p></body></html>"}
+    });
+    auto legacy = extract(ncx, {{"epubIndexOnly", true}});
+    assert(legacy["blocks"].empty() && legacy["sections"][0]["title"] == "NCX");
+    const auto plain = writeEpub(f.dir / "plain.epub", {{"a.xhtml","<html><body><h1>title</h1></body></html>"}});
+    assert(extract(plain, {{"epubIndexOnly", true}})["sections"].empty());
+    assert(!extract(plain, json::object())["sections"].empty());
 }
 
 void epubStylesStayInTheirChapter() {
@@ -959,6 +1015,7 @@ int main() {
     comicOutlineReportsEmptyForImagelessSources();
 #endif
 #if DOCUCRAFT_TEST_EPUB
+    bilingualEpubIndexAndChapter();
     epubStylesStayInTheirChapter();
     epubPageMarginsComeFromReader();
     epubSpacingAndParseReuse();

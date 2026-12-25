@@ -16,7 +16,7 @@ internal class SourceNotices(
     fun reset() { last = null }
 
     fun outlined(item: ConversionItem, outline: PreviewOutline) {
-        if (outline.pages || outline.units.any { it.chars > 0 }) return
+        if (outline.pages || outline.units.any { it.chars != 0 }) return
         when (ModeTabs.tabOf(item.mode)) {
             Tab.REFLOW -> if (Mode.COMIC in Modes.choices(item.source.path))
                 ask(item, "reflow_image_book", "switch_comic", switchComic)

@@ -12,6 +12,7 @@ import me.laumss.docucraft.translate.BilingualPreview
 import me.laumss.docucraft.translate.BilingualText
 import me.laumss.docucraft.translate.TranslatePrompt
 import me.laumss.docucraft.translate.TranslationMemory
+import me.laumss.docucraft.translate.SourceCache
 import me.laumss.docucraft.translate.isTranslatable
 import org.json.JSONObject
 import java.io.Closeable
@@ -94,7 +95,9 @@ internal object PreviewDefaults {
                 else -> hostPage.coerceIn(0, last)
             }
             outline.pages -> ((hostPage ?: 0) / outline.pagesPerUnit.coerceAtLeast(1)).coerceIn(0, last)
-            else -> outline.units.indexOfFirst { it.chars >= BODY_CHARS }.coerceAtLeast(0)
+            else -> outline.units.indexOfFirst {
+                it.chars >= BODY_CHARS || (it.chars < 0 && it.title.isNotBlank())
+            }.coerceAtLeast(0)
         }
         return PreviewPosition(unit, 0)
     }
@@ -108,6 +111,7 @@ internal class DocumentPreview(
 ) : Closeable {
     private val bilingual = BilingualPreview(ctx, Dirs.cache(ctx, "preview/bilingual"))
     private var current: Run? = null
+    private var outlinedPath: String? = null
     private var closed = false
     private var openingQueue: WorkQueue? = null
     private var openingRun: Run? = null
@@ -208,6 +212,7 @@ internal class DocumentPreview(
         }
         fun release() {
             native.release()
+            SourceCache.releasePreview(Dirs.cache(ctx, "preview/bilingual"))
             PreviewLog.debug { "cache.release" }
         }
         queue.close { openingQueue?.close(::release) ?: release() }
@@ -215,18 +220,22 @@ internal class DocumentPreview(
 
     private fun <T> submit(item: ConversionItem, at: PreviewPosition?, done: (Result<T>) -> Unit, work: (Run) -> T) {
         val run = Run()
+        val delay: Long
         synchronized(this) {
             if (closed) return
             cancelOpening()
             current?.stop()
             current = run
+            val path = item.paths.first()
+            delay = if (at == null && outlinedPath != null && outlinedPath != path) 250L else 0L
+            if (at == null) outlinedPath = path
         }
         PreviewLog.debug {
             val action = if (at == null) "outline" else "render ${PreviewLog.position(at)}"
             val ext = Modes.ext(item.source.path).takeIf { it in Modes.supported } ?: "other"
             "req=${run.id} start $action mode=${item.mode} type=$ext files=${item.paths.size} ocr=${item.ocr}"
         }
-        queue.submit(0, {
+        queue.submit(delay, {
             val start = System.nanoTime()
             val result = runCatching { work(run) }
             result.onFailure { e -> PreviewLog.failure(e) { "req=${run.id} failed" } }
@@ -249,7 +258,8 @@ internal class DocumentPreview(
         val images = item.mode == Mode.IMAGE_PDF || item.mode == Mode.COMIC && isImage(item.source)
         if (images) return PreviewOutline(true, item.paths.map { PreviewUnit("", 1, 0) })
         if (isBilingual(item) && !isPdf(item.source)) {
-            return PreviewOutline(false, bilingual.units(bilingual.source(item, options(item, settings), null, run.ticket)))
+            val source = bilingual.source(item, options(item, settings), null, run.ticket)
+            return PreviewOutline(false, bilingual.units(source, run.ticket.cancelled))
         }
         val json = JSONObject(run.call { job ->
             PreviewLog.debug { "req=${run.id} job=${job.take(8)} native.outline" }
@@ -323,20 +333,32 @@ internal class DocumentPreview(
                                run: Run, size: Pair<Int, Int>): PreviewSheet {
         val options = options(item, settings)
         val pdf = isPdf(item.source)
-        val source = bilingual.source(item, options, if (pdf) at.unit else null, run.ticket)
+        val source = bilingual.source(item, options, at.unit, run.ticket)
+        Dirs.checkActive(run.ticket.cancelled)
         val target = settings.translate.target.ifBlank { TranslatePrompt.defaultTarget(Strings.isZh) }
-        val texts = bilingual.texts(source, at.unit, pdf)
+        val texts = bilingual.texts(source, at.unit, pdf, run.ticket.cancelled)
         if (pdf && !item.ocr && texts.none { it.isTranslatable() })
             return PreviewSheet(null, 0, note = Strings.t("preview_needs_ocr"))
         val memory = TranslationMemory(Dirs.cache(ctx, "translate-v2"), target, texts, run.ticket.cancelled)
-        val (book, missing) = bilingual.chapter(source, at.unit, target, pdf) { memory[it] }
+        val (book, missing) = bilingual.chapter(source, at.unit, target, pdf) {
+            Dirs.checkActive(run.ticket.cancelled)
+            memory[it]
+        }
+        Dirs.checkActive(run.ticket.cancelled)
         val note = if (missing > 0) Strings.t("preview_untranslated") else null
         if (item.mode == Mode.BILINGUAL_TXT) return PreviewSheet(null, 1, BilingualText.format(book), note)
         if (!book.getJSONArray("blocks").let { it.length() > 0 }) {
             return PreviewSheet(null, 0, note = note)
         }
-        val text = book.toString()
         val root = Dirs.cache(ctx, "preview/bilingual").apply { mkdirs() }
+        val blocks = book.getJSONArray("blocks")
+        for (i in 0 until blocks.length()) {
+            Dirs.checkActive(run.ticket.cancelled)
+            val block = blocks.getJSONObject(i)
+            val image = block.optString("image")
+            if (image.isNotBlank()) block.put("image", File(source.dir, image).relativeTo(root).path)
+        }
+        val text = book.toString()
         val file = File(root, "preview-${Integer.toHexString(text.hashCode())}.bilingual.json")
         root.listFiles { f -> f.name.endsWith(".bilingual.json") && f != file }.orEmpty().forEach { it.delete() }
         if (!file.isFile) file.writeText(text)

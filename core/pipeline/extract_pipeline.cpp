@@ -1,12 +1,56 @@
 #include "pipeline/extract_pipeline.h"
 #include "pipeline/text_pipeline.h"
 #include "parser/pdf_parser.h"
+#if DOCUCRAFT_HAS_EPUB
+#include "parser/epub_parser.h"
+#include "util/zip_reader.h"
+#endif
 #include "parser/text_normalizer.h"
 #include "source_export.h"
 #include "pipeline/pipeline_utils.h"
 #include "util/cancel.h"
 
 namespace docucraft {
+
+#if DOCUCRAFT_HAS_EPUB && DOCUCRAFT_HAS_TEXT_MODE
+static bool selectEpubChapter(const std::filesystem::path& input, Document& doc,
+                              const EpubPreview& preview) {
+    const auto sections = buildSourceSections(doc, 0);
+    int first = -1, end = (int)doc.blocks.size();
+    for (const auto& section : sections) {
+        if (first >= 0) {
+            if (section.firstBlock > first) {
+                end = section.firstBlock;
+                break;
+            }
+        } else if (section.tocIndex >= 0 ? doc.epubTarget(section.tocIndex) == preview.chapter
+                                         : preview.chapter == "front" && section.firstBlock == 0) {
+            first = section.firstBlock;
+        }
+    }
+    if (first < 0 || currentJobCancelled()) return false;
+    while (end > first && doc.blocks[end - 1].kind == BlockKind::PageBreak) --end;
+    while (first < end && doc.blocks[first].kind == BlockKind::PageBreak) ++first;
+    doc.blocks.resize(end);
+    doc.blocks.erase(doc.blocks.begin(), doc.blocks.begin() + first);
+    doc.epubToc.clear();
+    ZipReader zip;
+    bool opened = false;
+    for (const auto& block : doc.blocks) {
+        if (currentJobCancelled()) return false;
+        if (block.kind != BlockKind::Image || block.imageIndex < 0) continue;
+        const auto i = (size_t)block.imageIndex;
+        if (i >= preview.imagePaths.size() || i >= doc.images.size()) continue;
+        if (!opened) {
+            if (!zip.open(input)) return false;
+            zip.entries();
+            opened = true;
+        }
+        zip.read(preview.imagePaths[i], &doc.images[i].rawBytes);
+    }
+    return true;
+}
+#endif
 
 ink_status_t extractSource(const std::filesystem::path& input,
                         const std::filesystem::path& outDir,
@@ -49,7 +93,17 @@ ink_status_t extractSource(const std::filesystem::path& input,
     emit(progressCb, progressUserdata, jobId, INK_STAGE_PARSE, 0);
     if (format == "epub") {
 #if DOCUCRAFT_HAS_EPUB
-        status = parseInput(input, &doc, eo, log, &pdfOcrText);
+        if (eo.epubIndexOnly || !eo.epubPreviewChapter.empty()) {
+            EpubPreview preview;
+            preview.indexOnly = eo.epubIndexOnly;
+            preview.chapter = eo.epubPreviewChapter;
+            status = parseInput(input, &doc, eo, log, &pdfOcrText, &preview);
+            if (status != INK_OK) return status;
+            if (!preview.indexOnly && !selectEpubChapter(input, doc, preview))
+                return currentJobCancelled() ? INK_ERR_CANCELLED : INK_ERR_PARSE;
+        } else {
+            status = parseInput(input, &doc, eo, log, &pdfOcrText);
+        }
 #endif
         if (status != INK_OK && !currentJobCancelled()) {
             doc = Document{};
@@ -77,7 +131,8 @@ ink_status_t extractSource(const std::filesystem::path& input,
     emit(progressCb, progressUserdata, jobId, INK_STAGE_PARSE, 100);
     if (currentJobCancelled()) return INK_ERR_CANCELLED;
     if (pageBased) joinSplitParagraphs(&doc);
-    if (!writeSourceExport(doc, format, outDir, log)) return INK_ERR_WRITE_OUTPUT;
+    if (!writeSourceExport(doc, format, outDir, log, format == "epub" && eo.epubIndexOnly,
+                           format == "epub" && !eo.epubPreviewChapter.empty())) return INK_ERR_WRITE_OUTPUT;
     return INK_OK;
 #else
     (void)input; (void)outDir; (void)opts; (void)jobId; (void)progressCb; (void)progressUserdata;

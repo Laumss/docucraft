@@ -15,25 +15,48 @@ internal class BilingualPreview(
     private val extract: (File, File, JSONObject, ConversionSession.Ticket) -> Unit =
         { input, dir, options, ticket -> DocConverter.extract(input, dir, options, ticket) },
 ) {
-    fun source(item: ConversionItem, options: JSONObject, page: Int?, ticket: ConversionSession.Ticket): BilingualSource {
-        BilingualSource.cached(ctx, item.source, options)?.let { return it }
+    fun source(item: ConversionItem, options: JSONObject, unit: Int?, ticket: ConversionSession.Ticket): BilingualSource {
         val scoped = JSONObject(options.toString())
             .put("ocrCacheDir", Dirs.cache(ctx, "ocr").absolutePath)
             .put("previewOcrCacheDir", Dirs.cache(ctx, "preview/ocr").absolutePath)
-        if (page != null) scoped.put("pdfPreviewSourcePage", page)
-        return BilingualSource.load(ctx, item.source, scoped, ticket, null, previewRoot) { input, dir, o, t, _ ->
-            extract(input, dir, o, t)
+        fun load(opts: JSONObject) = BilingualSource.load(ctx, item.source, opts, ticket, null, previewRoot) {
+            input, dir, o, t, _ -> extract(input, dir, o, t)
+        }
+        if (item.source.extension.equals("epub", true)) {
+            val index = try {
+                load(JSONObject(scoped.toString()).put("epubIndexOnly", true))
+            } catch (e: IllegalStateException) {
+                Dirs.checkActive(ticket.cancelled)
+                null
+            }
+            if (index != null && index.indexOnly && index.chapters.chapters.isNotEmpty()) {
+                if (unit == null) return index
+                val target = index.chapters.chapters[unit].target
+                return load(scoped.put("epubPreviewChapter", target))
+            }
+        }
+        BilingualSource.cached(ctx, item.source, options)?.let { return it }
+        if (item.pdfSource && unit != null) scoped.put("pdfPreviewSourcePage", unit)
+        return load(scoped)
+    }
+
+    fun units(source: BilingualSource, cancelled: () -> Boolean = { false }): List<PreviewUnit> {
+        val chapters = source.chapters.chapters
+        if (source.indexOnly) return chapters.map { PreviewUnit(it.title, it.level, -1) }
+        if (chapters.isEmpty()) return listOf(PreviewUnit("", 1, chars(source, blocks(source, 0, false), cancelled)))
+        return chapters.mapIndexed { i, chapter ->
+            Dirs.checkActive(cancelled)
+            PreviewUnit(chapter.title, chapter.level, chars(source, blocks(source, i, false), cancelled))
         }
     }
 
-    fun units(source: BilingualSource): List<PreviewUnit> {
-        val chapters = source.chapters.chapters
-        if (chapters.isEmpty()) return listOf(PreviewUnit("", 1, chars(source, blocks(source, 0, false))))
-        return chapters.mapIndexed { i, chapter -> PreviewUnit(chapter.title, chapter.level, chars(source, blocks(source, i, false))) }
+    fun texts(source: BilingualSource, unit: Int, pages: Boolean = false,
+              cancelled: () -> Boolean = { false }): Set<String> = linkedSetOf<String>().apply {
+        for (index in blocks(source, unit, pages)) {
+            Dirs.checkActive(cancelled)
+            source.texts(index) { add(it) }
+        }
     }
-
-    fun texts(source: BilingualSource, unit: Int, pages: Boolean = false): Set<String> =
-        linkedSetOf<String>().apply { for (index in blocks(source, unit, pages)) source.texts(index) { add(it) } }
 
     fun chapter(source: BilingualSource, unit: Int, target: String, pages: Boolean = false,
                 memory: (String) -> String?): Pair<JSONObject, Int> {
@@ -48,7 +71,7 @@ internal class BilingualPreview(
         if (pages) return source.select(Scope.Pages(setOf(unit)))
         val chapters = source.chapters.chapters
         val count = source.blocks.length()
-        if (chapters.isEmpty()) return (0 until count).toList()
+        if (source.singleChapter || chapters.isEmpty()) return (0 until count).toList()
         val index = unit.coerceIn(0, chapters.size - 1)
         val chapter = chapters[index]
         val next = chapters.getOrNull(index + 1)?.firstBlock ?: Int.MAX_VALUE
@@ -57,11 +80,27 @@ internal class BilingualPreview(
         return (if (own.isEmpty()) first..minOf(chapter.lastBlock, count - 1) else own).toList()
     }
 
-    private fun chars(source: BilingualSource, indices: List<Int>): Int {
+    private fun chars(source: BilingualSource, indices: List<Int>, cancelled: () -> Boolean): Int {
         var total = 0
-        for (index in indices) source.texts(index) {
-            if (it.isTranslatable()) total += it.codePointCount(0, it.length)
+        for (index in indices) {
+            Dirs.checkActive(cancelled)
+            source.texts(index) { if (it.isTranslatable()) total += it.codePointCount(0, it.length) }
         }
         return total
     }
+}
+
+internal fun readTranslationScope(ctx: Context, item: ConversionItem, options: JSONObject, pages: Boolean,
+                                  ticket: ConversionSession.Ticket): Pair<TranslateScopePages, Int> {
+    if (pages) {
+        val count = runCatching {
+            android.os.ParcelFileDescriptor.open(item.source, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                android.graphics.pdf.PdfRenderer(fd).use { it.pageCount }
+            }
+        }.getOrNull()
+        if (count != null && count > 0) return TranslateScopePages(emptyList()) to count
+    }
+    val source = if (item.pdfSource) BilingualSource.load(ctx, item.source, options, ticket)
+        else BilingualPreview(ctx, Dirs.cache(ctx, "preview/bilingual")).source(item, options, null, ticket)
+    return source.chapters to source.pages
 }

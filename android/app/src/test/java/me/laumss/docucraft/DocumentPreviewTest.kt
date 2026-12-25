@@ -460,4 +460,32 @@ class DocumentPreviewTest {
         assertEquals(2, sheet.page)
         assertNotNull(sheet.bitmap)
     }
+
+    @Test fun fastDocumentSwitchSkipsIntermediateOutline() {
+        val posts = Posts()
+        val fake = FakeNative()
+        val delivered = mutableListOf<Int>()
+        DocumentPreview(ctx, device, fake, posts.queue()).use { preview ->
+            fun request(i: Int) {
+                val item = ConversionItem(listOf(file("txt").path), Mode.REFLOW)
+                preview.outline(item, AppSettings()) { delivered += i }
+            }
+            request(0)
+            posts.await(1)
+            posts.run()
+            posts.list.clear()
+            request(1)
+            Thread.sleep(50)
+            request(2)
+            posts.await(1)
+            posts.run()
+        }
+        assertEquals(listOf(0, 2), delivered)
+        assertEquals(listOf("outline", "outline"), fake.calls)
+    }
+
+    @Test fun indexedBookOpensFirstNamedChapterWhenHostHasNoPosition() {
+        val outline = PreviewOutline(false, listOf(PreviewUnit("",1,-1), PreviewUnit("Start",1,-1)))
+        assertEquals(PreviewPosition(1,0), PreviewDefaults.position(outline, Mode.BILINGUAL_PDF, null))
+    }
 }

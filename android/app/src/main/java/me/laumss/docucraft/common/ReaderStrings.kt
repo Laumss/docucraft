@@ -102,6 +102,7 @@ internal val readerWords = mapOf(
     "bi_no_phone" to Words("连不上手机：在 Notipal 里配对手机，并在手机上打开 RikkaHub 的网页服务", "Cannot reach the phone. Pair it in Notipal and turn on RikkaHub's web server", "連不上手機：在 Notipal 裡配對手機，並在手機上開啟 RikkaHub 的網頁服務", "スマートフォンに接続できません。Notipalでスマートフォンをペアリングし、RikkaHubのウェブサーバーをオンにしてください"),
     "bi_phone_outdated" to Words("手机上的 RikkaHub 没有翻译接口，请更新", "RikkaHub on the phone has no translation endpoint. Update it", "手機上的 RikkaHub 沒有翻譯介面，請更新", "スマートフォン上のRikkaHubに翻訳エンドポイントがありません。アップデートしてください"),
     "bi_notipal_failed" to Words("翻译服务出错：%s", "Translation service error: %s", "翻譯服務出錯：%s", "翻訳サービスエラー: %s"),
+    "bi_indexing" to Words("读取目录…", "Reading chapters…", "讀取目錄…", "目次を読み込み中…"),
     "bi_extracting" to Words("提取原文…", "Extracting text…", "提取原文…", "原文を抽出中…"),
     "bi_translating" to Words("翻译 %1\$d/%2\$d 段 · 已用 %3\$s", "Translating %1\$d/%2\$d · %3\$s", "翻譯 %1\$d/%2\$d 段 · 已用 %3\$s", "翻訳中 %1\$d/%2\$d段落 · 経過%3\$s"),
     "bi_layout" to Words("排版 · %d%%", "Layout · %d%%", "排版 · %d%%", "レイアウト · %d%%"),

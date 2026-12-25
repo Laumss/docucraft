@@ -130,6 +130,8 @@ struct Options {
     int pdfHeaderCutPercent = -1;
     int pdfFooterCutPercent = -1;
     int pdfMaxOutputPages = 0;
+    bool epubIndexOnly = false;
+    std::string epubPreviewChapter;
     int pdfPreviewSourcePage = -1;
     int pdfWatermarkThreshold = 0;
     double pdfGamma = 0.0;

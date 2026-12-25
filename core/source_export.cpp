@@ -127,7 +127,8 @@ std::vector<SourceSection> buildSourceSections(const Document& doc, int pages) {
         starts.push_back({trimText(e.title), std::max(1, e.level), start});
     }
     if (starts.empty()) {
-        for (const auto& e : doc.epubToc) {
+        for (size_t i = 0; i < doc.epubToc.size(); ++i) {
+            const auto& e = doc.epubToc[i];
             if (currentJobCancelled()) return {};
             int start = -1;
             auto id = anchors.find({e.targetPath, e.fragment});
@@ -136,7 +137,7 @@ std::vector<SourceSection> buildSourceSections(const Document& doc, int pages) {
             if (!e.fragment.empty() && id != anchors.end()) start = id->second;
             else if (path != paths.end()) start = path->second;
             else if (page != onPage.end()) start = page->second.front();
-            if (start >= 0) starts.push_back({trimText(e.title), std::max(1, e.level), start});
+            if (start >= 0) starts.push_back({trimText(e.title), std::max(1, e.level), start, -1, (int)i});
         }
     }
     if (starts.empty()) {
@@ -282,7 +283,8 @@ const char* imageFileExtension(const std::vector<uint8_t>& b) {
 }
 
 bool writeSourceExport(const Document& doc, const std::string& format,
-                       const std::filesystem::path& outDir, Logger* log) {
+                       const std::filesystem::path& outDir, Logger* log, bool indexOnly,
+                       bool singleChapter) {
     std::error_code ec;
     std::filesystem::create_directories(outDir, ec);
     if (!std::filesystem::is_directory(outDir)) {
@@ -373,8 +375,21 @@ bool writeSourceExport(const Document& doc, const std::string& format,
         pageBefore[i] = previous;
     }
     json secs = json::array();
+    if (indexOnly) {
+        for (size_t i = 0; i < doc.epubToc.size(); ++i) {
+            if (currentJobCancelled()) return false;
+            const auto& e = doc.epubToc[i];
+            if (e.sourceSpineIndex < 0) continue;
+            if (secs.empty() && e.sourceSpineIndex > 0)
+                secs.push_back({{"title", ""}, {"level", 1}, {"target", "front"}});
+            secs.push_back({{"title", e.title}, {"level", e.level}, {"target", doc.epubTarget(i)}});
+        }
+    }
     for (const auto& s : sections) {
         json o;
+        if (format == "epub" && s.tocIndex >= 0) o["target"] = doc.epubTarget(s.tocIndex);
+        else if (format == "epub" && !doc.epubToc.empty() && s.firstBlock == 0 && s.title.empty())
+            o["target"] = "front";
         o["title"] = s.title;
         o["level"] = s.level;
         o["firstBlock"] = s.firstBlock;
@@ -402,6 +417,8 @@ bool writeSourceExport(const Document& doc, const std::string& format,
 
     json root;
     root["version"] = 1;
+    if (indexOnly) root["indexOnly"] = true;
+    if (singleChapter) root["singleChapter"] = true;
     root["title"] = doc.title;
     root["author"] = doc.author;
     root["format"] = format;

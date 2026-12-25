@@ -11,13 +11,15 @@
 namespace docucraft {
 
 bool writeSourceExport(const Document& doc, const std::string& format,
-                       const std::filesystem::path& outDir, Logger* log);
+                       const std::filesystem::path& outDir, Logger* log, bool indexOnly = false,
+                       bool singleChapter = false);
 
 struct SourceSection {
     std::string title;
     int level = 1;
     int firstBlock = 0;
     int lastBlock = -1;
+    int tocIndex = -1;
 };
 
 std::vector<SourceSection> buildSourceSections(const Document& doc, int pages);

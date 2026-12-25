@@ -133,4 +133,140 @@ class BilingualPreviewTest {
         assertTrue(options!!.getString("previewOcrCacheDir").endsWith("/preview/ocr"))
         assertTrue(options!!.getString("ocrCacheDir").endsWith("/ocr"))
     }
+
+    @Test fun epubOutlineDoesNotExtractABook() {
+        val preview = BilingualPreview(ctx, File(ctx.cacheDir, "index")) { _, dir, opts, _ ->
+            assertTrue(opts.optBoolean("epubIndexOnly"))
+            File(dir, "source.json").writeText("""{"indexOnly":true,"blocks":[],
+                "sections":[{"title":"First","target":"a#start","level":1}]}""")
+        }
+        val item = ConversionItem(listOf(text("illustrated.epub").path), Mode.BILINGUAL_PDF)
+        val index = preview.source(item, JSONObject(), null, ticket())
+        assertEquals("First", preview.units(index).single().title)
+    }
+
+    @Test fun previewAndFormalReadShareCompletedFullExtraction() {
+        val input = text("full.md")
+        val item = ConversionItem(listOf(input.path), Mode.BILINGUAL_PDF)
+        val preview = BilingualPreview(ctx, Dirs.cache(ctx, "preview/bilingual")) { _, dir, _, _ ->
+            File(dir, "source.json").writeText(book.toString())
+        }
+        preview.source(item, JSONObject(), null, ticket())
+        val formal = BilingualSource.load(ctx, input, JSONObject(), ticket()) { _, _, _, _, _ ->
+            fail("full extraction already finished")
+        }
+        assertEquals(5, formal.blocks.length())
+    }
+
+    @Test fun smallCachedBooksReuseParsedBlocksButNotUiState() {
+        val input = text("reuse.md")
+        fun load() = BilingualSource.load(ctx, input, JSONObject(), ticket()) { _, dir, _, _, _ ->
+            File(dir, "source.json").writeText(book.toString())
+        }
+        val first = load()
+        first.chapters.toggle(0)
+        val second = load()
+        assertSame(first.blocks, second.blocks)
+        assertTrue(second.chapters.expanded(0))
+    }
+
+    @Test fun smallEntriesAreNotEvictedByDocumentCount() {
+        val root = File(ctx.cacheDir, "tiny")
+        val inputs = List(7) { text("small-$it.txt") }
+        var calls = 0
+        for (file in inputs + inputs.first()) {
+            BilingualSource.load(ctx, file, JSONObject(), ticket(), root = root) { _, dir, _, _, _ ->
+                calls++
+                File(dir, "source.json").writeText(book.toString())
+            }
+        }
+        assertEquals(7, calls)
+    }
+
+    @Test fun diskLimitEvictsOlderLargeSourcesAndProtectsTheActiveOne() {
+        val root = Dirs.cache(ctx, "preview/bilingual")
+        fun load(name: String) = BilingualSource.load(ctx, text(name), JSONObject(), ticket(), root = root) { _, dir, _, _, _ ->
+            File(dir, "source.json").writeText(book.toString())
+            java.io.RandomAccessFile(File(dir, "picture"), "rw").use { it.setLength(64L * 1024 * 1024) }
+        }
+        val old = load("first.md")
+        val active = load("second.md")
+        assertTrue(active.dir.exists())
+        assertFalse(old.dir.exists())
+    }
+
+    @Test fun chapterTargetsSurvivePrefaceAndCacheIsolation() {
+        val input = text("target.epub")
+        val item = ConversionItem(listOf(input.path), Mode.BILINGUAL_PDF)
+        val calls = mutableListOf<String>()
+        val index = """{"indexOnly":true,"blocks":[],"sections":[
+            {"level":1,"title":"Same","target":"1:a#x"},{"level":2,"title":"Same","target":"2:a#y"}]}"""
+        val root = Dirs.cache(ctx, "preview/bilingual")
+        val preview = BilingualPreview(ctx, root) { _, dir, opts, _ ->
+            val id = if (opts.optBoolean("epubIndexOnly")) "index" else opts.getString("epubPreviewChapter")
+            calls += id
+            File(dir, "source.json").writeText(if (id == "index") index else
+                """{"singleChapter":true,"blocks":[{"kind":"paragraph","text":"$id"}]}""")
+        }
+        val tree = preview.source(item, JSONObject(), null, ticket()).chapters
+        val scope = readTranslationScope(ctx, item, JSONObject(), false, ticket()).first
+        assertEquals(tree.chapters, scope.chapters)
+        val selected = scope.selection(setOf(1))
+        val child = preview.source(item, JSONObject(), 1, ticket())
+        assertEquals(setOf("2:a#y"), preview.texts(child, 1))
+        preview.source(item, JSONObject(), 0, ticket())
+        preview.source(item, JSONObject(), 1, ticket())
+        assertEquals(listOf("index", "2:a#y", "1:a#x"), calls)
+        val full = BilingualSource.load(ctx, input, JSONObject(), ticket()) { _, dir, _, _, _ ->
+            val sections = book.getJSONArray("sections")
+            sections.getJSONObject(1).put("target","1:a#x").put("lastBlock",4)
+            sections.getJSONObject(2).put("target","2:a#y")
+            File(dir,"source.json").writeText(book.toString())
+        }
+        assertFalse(full.singleChapter)
+        assertEquals(listOf(4), full.select(selected))
+        assertEquals(listOf(1,2,3,4), full.select(tree.selection(setOf(0,1))))
+        assertThrows(NoTranslationText::class.java) {
+            full.select(Scope.Sections(setOf(0), setOf("missing")))
+        }
+    }
+
+    @Test fun noNavigationUsesOneSharedFullExtraction() {
+        val input = text("fallback.epub")
+        val item = ConversionItem(listOf(input.path), Mode.BILINGUAL_TXT)
+        var calls = 0
+        val preview = BilingualPreview(ctx, Dirs.cache(ctx,"preview/bilingual")) { _, dir, opts, _ ->
+            calls++
+            File(dir,"source.json").writeText(if (opts.optBoolean("epubIndexOnly"))
+                """{"blocks":[],"indexOnly":true,"sections":[]}""" else book.toString())
+        }
+        assertEquals(3, preview.source(item, JSONObject(), null, ticket()).chapters.chapters.size)
+        assertEquals(setOf("c0"), preview.texts(preview.source(item, JSONObject(), 2, ticket()),2))
+        val formal = BilingualSource.load(ctx, input, JSONObject(), ticket()) { _, _, _, _, _ -> fail() }
+        assertEquals(5, formal.blocks.length())
+        assertEquals(2, calls)
+    }
+
+    @Test fun cancelledChapterCannotPublishPartialData() {
+        val root = Dirs.cache(ctx, "preview/bilingual")
+        val input = text("cancel.epub")
+        val opts = JSONObject().put("epubPreviewChapter","1:doc#fragment")
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            BilingualSource.load(ctx, input, opts, ticket(), root = root) { _, dir, _, t, _ ->
+                File(dir,"source.json").writeText(book.toString())
+                t.stop()
+            }
+        }
+        assertTrue(root.listFiles().orEmpty().none { it.name.startsWith("src-") })
+    }
+
+    @Test fun replacedRequestStopsWhileWalkingParsedBlocks() {
+        val preview = BilingualPreview(ctx, File(ctx.cacheDir, "cancel-text"))
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            preview.units(source()) { true }
+        }
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            preview.texts(source(), 1) { true }
+        }
+    }
 }

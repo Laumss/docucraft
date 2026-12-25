@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 
 internal sealed class Scope {
     object Whole : Scope()
-    data class Sections(val indices: Set<Int>) : Scope()
+    data class Sections(val indices: Set<Int>, val targets: Set<String> = emptySet()) : Scope()
     data class Pages(val pages: Set<Int>) : Scope()
 }
 
@@ -23,14 +23,22 @@ internal class NoTranslationText(scope: Scope) : IllegalStateException(
     Strings.t(if (scope == Scope.Whole) "bi_no_text" else "bi_nothing_selected")
 )
 
-internal class BilingualSource(val dir: File, private val book: JSONObject) {
-    val chapters = TranslateScopePages(book.optJSONArray("sections") ?: JSONArray())
+internal class BilingualSource(val dir: File, private val book: JSONObject, records: List<Chapter>? = null) {
+    val singleChapter = book.optBoolean("singleChapter")
+    val indexOnly = book.optBoolean("indexOnly")
+    val chapters = records?.let { TranslateScopePages(it) }
+        ?: TranslateScopePages(book.optJSONArray("sections") ?: JSONArray())
+    fun fresh(folder: File) = BilingualSource(folder, book, chapters.chapters)
     val pages = book.optInt("pages")
     val chars = book.optInt("chars")
     val blocks = book.getJSONArray("blocks")
     fun select(scope: Scope) = when (scope) {
         Scope.Whole -> (0 until blocks.length()).toList()
-        is Scope.Sections -> chapters.blocks(scope.indices, blocks.length())
+        is Scope.Sections -> {
+            val indices = chapters.resolve(scope)
+            if (indices.size != scope.indices.size) throw NoTranslationText(scope)
+            chapters.blocks(indices, blocks.length())
+        }
         is Scope.Pages -> (0 until blocks.length()).filter {
             val page = blocks.getJSONObject(it).optInt("sourcePage",-1)
             page < 0 || page in scope.pages
@@ -82,59 +90,16 @@ internal class BilingualSource(val dir: File, private val book: JSONObject) {
     }
 
     companion object {
-        @Synchronized fun load(ctx: Context, input: File, options: JSONObject, ticket: ConversionSession.Ticket,
-                               progress: Progress? = null, root: File = Dirs.cache(ctx,"translate-v2"),
-                               extract: (File, File, JSONObject, ConversionSession.Ticket, Progress?) -> Unit =
-                                   DocConverter::extract): BilingualSource {
-            Dirs.checkActive(ticket.cancelled)
-            root.mkdirs()
-            val dir = folder(root,input,options)
-            val existing = read(dir)
-            if (existing != null) {
-                dir.setLastModified(System.currentTimeMillis())
-                return existing
-            }
-            dir.deleteRecursively()
-            dir.mkdirs()
-            try {
-                val parse = JSONObject(options.toString()).put("preset","").put("comicMode",false)
-                    .put("bilingual",false).put("pdfMode","reflow")
-                extract(input,dir,parse,ticket,progress)
-                val complete = BilingualSource(dir,JSONObject(File(dir,"source.json").readText()))
-                Dirs.checkActive(ticket.cancelled)
-                File(dir,"complete").writeText("2")
-                root.listFiles().orEmpty().filter { it.isDirectory && it != dir && it.name.startsWith("src-") }
-                    .sortedByDescending { it.lastModified() }.drop(3).forEach { it.deleteRecursively() }
-                return complete
-            } finally {
-                if (!File(dir,"complete").exists()) dir.deleteRecursively()
-            }
-        }
+        fun load(ctx: Context, input: File, options: JSONObject, ticket: ConversionSession.Ticket,
+                 progress: Progress? = null, root: File = Dirs.cache(ctx, "translate-v2"),
+                 extract: (File, File, JSONObject, ConversionSession.Ticket, Progress?) -> Unit =
+                     DocConverter::extract) = SourceCache.load(ctx, input, options, ticket, progress, root, extract)
 
-        fun cached(ctx: Context, input: File, options: JSONObject): BilingualSource? =
-            read(folder(Dirs.cache(ctx,"translate-v2"),input,options))
-
-        private fun folder(root: File, input: File, options: JSONObject): File {
-            val page = options.optInt("pdfPreviewSourcePage",-1)
-            val key = "v2|${DocConverter.sourceIdentity(input)}|${options.optBoolean("pdfOcr")}|" +
-                "${options.optBoolean("pdfIgnoreText")}|${options.optInt("pdfHeaderCutPercent")}|" +
-                "${options.optInt("pdfFooterCutPercent")}" + if (page >= 0) "|page$page" else ""
-            return File(root,"src-${digest(key)}")
-        }
-
-        private fun read(dir: File): BilingualSource? {
-            if (!File(dir,"complete").isFile) return null
-            return try {
-                BilingualSource(dir,JSONObject(File(dir,"source.json").readText()))
-            } catch (e: Exception) {
-                AppLog.w("Bilingual","Ignoring unreadable extraction ${dir.name}",e)
-                null
-            }
-        }
+        fun cached(ctx: Context, input: File, options: JSONObject) = SourceCache.cached(ctx, input, options)
     }
 }
 
-private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
+internal fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
     .joinToString("") { (it.toInt() and 255).toString(16).padStart(2,'0') }
 
 internal class TranslationMemory(
@@ -184,6 +149,14 @@ internal class BilingualJob(
     private var serialMaxChars = SERIAL_MAX_CHARS
 
     fun run(input: File, dest: File, options: JSONObject, scope: Scope, textOutput: Boolean): Int {
+        try {
+            return translateSource(input, dest, options, scope, textOutput)
+        } finally {
+            SourceCache.releaseFormal(context)
+        }
+    }
+
+    private fun translateSource(input: File, dest: File, options: JSONObject, scope: Scope, textOutput: Boolean): Int {
         val source = BilingualSource.load(context,input,options,ticket,progress = { stage,pct -> status("$stage",pct) })
         val indices = source.select(scope)
         val unique = linkedSetOf<String>()

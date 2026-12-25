@@ -127,6 +127,10 @@ struct Document {
         int sourceSpineIndex = -1;
     };
     std::vector<EpubTocEntry> epubToc;
+    std::string epubTarget(size_t i) const {
+        const auto& e = epubToc[i];
+        return std::to_string(i) + ":" + e.targetPath + "#" + e.fragment;
+    }
 };
 
 }

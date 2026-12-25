@@ -107,13 +107,13 @@ internal class ScopeSelection(
     private val grid: PdfScopeGrid? = null,
     private val finish: (Scope?) -> Unit,
 ) {
-    private val selected = (if (pages) (initial as? Scope.Pages)?.pages else (initial as? Scope.Sections)?.indices)
+    private val selected = (if (pages) (initial as? Scope.Pages)?.pages else (initial as? Scope.Sections)?.let(tree::resolve))
         .orEmpty().toMutableSet()
     private val rows = HcScrollHost(ctx)
     private var page = 0
     private val size = if (grid != null) 12 else if (pages) 30 else 10
     private val bar = HcPanelBar.buildTabs(ctx,emptyList(),{}, { finish(null) },{
-        if (selected.isNotEmpty()) finish(if (pages) Scope.Pages(selected.toSet()) else Scope.Sections(selected.toSet()))
+        if (selected.isNotEmpty()) finish(if (pages) Scope.Pages(selected.toSet()) else tree.selection(selected.toSet()))
     },closeLabel=Strings.t("cancel"),actionLabel=Strings.t("confirm"),actionVisible=!single)
     private fun dp(n: Int) = HcScale.dp(ctx,n)
     private fun go(target: Int) {

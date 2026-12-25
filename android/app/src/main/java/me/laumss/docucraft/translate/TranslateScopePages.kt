@@ -3,12 +3,12 @@ package me.laumss.docucraft.translate
 import org.json.JSONArray
 import java.util.BitSet
 
-data class Chapter(val title: String, val level: Int, val firstBlock: Int, val lastBlock: Int)
+data class Chapter(val title: String, val level: Int, val firstBlock: Int, val lastBlock: Int, val target: String = "")
 
 class TranslateScopePages(val chapters: List<Chapter>) {
     constructor(data: JSONArray) : this(List(data.length()) { index ->
         val o = data.getJSONObject(index)
-        Chapter(o.optString("title"), o.optInt("level",1), o.getInt("firstBlock"), o.getInt("lastBlock"))
+        Chapter(o.optString("title"), o.optInt("level",1), o.optInt("firstBlock",-1), o.optInt("lastBlock",-1), o.optString("target"))
     })
     private val expanded = chapters.indices.filterTo(mutableSetOf()) { chapters[it].level < 2 }
     fun expanded(index: Int) = index in expanded
@@ -26,6 +26,15 @@ class TranslateScopePages(val chapters: List<Chapter>) {
         }
     }
     fun page(index: Int, size: Int) = visible().drop(index * size).take(size)
+
+    internal fun selection(indices: Set<Int>): Scope.Sections {
+        val targets = indices.map { chapters[it].target }.toSet()
+        return Scope.Sections(indices, if ("" in targets) emptySet() else targets)
+    }
+
+    internal fun resolve(scope: Scope.Sections): Set<Int> =
+        if (scope.targets.isEmpty()) scope.indices.filterTo(linkedSetOf()) { it in chapters.indices }
+        else chapters.indices.filterTo(linkedSetOf()) { chapters[it].target in scope.targets }
 
     fun blocks(selected: Set<Int>, count: Int): List<Int> {
         val bits = BitSet(count)

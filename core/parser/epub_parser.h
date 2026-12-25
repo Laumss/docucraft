@@ -13,6 +13,8 @@ bool epubContainsMath(const std::filesystem::path& path);
 struct EpubPreview {
     bool opening = false;
     bool partial = false;
+    bool indexOnly = false;
+    std::string chapter;
     std::vector<std::string> imagePaths;
 };
 bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,

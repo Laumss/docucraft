@@ -825,6 +825,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
                 ParameterForm(ctx, row, { prefs }, { _, _ -> }).batchNavigation(items.size, index) { target ->
                     if (!session.isBusy && current === item && target in items.indices) {
                         index = target
+                        preview.discardPreviousSource()
                         redraw(false)
                         preview.refresh()
                     }
@@ -833,6 +834,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
                     if (!session.isBusy && current === item && items.size > 1) {
                         items = items.toMutableList().apply { removeAt(index) }
                         index = index.coerceAtMost(items.lastIndex)
+                        preview.discardPreviousSource()
                         redraw(false)
                         preview.refresh()
                     }
@@ -956,7 +958,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
         val ticket = ConversionSession.Ticket()
         extraction = ticket
         val opts = item.options(prefs, device).put("ocrCacheDir", Dirs.cache(ctx, "ocr").absolutePath)
-        progress?.show(t("bi_extracting")) {
+        progress?.show(t(if (Modes.ext(item.source.path) == "epub") "bi_indexing" else "bi_extracting")) {
             ticket.stop()
             selection.invalidate()
             extraction = null
@@ -965,15 +967,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
         }
         loading = true
         selection.submit(0, {
-            runCatching {
-                val count = if (pages) runCatching {
-                    android.os.ParcelFileDescriptor.open(item.source, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                        android.graphics.pdf.PdfRenderer(fd).use { it.pageCount }
-                    }
-                }.getOrNull() else null
-                if (count != null && count > 0) TranslateScopePages(emptyList()) to count
-                else BilingualSource.load(ctx, item.source, opts, ticket).let { it.chapters to it.pages }
-            }
+            runCatching { readTranslationScope(ctx, item, opts, pages, ticket) }
         }) { result ->
             loading = false
             progress?.dismiss()
