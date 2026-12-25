@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Q&A & Troubleshooting / 使用提问与排障
+    url: https://github.com/Laumss/docucraft/discussions/categories/q-a
+    about: Ask about installation (.snplg), Wi-Fi printer setup, fonts, bilingual mode, or PC Companion.
+  - name: Share Presets, Fonts & Printer Setups / 预设、字体与打印机兼容分享
+    url: https://github.com/Laumss/docucraft/discussions/categories/show-and-tell
+    about: Share your reflow or scanned-PDF presets, custom font pairings, borderless templates, and tested printers.
+  - name: Ideas & Brainstorming / 新功能想法与讨论
+    url: https://github.com/Laumss/docucraft/discussions/categories/ideas
+    about: Discuss rough workflow ideas or UI improvements before filing a formal feature request or pull request.

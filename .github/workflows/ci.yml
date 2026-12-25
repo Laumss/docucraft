@@ -2,7 +2,15 @@ name: DocuCraft
 on:
   push:
     branches: [main, release]
+    paths-ignore:
+      - 'CONTRIBUTING.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
   pull_request:
+    paths-ignore:
+      - 'CONTRIBUTING.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
 permissions:
   contents: read
 jobs:

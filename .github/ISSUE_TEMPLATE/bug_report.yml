@@ -1,0 +1,75 @@
+name: Bug Report / 问题反馈
+description: Report a crash, layout defect, scan/OCR regression, or printing issue / 反馈崩溃、排版异常、扫描增强或打印问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve DocuCraft! Before submitting:
+        - Check existing [Issues](https://github.com/Laumss/docucraft/issues) and [Q&A Discussions](https://github.com/Laumss/docucraft/discussions/categories/q-a).
+        - **Privacy & copyright**: Do **not** upload full copyrighted books or `%LOCALAPPDATA%\DocuCraft\gui_settings.json` (which stores Companion pairing tokens). A 1–2 page excerpt or synthetic sample file is ideal.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Device / Platform (设备或平台)
+      options:
+        - Supernote Manta (A5 X2)
+        - Supernote Nomad (A6 X2)
+        - Supernote A5 X
+        - Supernote A6 X
+        - Windows Desktop GUI / PC Companion
+        - Windows CLI
+        - Linux CLI
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DocuCraft & OS Version (插件与系统版本)
+      description: Include the DocuCraft version (e.g. v1.0.239) and Supernote Chauvet OS / Windows / Linux version.
+      placeholder: "DocuCraft v1.0.239, Chauvet 3.20.x"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Feature Area (功能模块)
+      options:
+        - Book Reflow (EPUB / MOBI / AZW3 / DOCX / TXT / Markdown)
+        - Scanned PDF Clarity, Cropping & Paper Columns
+        - PDF OCR & Text Reflow
+        - Bilingual Books & Chapter Preview
+        - Manga / Comic Mode (CBZ / PDF / EPUB / MOBI)
+        - Borderless Image Note Templates
+        - Direct Wi-Fi LAN Printing (IPP)
+        - Editable Color PDF Annotation Export
+        - Side-Slide Page Grid
+        - PC Companion / Desktop GUI / CLI
+        - Build / Packaging (.snplg)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce & Actual Behavior (复现步骤与实际表现)
+      description: List the exact preset/parameters used, steps taken, and what went wrong.
+      placeholder: |
+        1. Open an EPUB / scanned PDF in DocuCraft...
+        2. Select preset / parameters...
+        3. Tap Convert / Print...
+        4. Observed result: ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior (期望表现)
+      placeholder: Describe what should happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Sample File, Screenshots, Printer Model or Logs (样例文件、截图、打印机型号或日志)
+      description: For layout/PDF bugs, attach a minimal 1–2 page sample file if possible. For Wi-Fi printing issues, include the exact printer brand/model and connection mode.
