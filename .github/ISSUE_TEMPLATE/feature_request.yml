@@ -1,5 +1,5 @@
-name: Feature Request / 功能建议
-description: Propose a well-defined improvement to typesetting, PDF processing, printing, or UI / 提出明确的功能或交互改进建议
+name: Feature Request
+description: Propose a well-defined improvement to typesetting, PDF processing, printing, or UI
 title: "[Feature] "
 labels: ["enhancement"]
 body:
@@ -10,7 +10,7 @@ body:
   - type: dropdown
     id: area
     attributes:
-      label: Feature Area (功能模块)
+      label: Feature Area
       options:
         - Book Reflow (EPUB / MOBI / AZW3 / DOCX / TXT / Markdown)
         - Scanned PDF Clarity, Cropping & Paper Columns
@@ -27,7 +27,7 @@ body:
   - type: textarea
     id: problem
     attributes:
-      label: Problem or Reading/Printing Friction (遇到的痛点或场景)
+      label: Problem or Reading/Printing Friction
       description: Which Supernote device or desktop workflow does this affect, and why do current options fall short?
       placeholder: "On Nomad / Manta, when reading..."
     validations:
@@ -35,11 +35,11 @@ body:
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed Solution (建议方案)
+      label: Proposed Solution
       description: Describe how the control, preset, CLI flag, or behavior should work.
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives or Workarounds Considered (已尝试的替代做法)
+      label: Alternatives or Workarounds Considered
