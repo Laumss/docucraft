@@ -8,6 +8,7 @@
 namespace docucraft {
 struct PdfContentBounds { int left, top, right, bottom; };
 
+// Paper gray level: 90th percentile of the outer two rows and columns.
 inline int detectPdfPaperLevel(const uint8_t* pixels, int w, int top, int bottom) {
     int histogram[256]{};
     int samples = 0;
@@ -25,6 +26,9 @@ inline int detectPdfPaperLevel(const uint8_t* pixels, int w, int top, int bottom
     return 255;
 }
 
+// Detection uses a separate, small raster. Bounds are exclusive and remain
+// in that raster's coordinates; the caller maps them back to the PDF page.
+// This is our detector, not a reproduction of Onyx's native crop function.
 inline PdfContentBounds detectPdfContentBounds(const uint8_t* pixels, int w, int h,
                                                 int top, int bottom) {
     if (!pixels || w <= 0 || h <= 0) return {0, 0, 0, 0};
@@ -32,6 +36,7 @@ inline PdfContentBounds detectPdfContentBounds(const uint8_t* pixels, int w, int
     bottom = std::clamp(bottom, top + 1, h);
     const PdfContentBounds body{0, top, w, bottom};
     const int paper = detectPdfPaperLevel(pixels, w, top, bottom);
+    // A dark/full-bleed border is not evidence of removable paper.
     if (paper < 160) return body;
     const int threshold = paper - 12;
     std::vector<uint8_t> seen((size_t)w * h, 0);
@@ -57,19 +62,26 @@ inline PdfContentBounds detectPdfContentBounds(const uint8_t* pixels, int w, int
                 }
             }
         }
+        // Discard isolated scanner specks, but retain thin connected lines
+        // and pale diagrams instead of requiring every column to be dark.
         if (queue.size() < 3) continue;
         result.left = std::min(result.left, component.left);
         result.right = std::max(result.right, component.right);
         result.top = std::min(result.top, component.top);
         result.bottom = std::max(result.bottom, component.bottom);
     }
+    // Blank/ambiguous pages must not silently disappear.
     if (result.right <= result.left || result.bottom <= result.top) return body;
     return {std::max(0, result.left - 1), std::max(top, result.top - 1),
             std::min(w, result.right + 1), std::min(bottom, result.bottom + 1)};
 }
 
+// Columns [x0, x1) of a page-long thin line in the raster it was found in.
 struct PdfVerticalRule { int x0, x1; };
 
+// What meets a rule on one side. lines: rows [first, last) of thin horizontal
+// lines at least a fifth of the width long that run into it. otherInk: any
+// other ink within two columns of it.
 struct PdfRuleContact {
     std::vector<std::pair<int, int>> lines;
     bool otherInk = false;
@@ -103,6 +115,11 @@ inline PdfRuleContact pdfRuleContact(const uint8_t* pixels, int w, int top, int 
     return contact;
 }
 
+// Page-long thin lines, such as the border of a web page's content box: runs
+// of at most 0.6% of the width whose columns have ink in 90% of the rows.
+// Text has line gaps and pictures are too wide. A band shorter than a quarter
+// of its width is too short to tell a rule from a glyph stem. Two or more
+// horizontal lines running into a run make it part of a table or box.
 inline std::vector<PdfVerticalRule> findPdfVerticalRules(const uint8_t* pixels, int w,
                                                          int top, int bottom, int threshold) {
     std::vector<PdfVerticalRule> rules;
@@ -128,6 +145,11 @@ inline std::vector<PdfVerticalRule> findPdfVerticalRules(const uint8_t* pixels, 
     return rules;
 }
 
+// detectPdfContentBounds without rules on the left and right edge of the
+// content, so the crop follows the text inside them. A single divider running
+// into such a rule goes with it: only the crop ignores it, so it is drawn up
+// to the crop's edge. A rule stays when other ink comes within two columns of
+// it or when the content without it would be under half as wide.
 inline PdfContentBounds detectPdfContentBoundsWithoutEdgeRules(const uint8_t* pixels, int w, int h,
                                                                int top, int bottom,
                                                                int* trimmed = nullptr) {
@@ -164,6 +186,8 @@ inline PdfContentBounds detectPdfContentBoundsWithoutEdgeRules(const uint8_t* pi
             for (int y = top; y < bottom; ++y) for (int x = rule.x0; x < rule.x1; ++x)
                 trial[(size_t)y * w + x] = 255;
             const PdfContentBounds next = detectPdfContentBounds(trial.data(), w, h, top, bottom);
+            // A page holding nothing but the rule comes back as the full body,
+            // which fails the gap test.
             const int gap = atLeft ? next.left - rule.x1 : rule.x0 - next.right;
             if (gap < kMinGap || (next.right - next.left) * 2 < bounds.right - bounds.left) continue;
             cleaned = std::move(trial);
@@ -176,4 +200,4 @@ inline PdfContentBounds detectPdfContentBoundsWithoutEdgeRules(const uint8_t* pi
     }
     return bounds;
 }
-}
+} // namespace docucraft

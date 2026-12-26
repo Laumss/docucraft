@@ -18,6 +18,7 @@ import me.laumss.docucraft.print.IppPrintClient.PrinterConfig
 
 private const val TAG = "IppPrintClient"
 
+// Probe common IPP paths when mDNS is unavailable.
 private val CANDIDATE_PATHS = listOf(
     "/ipp/print",
     "/ipp/port1",
@@ -25,6 +26,7 @@ private val CANDIDATE_PATHS = listOf(
     "/",
 )
 
+// Local IPPS printers often use self-signed certificates.
 private val lanSslContext: SSLContext by lazy {
     val trustAll = arrayOf<TrustManager>(
         @SuppressLint("CustomX509TrustManager")
@@ -56,6 +58,7 @@ internal fun openSocket(config: PrinterConfig, connectTimeoutMs: Int, readTimeou
         throw t
     }
 }
+// ── Endpoint probing & small IPP requests ──────────────
 
 internal fun probeAndRequestAttributes(initial: PrinterConfig): Pair<PrinterConfig, ParsedIppMessage> {
     val paths = buildList {
@@ -91,9 +94,11 @@ internal fun probeAndRequestAttributes(initial: PrinterConfig): Pair<PrinterConf
                 }.onFailure { lastError = it }
             } catch (e: HttpStatusException) {
                 lastError = e
+                // Try another path on 404, 400 or 405. A 401 or 403 indicates an existing endpoint.
                 if (e.code == 401 || e.code == 403) throw RuntimeException("IPP HTTP ${e.code}")
             } catch (e: Throwable) {
                 lastError = e
+                // Changing paths on the same port cannot resolve a TCP timeout or refusal.
                 if (e is java.net.SocketTimeoutException || e is java.net.ConnectException) {
                     if (!tls) throw e else break
                 }
@@ -179,6 +184,7 @@ internal fun readChunked(input: InputStream): ByteArray {
         require(size != null && size >= 0) { "Invalid IPP chunk size" }
         if (size == 0) {
             while (line().isNotEmpty()) {
+                // Consume any trailer fields through the final empty line.
             }
             return result.toByteArray()
         }
@@ -213,6 +219,7 @@ internal fun readLine(inp: InputStream, strict: Boolean = false): String? {
     }
 }
 
+/** If the connection closes mid-upload, the printer may already have sent an error response. */
 internal fun readReplyAfterWriteFailure(
     sock: Socket,
     request: ByteArray,

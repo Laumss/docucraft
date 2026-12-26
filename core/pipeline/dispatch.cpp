@@ -75,6 +75,8 @@ ink_status_t route(const fs::path& input, const fs::path& output, Options& opts,
 #endif
 }
 
+// Existing files in the extraction directory may include translation memory.
+// Install only newly generated names, with the manifest last.
 ink_status_t publishSource(const fs::path& dir, const fs::path& output) {
     static std::mutex mutex;
     std::vector<fs::path> names;
@@ -109,7 +111,7 @@ ink_status_t publishSource(const fs::path& dir, const fs::path& output) {
     }
     return currentJobCancelled() ? INK_ERR_CANCELLED : INK_ERR_WRITE_OUTPUT;
 }
-}
+}  // namespace
 
 ink_status_t runPipeline(const fs::path& input, const fs::path& output,
                          const Options& options, const char* jobId,
@@ -150,6 +152,7 @@ ink_status_t runPipeline(const fs::path& input, const fs::path& output,
     }
     const auto status = cache.publish(std::move(session), staged, output, options.keepSession);
     if (status != INK_OK) return status;
+    // Page dumps are optional. A failed dump cannot invalidate a delivered PDF.
     if (!images.dir.empty()) {
         std::error_code ec;
         fs::directory_iterator it(images.dir, ec);
@@ -187,4 +190,4 @@ ink_status_t runExtract(const fs::path& input, const fs::path& outDir,
 } catch (const std::exception&) {
     return INK_ERR_INTERNAL;
 }
-}
+}  // namespace docucraft

@@ -74,7 +74,7 @@ bool writeFileAtomic(const fs::path& target, const void* data, size_t size) {
     return !ec;
 }
 
-}
+}  // namespace
 
 std::unique_ptr<PageImageDump> PageImageDump::create(const Options& opts,
                                                      const fs::path& output,
@@ -169,6 +169,8 @@ void PageImageDump::reverseLeaves(int leaves) {
         if (ec) break;
     }
     if (ec) {
+        // Some files would sit under another page's name: drop them all, the
+        // grid then shows empty cells instead of wrong pages.
         if (log_) {
             const std::string msg = "page images: cannot reorder, " + ec.message();
             log_->log(LogLevel::Warn, "page-images", msg.c_str());
@@ -204,6 +206,7 @@ void PageImageDump::finish(const StreamingPdfWriter& pdf, int leavesPerSheet) {
     }
 }
 
+// Caller holds mu_.
 void PageImageDump::writeManifest(const char* status) {
     const int per = std::max(1, leavesPerSheet_);
     int sheets = sheets_;
@@ -252,8 +255,9 @@ void PageImageDump::writeManifest(const char* status) {
             chapters.push_back({{"title", c.title}, {"level", c.level}, {"sheet", c.sheet}});
         j["outline"] = std::move(chapters);
     }
+    // Paths may not be valid UTF-8 on Windows code pages: replace, never throw.
     const std::string text = j.dump(1, ' ', false, nlohmann::json::error_handler_t::replace);
     writeFileAtomic(dir_ / "manifest.json", text.data(), text.size());
 }
 
-}
+}  // namespace docucraft

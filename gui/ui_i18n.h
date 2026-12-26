@@ -13,4 +13,4 @@ inline void setUiLang(UiLang lang) { uiLangState() = lang; }
 inline const char* tr(const char* en, const char* zh) {
     return uiLangState() == UiLang::Zh ? zh : en;
 }
-}
+}  // namespace desktop

@@ -4,13 +4,16 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 
+/** Enable automatic full-screen refresh during dragging to match the reader's viewport behavior. */
 internal class DragFullAuto(
     private val switch: Switch,
     private val schedule: (Long, () -> Unit) -> () -> Unit,
 ) {
     interface Switch {
+        /** Call the e-ink service's enableFullUiAuto. */
         fun fullAuto(on: Boolean): Boolean
 
+        /** Toggle UI Regal with sendHwcCmd(1020, {9, 1 or 0}). */
         fun uiRegal(on: Boolean): Boolean
     }
 
@@ -51,6 +54,7 @@ internal class DragFullAuto(
     }
 
     companion object {
+        /** Match the delay used when moving the reader's landscape viewport or floating window. */
         const val RELEASE_DELAY_MS = 300L
 
         fun onMain(ctx: Context, owner: String): DragFullAuto {

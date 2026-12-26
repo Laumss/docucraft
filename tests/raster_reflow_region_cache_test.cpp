@@ -38,6 +38,8 @@ int main(int argc, char** argv) {
     opts.pdfHeaderCutPercent = opts.pdfFooterCutPercent = 0;
     opts.pdfLineHeight = 1.5;
     opts.pdfFillTone = 0.2;
+    // A cancellation delivered by the last progress callback must still
+    // prevent publication, even when all render workers already finished.
     auto cancel = [](const char* job, int stage, int, void* data) {
         if (stage == INK_STAGE_PACKAGE) ink_cancel(job);
         if (stage == INK_STAGE_DONE) *static_cast<bool*>(data) = true;

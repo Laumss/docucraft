@@ -1,3 +1,16 @@
+// Two-layer PDF tone (render/pdf_bitmap_processor.cpp, applyToneOverBase).
+// A white base layer must reproduce the single-layer result byte for byte
+// (tone, watermark whitening, stroke expansion); a gray box keeps its gray
+// while ink on it darkens; pictures keep their tones at imageContrast 0 and
+// follow buildContrastLut otherwise; fillTone fades or darkens the box
+// only; stroke expansion never grows a picture; light ink on a dark band is
+// kept.
+//
+// Build (requires the Linux core build), same link line as
+// stroke_expand_test.cpp:
+//   g++ -std=c++17 -O2 -I core tests/pdf_tone_layers_test.cpp \
+//       -Wl,--start-group build_linux/libdocucraft_core.a <freetype/pugixml/minizip/libdeflate/mupdf .a> \
+//       -Wl,--end-group -Wl,--allow-multiple-definition -lpthread -o /tmp/t && /tmp/t
 #include <cstdio>
 #include <random>
 #include <vector>
@@ -25,6 +38,7 @@ Bitmap8 blank(int w, int h, uint8_t v) {
 
 uint8_t& at(Bitmap8& b, int x, int y) { return b.pixels[(size_t)y * b.width + x]; }
 
+// White base == no base, over random pages and settings.
 void whiteBaseMatchesSingleLayer() {
     std::mt19937 rng(7);
     const double gammas[] = {1.5, 2.25, 3.0};
@@ -60,9 +74,9 @@ void grayBoxKeepsItsGray() {
     Bitmap8 back = blank(w, h, 255);
     for (int y = 5; y < 25; ++y) for (int x = 5; x < 35; ++x) at(back, x, y) = 220;
     Bitmap8 page = back;
-    at(page, 10, 10) = 0;
-    at(page, 11, 10) = 110;
-    at(page, 2, 2) = 110;
+    at(page, 10, 10) = 0;      // glyph core on the box
+    at(page, 11, 10) = 110;    // its antialiased edge
+    at(page, 2, 2) = 110;      // the same edge value on paper
     PdfBitmapOptions o;
     o.trim = false; o.gamma = 3.0;
     PdfBaseLayer base; base.pixels = &back;
@@ -81,7 +95,7 @@ void fillToneMovesTheBoxOnly() {
     const int w = 40, h = 30;
     Bitmap8 back = blank(w, h, 255);
     for (int y = 5; y < 25; ++y) for (int x = 5; x < 35; ++x) at(back, x, y) = 200;
-    for (int y = 5; y < 25; ++y) for (int x = 20; x < 35; ++x) at(back, x, y) = 120;
+    for (int y = 5; y < 25; ++y) for (int x = 20; x < 35; ++x) at(back, x, y) = 120;  // picture half
     Bitmap8 page = back;
     at(page, 10, 10) = 0;
     PdfBaseLayer base; base.pixels = &back; base.images.push_back({20, 5, 35, 25});
@@ -104,12 +118,17 @@ void fillToneMovesTheBoxOnly() {
     expect(lut[255] == 255 && lut[0] == 128 && lut[155] == 205, "fillTone -0.5 halves the darkness");
 }
 
+// The ink settings (gamma, contrast, watermark whitening, stroke) never
+// change a pixel without ink: boxes, pictures and paper take only fillTone
+// and imageContrast. Pixels within 1px of ink may change through stroke
+// expansion, so the check skips them. A flat light box (235) and a flat
+// light picture area (230) sit above the strongest watermark threshold.
 void inkSettingsLeaveBaseAlone() {
     const int w = 80, h = 60;
     Bitmap8 back = blank(w, h, 255);
-    for (int y = 4; y < 28; ++y) for (int x = 4; x < 36; ++x) at(back, x, y) = 200;
-    for (int y = 32; y < 56; ++y) for (int x = 4; x < 36; ++x) at(back, x, y) = 235;
-    for (int y = 4; y < 56; ++y) for (int x = 44; x < 76; ++x)
+    for (int y = 4; y < 28; ++y) for (int x = 4; x < 36; ++x) at(back, x, y) = 200;   // box
+    for (int y = 32; y < 56; ++y) for (int x = 4; x < 36; ++x) at(back, x, y) = 235;  // light box
+    for (int y = 4; y < 56; ++y) for (int x = 44; x < 76; ++x)                        // picture
         at(back, x, y) = y < 30 ? (uint8_t)((x * 7 + y * 3) & 255) : 230;
     Bitmap8 page = back;
     std::vector<uint8_t> near((size_t)w * h, 0);
@@ -149,14 +168,16 @@ void inkSettingsLeaveBaseAlone() {
     expect(bad == 0, "ink settings leave paper, boxes and pictures alone");
 }
 
+// Contrast below 1 fades ink toward white; paper, boxes and pictures keep
+// their tone (it used to pivot at mid-gray and turn white paper into 191).
 void lowContrastKeepsPaperWhite() {
     const int w = 40, h = 30;
     Bitmap8 back = blank(w, h, 255);
-    for (int y = 5; y < 25; ++y) for (int x = 5; x < 20; ++x) at(back, x, y) = 200;
-    for (int y = 5; y < 25; ++y) for (int x = 25; x < 35; ++x) at(back, x, y) = 90;
+    for (int y = 5; y < 25; ++y) for (int x = 5; x < 20; ++x) at(back, x, y) = 200;   // box
+    for (int y = 5; y < 25; ++y) for (int x = 25; x < 35; ++x) at(back, x, y) = 90;   // picture
     Bitmap8 page = back;
-    at(page, 2, 2) = 0;
-    at(page, 10, 10) = 0;
+    at(page, 2, 2) = 0;       // ink on paper
+    at(page, 10, 10) = 0;     // ink on the box
     PdfBitmapOptions o;
     o.trim = false; o.gamma = 1.5; o.contrast = 0.5;
     Bitmap8 single = page;
@@ -177,7 +198,7 @@ void picturesFollowImageContrast() {
     const int w = 64, h = 48;
     Bitmap8 back = blank(w, h, 255);
     for (int y = 8; y < 40; ++y) for (int x = 8; x < 56; ++x) at(back, x, y) = (uint8_t)((x * 4 + y) & 255);
-    for (int y = 8; y < 40; ++y) at(back, 8, y) = 0;
+    for (int y = 8; y < 40; ++y) at(back, 8, y) = 0;  // dark picture edge next to paper
     PdfBaseLayer base; base.pixels = &back; base.images.push_back({8, 8, 56, 40});
     PdfBitmapOptions o;
     o.trim = false; o.gamma = 3.0; o.strokeExpand = 0.1;
@@ -205,8 +226,8 @@ void lightInkOnDarkBand() {
     Bitmap8 back = blank(w, h, 255);
     for (int y = 2; y < 10; ++y) for (int x = 0; x < w; ++x) at(back, x, y) = 40;
     Bitmap8 page = back;
-    at(page, 10, 5) = 255;
-    at(page, 11, 5) = 150;
+    at(page, 10, 5) = 255;   // white text on the band
+    at(page, 11, 5) = 150;   // its edge
     PdfBaseLayer base; base.pixels = &back;
     PdfBitmapOptions o;
     o.trim = false; o.gamma = 3.0; o.strokeExpand = 0.1;
@@ -215,8 +236,11 @@ void lightInkOnDarkBand() {
     expect(at(page, 20, 5) == 40, "dark band keeps its gray");
 }
 
-}
+}  // namespace
 
+// The high end of the ink density scale: gray ink goes to pure black whatever
+// the gamma, antialiased edges stay soft, white stays white, and a gray scan's
+// paper turns white instead of black.
 void highLevelsForcePureBlack() {
     const int w = 40, h = 40;
     PdfBitmapOptions o;
@@ -225,9 +249,9 @@ void highLevelsForcePureBlack() {
     expect(!docucraft::pdfForcesPureBlack(1.9), "contrast 1.9 is not");
 
     Bitmap8 page = blank(w, h, 255);
-    at(page, 1, 1) = 0; at(page, 2, 1) = 153; at(page, 3, 1) = 190;
-    at(page, 4, 1) = 208;
-    at(page, 5, 1) = 225; at(page, 6, 1) = 254;
+    at(page, 1, 1) = 0; at(page, 2, 1) = 153; at(page, 3, 1) = 190;   // black, #999, the black point
+    at(page, 4, 1) = 208;                                             // an antialiased edge
+    at(page, 5, 1) = 225; at(page, 6, 1) = 254;                       // the white point, near white
     processPdfBitmap(&page, o, nullptr, nullptr);
     expect(at(page, 1, 1) == 0 && at(page, 2, 1) == 0 && at(page, 3, 1) == 0, "dark and gray ink go to 0");
     expect(at(page, 4, 1) > 0 && at(page, 4, 1) < 255, "edge stays soft");
@@ -247,6 +271,7 @@ void highLevelsForcePureBlack() {
         previous = edge;
     }
 
+    // Gray paper (214 with noise) and text at 120, with output margins of white.
     Bitmap8 scan = blank(w, h, 255);
     for (int y = 5; y < 35; ++y) for (int x = 5; x < 35; ++x)
         at(scan, x, y) = (uint8_t)(212 + (x + y) % 5);
@@ -256,6 +281,7 @@ void highLevelsForcePureBlack() {
     expect(at(toned, 8, 8) == 255, "gray scan paper goes white");
     expect(at(toned, 15, 20) == 0, "scan text goes black");
 
+    // With a base layer the box keeps its gray and the ink on it goes black.
     Bitmap8 back = blank(w, h, 255);
     for (int y = 5; y < 25; ++y) for (int x = 5; x < 25; ++x) at(back, x, y) = 200;
     Bitmap8 layered = back;

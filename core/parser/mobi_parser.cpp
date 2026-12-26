@@ -7,6 +7,9 @@
 
 namespace docucraft {
 
+// Fixed-layout KF8 can store a missing-image icon between the cover and
+// RESC, followed by the catalog thumbnail. Keep any referenced artwork,
+// including small pages, and fall back to the record scan on unreadable text.
 static bool unusedIcon(PalmDb& db, const MobiHeader& h, size_t index) {
     const size_t offset = index - h.firstImage;
     if (!h.fixedLayout || h.version < 8 || h.coverOffset == UINT32_MAX ||
@@ -61,4 +64,4 @@ ink_status_t parseMobi(const std::filesystem::path& path, ComicDocument* doc, Lo
     *doc = std::move(pages);
     return INK_OK;
 }
-}
+}  // namespace docucraft

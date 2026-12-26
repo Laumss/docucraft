@@ -49,6 +49,7 @@ void Progress::finish(int exitCode) {
     if (code == 0) percent = 100;
 }
 
+// A run of backslashes doubles only before a quote, including the closing quote.
 std::wstring quoteArg(const std::wstring& arg) {
     std::wstring result = L"\"";
     size_t slashes = 0;
@@ -117,6 +118,8 @@ public:
                                  &attr, OPEN_EXISTING, 0, nullptr)};
         if (input.value == INVALID_HANDLE_VALUE) return false;
 
+        // Only this child's endpoints may cross the process boundary. Jobs can
+        // start concurrently while Companion sockets and other pipes are live.
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = sizeof(startup);
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;

@@ -7,6 +7,7 @@ import me.laumss.docucraft.settings.AppSettings
 import me.laumss.docucraft.translate.BilingualText
 import java.io.Closeable
 
+/** Deliberately has no document path, translation client or remote peer. */
 class SamplePreview(private val device: Pair<Int,Int>? = null) : Closeable {
     data class Sheet(val bitmap: Bitmap? = null, val pages: Int = 1, val text: String? = null,
                      val secondBitmap: Bitmap? = null)
@@ -57,6 +58,7 @@ class SamplePreview(private val device: Pair<Int,Int>? = null) : Closeable {
     }
     override fun close() = queue.close()
 
+    // Off-centre sun and registration marks make both crop axes easy to see.
     private fun template(): Bitmap = Bitmap.createBitmap(1200, 1200, Bitmap.Config.ARGB_8888).also {
         val canvas = Canvas(it)
         val pen = Paint(Paint.ANTI_ALIAS_FLAG)

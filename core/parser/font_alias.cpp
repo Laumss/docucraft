@@ -8,16 +8,20 @@ namespace docucraft {
 namespace {
 
 struct AliasEntry {
-    const char* key;
+    const char* key;    // pre-normalized (lowercase, no space/-/_)
     FontRole    role;
 };
 
+// Sources: observed publisher CSS (CITIC/中信, duokan DK-*, 方正), common
+// platform family names (Windows/macOS/Android), and the CSS generics.
+// Keys must be in normalizeFamilyKey() form.
 const AliasEntry kAliases[] = {
+    // ── Serif: 宋体 / 明朝 ────────────────────────────────────────────────
     {"serif",            FontRole::Serif},
     {"songti",           FontRole::Serif},
     {"song",             FontRole::Serif},
-    {"\xe5\xae\x8b\xe4\xbd\x93", FontRole::Serif},
-    {"\xe5\x8d\x8e\xe6\x96\x87\xe4\xb8\xad\xe5\xae\x8b", FontRole::Serif},
+    {"\xe5\xae\x8b\xe4\xbd\x93", FontRole::Serif},                    // 宋体
+    {"\xe5\x8d\x8e\xe6\x96\x87\xe4\xb8\xad\xe5\xae\x8b", FontRole::Serif},  // 华文中宋
     {"stsong",           FontRole::Serif},
     {"stzhongsong",      FontRole::Serif},
     {"songtisc",         FontRole::Serif},
@@ -29,7 +33,7 @@ const AliasEntry kAliases[] = {
     {"stbshusong",       FontRole::Serif},
     {"fzshusong",        FontRole::Serif},
     {"fzss",             FontRole::Serif},
-    {"cnepub",           FontRole::Serif},
+    {"cnepub",           FontRole::Serif},   // duokan default body family
     {"timesnewroman",    FontRole::Serif},
     {"times",            FontRole::Serif},
     {"georgia",          FontRole::Serif},
@@ -51,15 +55,16 @@ const AliasEntry kAliases[] = {
     {"sourcehanserif",   FontRole::Serif},
     {"sourcehanserifsc", FontRole::Serif},
     {"sourcehanserifcn", FontRole::Serif},
-    {"\xe6\x98\x8e\xe6\x9c\x9d", FontRole::Serif},
+    {"\xe6\x98\x8e\xe6\x9c\x9d", FontRole::Serif},                    // 明朝
     {"hymyeongjo",       FontRole::Serif},
 
+    // ── Sans: 黑体 / ゴシック ─────────────────────────────────────────────
     {"sansserif",        FontRole::Sans},
     {"sans",             FontRole::Sans},
     {"heiti",            FontRole::Sans},
     {"hei",              FontRole::Sans},
-    {"\xe9\xbb\x91\xe4\xbd\x93", FontRole::Sans},
-    {"\xe5\xbe\xae\xe8\xbd\xaf\xe9\x9b\x85\xe9\xbb\x91", FontRole::Sans},
+    {"\xe9\xbb\x91\xe4\xbd\x93", FontRole::Sans},                     // 黑体
+    {"\xe5\xbe\xae\xe8\xbd\xaf\xe9\x9b\x85\xe9\xbb\x91", FontRole::Sans},  // 微软雅黑
     {"microsoftyahei",   FontRole::Sans},
     {"msyh",             FontRole::Sans},
     {"simhei",           FontRole::Sans},
@@ -68,7 +73,7 @@ const AliasEntry kAliases[] = {
     {"heititc",          FontRole::Sans},
     {"dkheiti",          FontRole::Sans},
     {"dkxiheiti",        FontRole::Sans},
-    {"fzlth",            FontRole::Sans},
+    {"fzlth",            FontRole::Sans},   // 方正兰亭黑
     {"fzlanting",        FontRole::Sans},
     {"fzlantinghei",     FontRole::Sans},
     {"fzhei",            FontRole::Sans},
@@ -98,12 +103,13 @@ const AliasEntry kAliases[] = {
     {"sourcehansanscn",  FontRole::Sans},
     {"pingfangsc",       FontRole::Sans},
     {"pingfang",         FontRole::Sans},
-    {"\xe3\x82\xb4\xe3\x82\xb7\xe3\x83\x83\xe3\x82\xaf", FontRole::Sans},
+    {"\xe3\x82\xb4\xe3\x82\xb7\xe3\x83\x83\xe3\x82\xaf", FontRole::Sans},  // ゴシック
 
+    // ── Kai: 楷体 / 仿宋 / 圆体 — quote & annotation genre ───────────────
     {"kaiti",            FontRole::Kai},
     {"kai",              FontRole::Kai},
-    {"\xe6\xa5\xb7\xe4\xbd\x93", FontRole::Kai},
-    {"\xe6\xa5\xb7\xe4\xbd\x93gb2312", FontRole::Kai},
+    {"\xe6\xa5\xb7\xe4\xbd\x93", FontRole::Kai},                      // 楷体
+    {"\xe6\xa5\xb7\xe4\xbd\x93gb2312", FontRole::Kai},                // 楷体_GB2312 (normalized drops '_')
     {"stkai",            FontRole::Kai},
     {"stkaiti",          FontRole::Kai},
     {"kaitisc",          FontRole::Kai},
@@ -112,19 +118,20 @@ const AliasEntry kAliases[] = {
     {"dkkaiti",          FontRole::Kai},
     {"fzkai",            FontRole::Kai},
     {"mkaiprc",          FontRole::Kai},
-    {"\xe4\xbb\xbf\xe5\xae\x8b", FontRole::Kai},
-    {"\xe4\xbb\xbf\xe5\xae\x8bgb2312", FontRole::Kai},
+    {"\xe4\xbb\xbf\xe5\xae\x8b", FontRole::Kai},                      // 仿宋
+    {"\xe4\xbb\xbf\xe5\xae\x8bgb2312", FontRole::Kai},                // 仿宋_GB2312
     {"fangsong",         FontRole::Kai},
     {"stfangsong",       FontRole::Kai},
     {"simfang",          FontRole::Kai},
     {"dkfangsong",       FontRole::Kai},
-    {"\xe5\xb9\xbc\xe5\x9c\x86", FontRole::Kai},
+    {"\xe5\xb9\xbc\xe5\x9c\x86", FontRole::Kai},                      // 幼圆
     {"yuanti",           FontRole::Kai},
     {"yuan",             FontRole::Kai},
     {"styuan",           FontRole::Kai},
     {"yuantisc",         FontRole::Kai},
     {"yuantitc",         FontRole::Kai},
 
+    // ── Mono ─────────────────────────────────────────────────────────────
     {"monospace",        FontRole::Mono},
     {"courier",          FontRole::Mono},
     {"couriernew",       FontRole::Mono},
@@ -135,7 +142,7 @@ const AliasEntry kAliases[] = {
     {"jetbrainsmono",    FontRole::Mono},
 };
 
-}
+}  // namespace
 
 std::string normalizeFamilyKey(const std::string& family) {
     std::string key;
@@ -179,6 +186,7 @@ std::vector<std::string> splitFamilyList(const std::string& value) {
         }
         if (c == '"' || c == '\'') { inQuote = true; quoteCh = c; continue; }
         if (c == ',') {
+            // trim
             size_t a = 0, b = cur.size();
             while (a < b && std::isspace((unsigned char)cur[a])) ++a;
             while (b > a && std::isspace((unsigned char)cur[b - 1])) --b;
@@ -195,4 +203,4 @@ std::vector<std::string> splitFamilyList(const std::string& value) {
     return out;
 }
 
-}
+}  // namespace docucraft

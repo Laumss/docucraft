@@ -22,7 +22,7 @@ bool validSize(int w, int h) {
     return w > 0 && h > 0 && w <= 16384 && h <= 16384 &&
            static_cast<int64_t>(w) * h <= 64 * 1024 * 1024;
 }
-}
+}  // namespace
 
 void usage(FILE* stream) {
 #if DOCUCRAFT_HAS_TEXT_MODE
@@ -345,6 +345,8 @@ bool parseArgs(int argc, char** argv, Args* out) {
     return !out->output.empty() || !out->extractDir.empty();
 }
 
+// All jobs, including fonts obtained from Windows memory, use the same
+// wire options. The core resolves presets and clamps minimum margins once.
 std::string buildOptionsJson(const Args& a) {
     nlohmann::json j = {
         {"fontPath", a.font}, {"fontPathBold", a.fontBold}, {"fontPathItalic", a.fontItalic},
@@ -396,4 +398,4 @@ std::string buildOptionsJson(const Args& a) {
     return j.dump();
 }
 
-}
+}  // namespace cli

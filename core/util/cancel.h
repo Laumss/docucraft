@@ -8,6 +8,8 @@
 
 namespace docucraft {
 
+// A token remains valid for queued work even if the submitting thread exits
+// its scope. Only the top-level call removes the registry entry.
 class CancelRegistry {
 public:
     struct Job {
@@ -47,4 +49,4 @@ private:
 bool jobCancelled(const char* jobId);
 bool currentJobCancelled();
 
-}
+}  // namespace docucraft

@@ -179,6 +179,7 @@ void isolatedConversionsLeaveSessionIntact() {
     assert(f.convert("reused", nullptr, nullptr, log, &reused) == INK_OK);
     assert(reused && contents(f.output) == original);
 
+    // An externally replaced file is no longer a usable cache entry.
     std::ofstream(f.output) << "unrelated";
     f.output = output;
     assert(f.convert("rebuild") == INK_OK);
@@ -213,6 +214,7 @@ void resourceChangesInvalidateSession() {
     fs::last_write_time(f.font, stamp);
     assert(render() != regular);
 
+    // Changing contrast bypasses output reuse but still allows layout reuse.
     f.writeFont("Helvetica");
     f.opts["contrastBoost"] = 0.5;
     const auto rebuilt = render();
@@ -265,6 +267,7 @@ void checkFailedWrite(const Fixture& f, rlim_t maxSize) {
 
 void failedRasterFinalizationPreservesOutput() {
     Fixture f;
+    // Fail during raster PDF finalization, after all pages have been rendered.
     assert(f.convert("raster-source") == INK_OK);
     f.input = f.output;
     f.output = f.dir / "raster.pdf";
@@ -288,6 +291,7 @@ void failedWriteDoesNotReplaceExistingFile() {
     assert(source.addEntry("0001.jpg", jpeg.data(), jpeg.size()));
     assert(source.close());
     checkFailedWrite(f, 128);
+    // A complete local entry with a truncated central directory is still a failure.
     checkFailedWrite(f, fs::file_size(f.input) - 1);
     auto previous = contents(f.output);
     f.opts["comicResizeW"] = 16385;
@@ -365,6 +369,7 @@ void reflowUsesCompletedOcrAfterCancellation() {
     assert(f.convert("after-ocr") == INK_OK);
     assert(hasText());
 
+    // Both caches contain one recognized page, but only one covers the first scan.
     PdfOcrRequest req;
     req.compute = true;
     req.identity = pdfSourceIdentity(f.input, {});
@@ -416,7 +421,7 @@ void ocrCancelStopsMidPage() {
     assert(pages.size() == 2 && !pages.at(1).lines.empty());
 }
 #endif
-}
+}  // namespace
 
 int main() {
     workerThreadSeesCancel();

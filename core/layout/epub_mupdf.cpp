@@ -3,7 +3,7 @@
 extern "C" {
 #include <mupdf/fitz.h>
 #include <mupdf/fitz/util.h>
-#include <mupdf/ucdn.h>
+#include <mupdf/ucdn.h>   // UCDN_SCRIPT_* for per-script font fallback
 }
 
 #include "util/mupdf_locks.h"
@@ -62,12 +62,18 @@ bool readFileBytes(const std::string& path, std::vector<uint8_t>* out) {
     return f.read((char*)out->data(), n).good();
 }
 
+// Path for a css url("..."): forward slashes only — backslash is an escape
+// character in the CSS string lexer — and UTF-8, because MuPDF opens files
+// with fz_fopen_utf8 on Windows (generic_string would give the ANSI page).
+// Quotes can't appear in real font paths; strip them defensively.
 std::string cssUrlPath(const std::filesystem::path& p) {
-    std::string s = p.generic_u8string();
+    std::string s = p.generic_u8string();  // C++17: returns std::string
     s.erase(std::remove(s.begin(), s.end(), '"'), s.end());
     return s;
 }
 
+// MuPDF reads @font-face URLs while opening the document. Give each
+// conversion its own temporary directory, including for embedded fonts.
 class FontFiles {
 public:
     std::string resolve(const std::string& path, const std::vector<uint8_t>& bytes, Logger* log) {
@@ -104,6 +110,7 @@ std::string parentZipPath(const std::string& path) {
 }
 
 std::string resolveZipPath(const std::string& baseDir, const std::string& hrefIn) {
+    // CSS URLs are URL-encoded even though zip entry names are decoded UTF-8.
     std::string href;
     href.reserve(hrefIn.size());
     for (size_t n = 0; n < hrefIn.size(); ++n) {
@@ -174,6 +181,9 @@ struct WarningSink {
 void mupdfWarning(void* user, const char* message) {
     auto* sink = static_cast<WarningSink*>(user);
     if (!sink || !sink->log || !message || !*message) return;
+    // Broken publisher @font-face blocks are re-parsed for every spine item;
+    // report each distinct warning once instead of flooding stderr hundreds of
+    // times. Other MuPDF warnings retain the same Warn severity.
     std::lock_guard<std::mutex> guard(sink->mutex);
     if (sink->seen.insert(message).second)
         sink->log->log(LogLevel::Warn, "epub-mupdf", message);
@@ -189,6 +199,9 @@ std::string cssQuoted(std::string s) {
     return out;
 }
 
+// Collect every font-family declaration, including quoted names containing
+// spaces. This deliberately ignores selector structure: the question here is
+// only which named families the book may request anywhere.
 void collectFamilyRefs(const std::string& css, std::vector<std::string>* out) {
     std::string low = lowerAscii(css);
     size_t pos = 0;
@@ -206,6 +219,8 @@ void collectFamilyRefs(const std::string& css, std::vector<std::string>* out) {
     }
 }
 
+// Author style rules (selector + declarations) of one stylesheet, flattened:
+// @font-face/@page/@import are skipped, @media blocks are entered.
 struct AuthorRule {
     std::string selector;
     std::string decls;
@@ -214,7 +229,7 @@ struct AuthorRule {
 void collectAuthorRules(const std::string& rawCss, std::vector<AuthorRule>* out) {
     std::string css;
     css.reserve(rawCss.size());
-    for (size_t i = 0; i < rawCss.size(); ++i) {
+    for (size_t i = 0; i < rawCss.size(); ++i) {        // strip comments
         if (rawCss[i] == '/' && i + 1 < rawCss.size() && rawCss[i + 1] == '*') {
             const size_t e = rawCss.find("*/", i + 2);
             if (e == std::string::npos) break;
@@ -262,6 +277,8 @@ void collectAuthorRules(const std::string& rawCss, std::vector<AuthorRule>* out)
     }
 }
 
+// Value of `prop` in a declaration block (last occurrence), "!important"
+// removed; empty when absent.
 std::string declValue(const std::string& decls, const char* prop) {
     const std::string low = lowerAscii(decls);
     const std::string want = prop;
@@ -284,6 +301,10 @@ std::string declValue(const std::string& decls, const char* prop) {
     return value;
 }
 
+// Gray (0..255) for an author callout background, or -1 to leave the box
+// unshaded. White and dark fills are dropped: DocuCraft forces black text,
+// and white is the page itself. Light tints become one clearly visible
+// e-ink gray band so a pale #DDE note box survives grayscale and gamma.
 int calloutBackgroundGray(const std::string& decls) {
     std::string value = declValue(decls, "background-color");
     if (value.empty()) value = declValue(decls, "background");
@@ -291,6 +312,8 @@ int calloutBackgroundGray(const std::string& decls) {
     return gray > 0 ? gray : -1;
 }
 
+// True for a selector naming a specific box (class, id, or pre/aside/
+// blockquote), not a page-wide element such as body, p, or *.
 bool isCalloutSelector(const std::string& sel) {
     const std::string l = lowerAscii(sel);
     if (l.find("body") != std::string::npos || l.find("html") != std::string::npos
@@ -302,6 +325,7 @@ bool isCalloutSelector(const std::string& sel) {
     return last == "pre" || last == "aside" || last == "blockquote";
 }
 
+// Selector-list members ("a, b, c") accepted by `keep`, rejoined with ", ".
 template <typename Pred>
 std::string selectorParts(const std::string& selector, Pred keep) {
     std::string kept;
@@ -319,6 +343,7 @@ std::string selectorParts(const std::string& selector, Pred keep) {
     return kept;
 }
 
+// True when the selector's subject is a heading element ("div.note > h3").
 bool isHeadingSelector(const std::string& sel) {
     const std::string l = lowerAscii(sel);
     if (l.find(':') != std::string::npos) return false;
@@ -328,6 +353,9 @@ bool isHeadingSelector(const std::string& sel) {
     return last.size() == 2 && last[0] == 'h' && last[1] >= '1' && last[1] <= '6';
 }
 
+// Size for a boxed label: the author's own value when it is a modest em/%
+// size, otherwise body size (DocuCraft's h3 default of 1.45em is too loud for
+// a one-word "note" tab).
 std::string labelFontSize(const std::string& authored) {
     const std::string v = lowerAscii(authored);
     char* end = nullptr;
@@ -340,6 +368,15 @@ std::string labelFontSize(const std::string& authored) {
     return "1em";
 }
 
+// Pre-scan CSS and font files without asking MuPDF to parse the document.
+// Returns only supplementary faces: resolvable author @font-face declarations
+// are omitted so the author's embedded face keeps absolute priority.
+//
+// `authorOverrides` receives user-CSS rules that re-assert selected author
+// styling over DocuCraft's blanket resets: a font-family whose first
+// resolvable name the book really provides (embedded or substituted), and
+// text-indent 0 for centred/right-aligned paragraphs (so the reader's
+// first-line indent does not push a centred title off centre).
 std::vector<NamedFontFace> discoverNamedFonts(
         FontFiles& files,
         const std::filesystem::path& epubPath,
@@ -381,7 +418,7 @@ std::vector<NamedFontFace> discoverNamedFonts(
         }
     }
 
-    std::map<std::string, bool> authorEmbedded;
+    std::map<std::string, bool> authorEmbedded; // normalized family → true
     struct Pending { FontFaceDecl decl; std::string baseDir; };
     std::vector<Pending> pending;
     std::vector<std::string> refs;
@@ -410,6 +447,8 @@ std::vector<NamedFontFace> discoverNamedFonts(
                 return !sansFile.empty() ? sansFile
                      : (!boldFile.empty() ? boldFile : regularFile);
             case FontRole::Kai:  return !kaiFile.empty() ? kaiFile : regularFile;
+            // No mono file: leave the family unregistered so MuPDF uses its
+            // built-in Courier (Nimbus Mono) rather than the body face.
             case FontRole::Mono: return monoFile;
             case FontRole::Serif:
                 return bold && !boldFile.empty() ? boldFile : regularFile;
@@ -433,6 +472,7 @@ std::vector<NamedFontFace> discoverNamedFonts(
         }
     };
 
+    // Broken/local-only @font-face: local() names reveal the semantic role.
     for (const auto& p : pending) {
         const std::string famKey = normalizeFamilyKey(p.decl.family);
         if (authorEmbedded.count(famKey)) continue;
@@ -442,6 +482,8 @@ std::vector<NamedFontFace> discoverNamedFonts(
                  p.decl.bold, false);
     }
 
+    // Bare family references. First try a real font file with the same stem
+    // (common in hand-made EPUBs that omit @font-face), then semantic fallback.
     for (const auto& family : refs) {
         const std::string famKey = normalizeFamilyKey(family);
         if (famKey.empty() || authorEmbedded.count(famKey)) continue;
@@ -456,12 +498,16 @@ std::vector<NamedFontFace> discoverNamedFonts(
         }
         FontRole role = roleForFamily(family);
         emitFace(family, fileForRole(role, false), false, false);
+        // Let font-weight select a real bold/sans face for this named family.
         std::string bf = fileForRole(role == FontRole::Serif ? FontRole::Serif : role, true);
         if (!bf.empty() && bf != fileForRole(role, false))
             emitFace(family, bf, true, false);
     }
 
     if (authorOverrides) {
+        // Families MuPDF will resolve to a real face: the book's own
+        // @font-face fonts, the substitutes registered above, and the
+        // semantic aliases buildUserCss() adds.
         std::set<std::string> resolvable;
         for (const auto& kv : authorEmbedded) resolvable.insert(kv.first);
         for (const auto& f : result) resolvable.insert(normalizeFamilyKey(f.family));
@@ -478,6 +524,9 @@ std::vector<NamedFontFace> discoverNamedFonts(
                     const auto names = splitFamilyList(fam);
                     const std::string key0 = names.empty() ? std::string()
                                                            : normalizeFamilyKey(names[0]);
+                    // Monospace intent ("Courier New", monospace): without a
+                    // mono file the generic family reaches MuPDF's built-in
+                    // Courier, which the body * reset would otherwise hide.
                     const bool mono = !names.empty() && roleFromNames(names) == FontRole::Mono;
                     if (mono && monoFile.empty() && !authorEmbedded.count(key0)) {
                         o += r.selector + " { font-family: monospace !important; }\n";
@@ -485,12 +534,20 @@ std::vector<NamedFontFace> discoverNamedFonts(
                         o += r.selector + " { font-family: " + fam + " !important; }\n";
                     }
                 }
+                // MuPDF lays inline-block out as a block and does not rank
+                // user-origin !important above author !important, so the
+                // generic "span { display: inline }" loses to a class rule.
+                // Repeat the author's own selector, later in the cascade.
                 if (lowerAscii(declValue(r.decls, "display")) == "inline-block")
                     o += r.selector + " { display: inline !important; }\n";
                 const std::string align = lowerAscii(declValue(r.decls, "text-align"));
                 if (align == "center" || align == "right" || align == "end") {
                     o += r.selector + " { text-indent: 0 !important; }\n";
                 }
+                // Shaded note boxes (Gutenberg "Transcriber's Notes" .mynote /
+                // .transnote) lose their fill to the body * reset; restore a
+                // gray band with inner room. Same selector, later in the
+                // cascade, so it outranks the type-only reset.
                 const int gray = calloutBackgroundGray(r.decls);
                 if (gray >= 0) {
                     const std::string kept = selectorParts(r.selector, isCalloutSelector);
@@ -504,6 +561,11 @@ std::vector<NamedFontFace> discoverNamedFonts(
                         o += kept + fill;
                     }
                 }
+                // Spec-style note labels ("div.note > h3 { float: left;
+                // border: 1px solid; margin: -1em ... }") sit on the box edge
+                // as a small tab. MuPDF floats a block at full width, so the
+                // label became a ruled header row and the note read as a
+                // nested table. Keep it as a plain label line inside the box.
                 const std::string flt = lowerAscii(declValue(r.decls, "float"));
                 if (flt == "left" || flt == "right") {
                     const std::string heads = selectorParts(r.selector, isHeadingSelector);
@@ -524,7 +586,7 @@ std::vector<NamedFontFace> discoverNamedFonts(
     return result;
 }
 
-}
+}  // namespace
 
 struct MupdfEpubEngine::Impl {
     fz_context*  ctx = nullptr;
@@ -535,12 +597,17 @@ struct MupdfEpubEngine::Impl {
 
     int pageW = 0, pageH = 0;
     int marginL = 0, marginT = 0;
-    float dpr = 1.0f;
+    float dpr = 1.0f;   // layout CSS px → device px (see open())
 
+    // Page space (layout CSS px) → device pixels of the output page.
     fz_matrix pageCtm() const {
         return fz_concat(fz_scale(dpr, dpr),
                          fz_translate((float)marginL, (float)marginT));
     }
+    // Device rows the content box covers. A block background split across a
+    // page break is painted by MuPDF for the whole box and only clipped to
+    // the canvas, so a gray note box ran into the top/bottom margins and,
+    // in the note preset, below the divider. Rendering clips to these rows.
     int clipTop = 0, clipBottom = 0;
     fz_irect contentClip() const {
         return fz_make_irect(0, clipTop, pageW, clipBottom);
@@ -548,9 +615,12 @@ struct MupdfEpubEngine::Impl {
     bool noteMode = false;
     NoteRegion noteRegion;
 
+    // Page background (Options.backgroundPath): decoded + cover-scaled once at
+    // open() on the owning thread; read-only afterwards.
     Bitmap8 background;
     bool    hasBackground = false;
 
+    // Font data backing buffers must outlive the fz_fonts created from them.
     std::vector<uint8_t> bufRegular, bufBold, bufSans, bufKai, bufFallback;
     fz_font* fRegular  = nullptr;
     fz_font* fBold     = nullptr;
@@ -559,11 +629,17 @@ struct MupdfEpubEngine::Impl {
     fz_font* fFallback = nullptr;
 
     std::vector<HeadingAnchor> outline;
+    // Output page → MuPDF page, and MuPDF page → output page (the first kept
+    // page at or after it). Empty pages are dropped: Gutenberg-style books
+    // put page-break-before on every chapter, which MuPDF turns into a blank
+    // page after each spine item (one per chapter, up to every other page
+    // in poetry collections).
     std::vector<int> pageMap;
     std::vector<int> rawToOut;
     int rawPage(int out0) const {
         return (out0 >= 0 && out0 < (int)pageMap.size()) ? pageMap[(size_t)out0] : out0;
     }
+    // Spine document laid out alone (open's spinePath), or -1 for the book.
     int chapter = -1;
     fz_page* loadPage(fz_context* c, int raw) const {
         return chapter >= 0 ? fz_load_chapter_page(c, doc, chapter, raw)
@@ -614,6 +690,11 @@ void* MupdfEpubEngine::hookCjkFont(void* ctx_) {
 
 void* MupdfEpubEngine::hookFallbackFont(void* ctx_, int script, int bold) {
     fz_context* ctx = (fz_context*)ctx_;
+    // Only claim CJK scripts for our CJK fallback font. For every other script
+    // (Greek — incl. polytonic, Cyrillic, Arabic, Hebrew …) return nullptr so
+    // MuPDF falls through to its bundled Noto fonts, which cover those ranges.
+    // Noto CJK lacks polytonic Greek (U+1F00–1FFF etc.), so claiming it here
+    // would render missing-glyph boxes instead of real letters.
     const bool cjkScript =
         script == UCDN_SCRIPT_HAN || script == UCDN_SCRIPT_HIRAGANA ||
         script == UCDN_SCRIPT_KATAKANA || script == UCDN_SCRIPT_BOPOMOFO ||
@@ -626,35 +707,48 @@ void* MupdfEpubEngine::hookFallbackFont(void* ctx_, int script, int bold) {
 
 extern "C" {
 
-static fz_font* docucraft_load_system_font(fz_context* ctx, const char* ,
-                                         int bold, int ,
-                                         int ) {
+static fz_font* docucraft_load_system_font(fz_context* ctx, const char* /*name*/,
+                                         int bold, int /*italic*/,
+                                         int /*needs_exact_metrics*/) {
     auto* engine = static_cast<MupdfEpubEngine*>(fz_user_context(ctx));
     return engine ? (fz_font*)engine->hookSystemFont(ctx, bold) : nullptr;
 }
 
-static fz_font* docucraft_load_cjk_font(fz_context* ctx, const char* ,
-                                      int , int ) {
+static fz_font* docucraft_load_cjk_font(fz_context* ctx, const char* /*name*/,
+                                      int /*ordering*/, int /*serif*/) {
     auto* engine = static_cast<MupdfEpubEngine*>(fz_user_context(ctx));
     return engine ? (fz_font*)engine->hookCjkFont(ctx) : nullptr;
 }
 
 static fz_font* docucraft_load_fallback_font(fz_context* ctx, int script,
-                                           int , int ,
-                                           int bold, int ) {
+                                           int /*language*/, int /*serif*/,
+                                           int bold, int /*italic*/) {
     auto* engine = static_cast<MupdfEpubEngine*>(fz_user_context(ctx));
     return engine
              ? (fz_font*)engine->hookFallbackFont(ctx, script, bold)
              : nullptr;
 }
 
-}
+}  // extern "C"
 
 MupdfEpubEngine::MupdfEpubEngine() : impl_(std::make_unique<Impl>()) {}
 MupdfEpubEngine::~MupdfEpubEngine() { close(); }
 
 namespace {
 
+// Build the user stylesheet from typography Options.
+//
+// Font strategy: MuPDF resolves css font-family against (1) custom
+// @font-face entries, (2) builtin PDF base fonts, (3) the generic-family
+// defaults (Charis SIL / Helvetica / Courier) — it never consults the
+// system-font hooks for named families (those hooks only serve the
+// per-character glyph fallback). So instead of forcing one family with
+// !important (which also stomps the book's own @font-face families and
+// drops the bold bit), register the user fonts as @font-face entries for
+// the three generic families. Book-embedded fonts and font-weight then
+// resolve naturally; anything unresolved lands on the generic families =
+// our fonts. fz_add_css_font_face falls back to fz_try_open_file for src
+// paths outside the archive, which is exactly what these absolute paths hit.
 std::string buildUserCss(const Options& opts,
                          const std::string& regularFile,
                          const std::string& boldFile,
@@ -697,9 +791,21 @@ std::string buildUserCss(const Options& opts,
                                  : sansFile;
     addFace("sans-serif", "normal", sansNormal);
     addFace("sans-serif", "bold", sansNormal);
+    // Without a mono file MuPDF falls back to its built-in Courier for the
+    // generic family; mapping it to the body face erased monospace text.
     addFace("monospace", "normal", monoFile);
     addFace("monospace", "bold", monoFile);
 
+    // Italic faces for <em>/<i>. AOSP ships a Latin italic (Roboto-Italic /
+    // NotoSerif-Italic) but no CJK italic. When italicFile is present, English
+    // italic uses that real italic instead of MuPDF's builtin Charis SIL
+    // (which is a foreign serif face, not the reader's/AOSP default). When it
+    // is absent we still register the upright default file under font-style
+    // italic, so an <em> falls back to the reader's DEFAULT font rather than
+    // Charis SIL. Note: the prebuilt libmupdf can't synthesize oblique for a
+    // custom @font-face, and fz_load_fallback_font caches per (script,serif)
+    // ignoring the italic bit, so CJK italic stays upright in the default
+    // font — the accepted "no italic font → default font" behaviour.
     const std::string serifItalic = italicFile.empty() ? regularFile : italicFile;
     addItalicFace("serif", "normal", serifItalic);
     addItalicFace("serif", "bold",
@@ -709,6 +815,9 @@ std::string buildUserCss(const Options& opts,
     addItalicFace("sans-serif", "normal", sansItalic);
     addItalicFace("sans-serif", "bold", sansItalic);
 
+    // Named families requested by the book but unavailable through a working
+    // author @font-face. This includes local()/dead-url publisher aliases and
+    // bare family references matched to an actual embedded font filename.
     for (const auto& face : namedFaces) {
         if (face.family.empty() || face.file.empty()) continue;
         css += "@font-face { font-family: \"";
@@ -720,6 +829,8 @@ std::string buildUserCss(const Options& opts,
         css += "\"); }\n";
     }
 
+    // Some books use semantic families only in inline markup assembled after
+    // our pre-scan. These stable aliases make that intent available globally.
     if (!kaiFile.empty()) {
         for (const char* fam : {"kaiti", "kai", "楷体", "仿宋", "yuanti"})
             addFace(fam, "normal", kaiFile);
@@ -731,6 +842,19 @@ std::string buildUserCss(const Options& opts,
         }
     }
 
+    // EPUB author CSS varies wildly: some books put a complete set of numeric
+    // typography rules directly on every paragraph and heading. Keep the HTML
+    // semantics while putting every measurable layout value under DocuCraft's
+    // control, so a 44px reader setting means the same thing for every book.
+    //
+    // Strategy: the blanket `body *` rule resets only LAYOUT and COLOUR
+    // properties (margin, padding, border, letter/word-spacing, color,
+    // background). It does NOT touch font-weight, font-style, font-size, or
+    // text-decoration — those are handled element-by-element so semantic HTML
+    // tags (<b>, <em>, <sup>, <small>, <a> etc.) keep their styling.
+    // MuPDF's simplified CSS engine doesn't reliably resolve equal-specificity
+    // !important cascades (body * vs element), so keeping them separate avoids
+    // the conflict entirely.
     std::snprintf(buf, sizeof(buf),
                   "html, body { font-family: serif !important; font-size: %.2fpx !important; "
                   "font-weight: normal !important; font-style: normal !important; "
@@ -738,6 +862,17 @@ std::string buildUserCss(const Options& opts,
                   "color: %s !important; background-color: transparent !important; }\n",
                   opts.fontSize / layoutScale, textColor);
     css += buf;
+    // Layout / colour reset only — no font-weight, font-style, font-size,
+    // text-decoration here (see comment above).
+    //
+    // Vertical margins are the ONLY source of blank-line / stanza spacing in
+    // many books (e.g. poetry with `.linegroup { margin-top: 1.6em }`, or
+    // publisher paragraphs relying on margin-bottom). The "web" (dense)
+    // preset intentionally flattens all of that into one tight grid, so it
+    // keeps the full `margin: 0` reset. Every other preset (publish / fresh /
+    // note) must PRESERVE the book's vertical margins so those blank lines
+    // survive — we still strip horizontal margins to keep the text column
+    // flush with DocuCraft's own left/right margins.
     const bool densePreset = (opts.preset == "web");
     css += "body * { font-family: inherit !important; "
            "letter-spacing: normal !important; "
@@ -748,11 +883,24 @@ std::string buildUserCss(const Options& opts,
              ? "margin: 0 !important; "
              : "margin-left: 0 !important; margin-right: 0 !important; ";
     css += "padding: 0 !important; }\n";
+    // Table cells keep their author borders (data tables, boxed callouts)
+    // and get a little inner room so text does not touch the rules.
     css += "td, th { padding: 0.15em 0.35em !important; }\n";
+    // The body * family reset also hides the UA monospace of code elements.
     css += "pre, code, tt, kbd, samp { font-family: monospace !important; }\n";
+    // Author font-weight / font-style / text-decoration on classes (bold
+    // subtitles "p.A005 { font-weight: bold }", underlined emphasis) are not
+    // reset: a user !important reset here would beat every author class rule
+    // (user-important outranks author-normal), which erased the book's own
+    // emphasis. Only html/body above start from normal.
     css += "p, div, section, article, header, footer, blockquote { display: block !important; }\n";
+    // MuPDF 1.24 lays out display:inline-block as a block, so a note number
+    // styled inline-block (Google Play's vertical-digit workaround, common in
+    // Taiwanese books) breaks its paragraph. Phrasing elements stay inline.
     css += "span, a, em, i, b, strong, sup, sub, small, code, ruby, rb { "
            "display: inline !important; }\n";
+    // Headings: bold + controlled size (slightly larger than browser defaults
+    // so they stand out on e-ink where contrast is limited).
     css += "h1, h2, h3, h4, h5, h6 { display: block !important; font-weight: bold !important; "
            "font-style: normal !important; text-indent: 0 !important; "
            "text-decoration: none !important; }\n";
@@ -761,6 +909,11 @@ std::string buildUserCss(const Options& opts,
     css += "h3 { font-size: 1.45em !important; margin: 0.75em 0 0.40em !important; }\n";
     css += "h4 { font-size: 1.25em !important; margin: 0.70em 0 0.35em !important; }\n";
     css += "h5, h6 { font-size: 1.10em !important; margin: 0.65em 0 0.30em !important; }\n";
+    // Semantic inline elements: these MUST set their own styling explicitly
+    // because we removed the blanket reset from body *. This ensures <b> is
+    // bold, <sup> is superscript, etc. regardless of what the book's CSS does.
+    // font-weight: 900 (black) gives stronger visual weight on e-ink where
+    // the gamma contrast between normal(400) and bold(700) can be subtle.
     css += "strong, b { font-weight: 900 !important; font-style: inherit !important; }\n";
     css += "em, i, cite, var { font-style: italic !important; font-weight: inherit !important; }\n";
     css += "u, ins { text-decoration: underline !important; }\n";
@@ -776,6 +929,9 @@ std::string buildUserCss(const Options& opts,
            "padding-left: 2em !important; }\n";
     css += "li { display: list-item !important; margin: 0 !important; }\n";
 
+    // Keep publisher side callouts visually separate from the body. These
+    // classes are common in Chinese EPUBs (including CITIC templates). A
+    // wider gutter also gives the body ruling a clear and stable endpoint.
     css += ".kaiti { font-family: kaiti !important; }\n";
     css += ".heiti { font-family: heiti !important; }\n";
     css += ".songti { font-family: songti !important; }\n";
@@ -790,18 +946,35 @@ std::string buildUserCss(const Options& opts,
     css += "div.fright.round.shadow p.right { text-align: right !important; "
            "text-indent: 0 !important; }\n";
 
+    // MuPDF 1.24 recognizes ruby/rt as inline elements but has no default rt
+    // typography. This graceful fallback keeps readings/annotations visibly
+    // distinct; rp parentheses are only for non-ruby-aware readers.
     css += "rt { font-size: 0.55em !important; vertical-align: super !important; }\n";
     css += "rp { display: none !important; }\n";
 
+    // Zero out @page and body margins so our contentW/contentH controls all spacing.
     css += "@page { margin: 0 !important; }\n";
     css += "body { margin: 0 !important; padding: 0 !important; }\n";
+    // Cover pages wrap the bitmap in <svg width="100%" height="100%"> plus an
+    // <image> carrying literal pixel attributes. MuPDF's HTML engine ignores
+    // the SVG's percentage sizing and lays the element out at those raw pixel
+    // dimensions, so a 1136x1534 cover occupies ~31% of a 1920x2560 page with
+    // the rest left blank. Forcing the svg box to the full content width (and
+    // auto height, preserving aspect ratio) makes the cover fill the page.
     css += "svg { width: 100% !important; height: auto !important; }\n";
+    // Inline and floated bitmaps keep their authored size policy. Layout runs
+    // in CSS px on a viewport `dpr` times smaller than the page and is drawn
+    // scaled by `dpr` (see open()), so intrinsic image sizes and authored px
+    // widths ("figcenter { width: 470px }") come out at reading-system size.
     css += "img { max-width: 100% !important; height: auto !important; }\n";
     std::snprintf(buf, sizeof(buf),
                   "* { line-height: %.3f !important; }\n",
                   opts.lineHeightMul);
     css += buf;
     if (opts.drawRuling) {
+        // Ordinary paragraphs share the body grid. Heading/list/quote margins
+        // retain their semantic whitespace; the ruling renderer leaves those
+        // irregular regions clear.
         css += "p { margin-top: 0 !important; margin-bottom: 0 !important; }\n";
     } else {
         const double paraEm = opts.paragraphSpacing / opts.fontSize;
@@ -816,6 +989,7 @@ std::string buildUserCss(const Options& opts,
                       opts.firstLineIndentChars);
         css += buf;
     }
+    // Last, so equal-specificity author selectors win over `body *`.
     css += authorOverrides;
     return css;
 }
@@ -841,6 +1015,10 @@ void walkOutline(fz_context* ctx, fz_document* doc, fz_outline* ol, int depth,
                  std::vector<HeadingAnchor>* out) {
     for (; ol; ol = ol->next) {
         if (ol->title && *ol->title) {
+            // Always prefer URI resolution over pre-populated ol->page:
+            // after fz_layout_document the URI gives the definitive
+            // position in the reflowed page stream, whereas ol->page may
+            // carry a stale or chapter-relative value.
             fz_location loc = {-1, -1};
             if (ol->uri) {
                 fz_var(loc);
@@ -848,7 +1026,7 @@ void walkOutline(fz_context* ctx, fz_document* doc, fz_outline* ol, int depth,
                     loc = fz_resolve_link(ctx, doc, ol->uri,
                                           nullptr, nullptr);
                 } fz_catch(ctx) {
-                    loc = ol->page;
+                    loc = ol->page;   // external/broken link: fall back
                 }
             } else {
                 loc = ol->page;
@@ -900,7 +1078,7 @@ bool mupdfPageHasContent(fz_context* ctx, fz_document* doc, int chapter, int pag
     return content;
 }
 
-}
+}  // namespace
 
 bool MupdfEpubEngine::open(const std::filesystem::path& epubPath,
                            const Options& opts, Logger* log,
@@ -921,6 +1099,7 @@ bool MupdfEpubEngine::open(const std::filesystem::path& epubPath,
     }
     impl->noteMode = opts.preset == "note";
     impl->noteRegion = opts.noteRegion();
+    // Page background: decoded + cover-scaled once here (owning thread).
     impl->hasBackground = !opts.backgroundPath.empty()
                        && loadPageBackground(opts, log, &impl->background);
     impl->ctx = fz_new_context(nullptr, shapingLocks(), FZ_STORE_DEFAULT);
@@ -934,6 +1113,9 @@ bool MupdfEpubEngine::open(const std::filesystem::path& epubPath,
     fz_set_warning_callback(ctx, mupdfWarning, &impl->warnings);
     fz_register_document_handlers(ctx);
 
+    // User CSS + font hooks must be installed before opening the document.
+    // @font-face src needs a real file path; in-memory fonts are spilled to
+    // a temp file until the document has opened.
     FontFiles files;
     const std::string regularFile =
         files.resolve(opts.fontPath, opts.fontData, log);
@@ -959,6 +1141,8 @@ bool MupdfEpubEngine::open(const std::filesystem::path& epubPath,
                                              italicFile, monoFile, sansFile,
                                              kaiFile, namedFaces, authorOverrides,
                                              impl->dpr);
+    // Build stamp of this file: tells from a device log whether the
+    // installed native library carries the current EPUB engine code.
     impl->logMsg(LogLevel::Info, "epub-mupdf build " __DATE__ " " __TIME__
                                  " (mono=builtin-courier)");
     impl->logMsg(LogLevel::Info,
@@ -975,6 +1159,7 @@ bool MupdfEpubEngine::open(const std::filesystem::path& epubPath,
 
     fz_var(ol);
     fz_try(ctx) {
+        // Fonts (eager, so the hooks only ever return cached objects).
         impl->fRegular = makeFont(ctx, "docucraft-regular",
                                   opts.fontData, opts.fontPath,
                                   &impl->bufRegular);
@@ -999,6 +1184,7 @@ bool MupdfEpubEngine::open(const std::filesystem::path& epubPath,
         if (!fz_is_document_reflowable(ctx, impl->doc))
             fz_throw(ctx, FZ_ERROR_GENERIC, "document is not reflowable");
 
+        // Metadata.
         char mbuf[1024];
         int n = fz_lookup_metadata(ctx, impl->doc, FZ_META_INFO_TITLE,
                                    mbuf, sizeof(mbuf));
@@ -1007,6 +1193,13 @@ bool MupdfEpubEngine::open(const std::filesystem::path& epubPath,
                                mbuf, sizeof(mbuf));
         if (n > 0) author.assign(mbuf, std::min(sizeof(mbuf) - 1, (size_t)(n - 1)));
 
+        // Layout: content area = page minus margins, in CSS px where
+        // 1 CSS px = `dpr` device px (the same device scale the legacy engine
+        // applies to pictures). Text size is unaffected (font-size is given
+        // as fontSize / dpr); author px lengths and intrinsic image sizes
+        // scale like on a high-density reader instead of shrinking to a
+        // third of the page. The footer band comes out of the content height
+        // so MuPDF never paginates body content into it.
         const float contentW = (float)(opts.pageWidth
                                        - opts.marginLeft - opts.marginRight);
         const float contentH = (float)(opts.pageHeight - opts.marginTop
@@ -1014,10 +1207,14 @@ bool MupdfEpubEngine::open(const std::filesystem::path& epubPath,
         fz_layout_document(ctx, impl->doc, contentW / impl->dpr,
                            contentH / impl->dpr,
                            (float)opts.fontSize / impl->dpr);
+        // MuPDF line boxes hold their glyphs, so the exact content box is
+        // safe; any slack would let a split box's gray cross the note divider.
         impl->clipTop = std::max(0, opts.marginTop);
         impl->clipBottom = std::min(opts.pageHeight,
                                     (int)std::lround(opts.marginTop + contentH));
         if (!spinePath.empty()) {
+            // Only this spine document is laid out (MuPDF lays out EPUB
+            // chapters on demand).
             impl->chapter = fz_resolve_link_dest(ctx, impl->doc, spinePath.c_str()).loc.chapter;
             if (impl->chapter < 0)
                 fz_throw(ctx, FZ_ERROR_GENERIC, "spine document not found");
@@ -1053,6 +1250,8 @@ bool MupdfEpubEngine::open(const std::filesystem::path& epubPath,
             impl->logMsg(LogLevel::Info, msg);
         }
 
+        // Outline → HeadingAnchor (level = nesting depth, 1-based). Its
+        // page numbers would lay out the whole book.
         if (impl->chapter < 0) ol = fz_load_outline(ctx, impl->doc);
         if (ol) {
             walkOutline(ctx, impl->doc, ol, 1, &impl->outline);
@@ -1126,7 +1325,7 @@ const std::vector<HeadingAnchor>& MupdfEpubEngine::outline() const {
 
 namespace {
 
-}
+}  // namespace
 
 const Bitmap8* MupdfEpubEngine::pageBackground() const {
     return impl_->hasBackground ? &impl_->background : nullptr;
@@ -1144,6 +1343,7 @@ bool MupdfEpubEngine::renderPageInContext(void* ctxOpaque, int pageIndex0,
     fz_device* dev = nullptr;
     bool ok = false;
 
+    // MuPDF borrows this tightly packed gray buffer until the pixmap drops.
     out->width = impl->pageW;
     out->height = impl->pageH;
     out->pixels.assign((size_t)impl->pageW * impl->pageH, 255);
@@ -1155,6 +1355,7 @@ bool MupdfEpubEngine::renderPageInContext(void* ctxOpaque, int pageIndex0,
         page = impl->loadPage(ctx, impl->rawPage(pageIndex0));
         pix = fz_new_pixmap_with_data(ctx, fz_device_gray(ctx), impl->pageW, impl->pageH,
                                       nullptr, 0, impl->pageW, out->pixels.data());
+        // Content area starts at (marginLeft, marginTop) in page space.
         {
             const fz_irect clip = impl->contentClip();
             dev = fz_new_draw_device_with_bbox(ctx, impl->pageCtm(), pix, &clip);
@@ -1218,7 +1419,7 @@ void MupdfEpubEngine::glyphsFromStextPage(void* stextPage, std::vector<PlacedGly
     Impl* impl = impl_.get();
     const float ox = (float)impl->marginL;
     const float oy = (float)impl->marginT;
-    const float k = impl->dpr;
+    const float k = impl->dpr;   // layout CSS px → device px
     uint32_t blockId = 0;
     for (fz_stext_block* b = sp->first_block; b; b = b->next, ++blockId) {
         if (b->type != FZ_STEXT_BLOCK_TEXT) continue;
@@ -1229,6 +1430,7 @@ void MupdfEpubEngine::glyphsFromStextPage(void* stextPage, std::vector<PlacedGly
                 g.glyphIndex = 0;
                 g.x = ch->origin.x * k + ox;
                 g.y = ch->origin.y * k + oy;
+                // Advance from the stext quad (origin → origin+advance along the line).
                 g.advance = k * std::hypot(ch->quad.ur.x - ch->quad.ul.x,
                                            ch->quad.ur.y - ch->quad.ul.y);
                 if (ch->font == impl->fBold)      g.fontSlot = FontSlot::Bold;
@@ -1302,6 +1504,7 @@ void MupdfEpubEngine::links(int pageIndex0, std::vector<PdfLink>* out) {
             item.y1 = link->rect.y1 * impl->dpr + impl->marginT;
             item.uri = link->uri;
             int target = -1;
+            // Page numbers of a lone chapter are not book pages.
             if (impl->chapter < 0) {
                 fz_try(impl->ctx) {
                     const fz_link_dest dest = fz_resolve_link_dest(
@@ -1368,6 +1571,7 @@ bool MupdfEpubEngine::PageRenderer::renderPage(
     fz_device* dev = nullptr;
     bool ok = false;
 
+    // MuPDF borrows this tightly packed gray buffer until the pixmap drops.
     out->width = impl->pageW;
     out->height = impl->pageH;
     out->pixels.assign((size_t)impl->pageW * impl->pageH, 255);
@@ -1395,6 +1599,8 @@ bool MupdfEpubEngine::PageRenderer::renderPage(
                 if (imageRects) opts.flags = FZ_STEXT_PRESERVE_IMAGES;
                 sp = fz_new_stext_page_from_display_list(ctx, list, &opts);
                 if (imageRects) engine_->imageRectsFromStextPage(ctx, sp, imageRects);
+                // Images split text blocks. Only mixed pages need a text-only
+                // replay to preserve the original grouping and ruling geometry.
                 if (glyphs && imageRects && !imageRects->empty()) {
                     fz_drop_stext_page(ctx, sp);
                     sp = nullptr;
@@ -1429,13 +1635,21 @@ MupdfEpubEngine::createPageRenderer() {
     return renderer->isReady() ? std::move(renderer) : nullptr;
 }
 
+// ── HarfBuzz allocator glue (see hb_glue.h) ──────────────────────────────
+// MuPDF builds its bundled HarfBuzz with hb_malloc_impl=fz_hb_malloc, which
+// reads an fz_context from a process-global set by fz_hb_lock(). Any fzhb_*
+// call that allocates/frees needs a lock in effect. The glue context is
+// intentionally leaked (process lifetime) so late hb_font_destroy calls from
+// FontFace teardown always find a valid allocator. Guards nest via a depth
+// counter because e.g. shapeSingle() calls FontFace::harfbuzzFont() (which
+// also allocates) while already holding a guard.
 namespace {
 fz_context* hbGlueContext() {
     static fz_context* s_ctx = fz_new_context(nullptr, shapingLocks(), FZ_STORE_DEFAULT);
     return s_ctx;
 }
 thread_local int s_hbLockDepth = 0;
-}
+}  // namespace
 
 void hbMupdfLock() {
     if (s_hbLockDepth++ == 0) fz_hb_lock(hbGlueContext());
@@ -1445,4 +1659,4 @@ void hbMupdfUnlock() {
     if (--s_hbLockDepth == 0) fz_hb_unlock(hbGlueContext());
 }
 
-}
+}  // namespace docucraft

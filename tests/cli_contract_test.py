@@ -16,17 +16,20 @@ CLI = Path(sys.argv.pop(1)).resolve()
 FONT = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
 SIZE = ["--page-width", "510", "--page-height", "680"]
 
+
 def run(*args, code=0, env=None):
     r = subprocess.run([CLI, *args], capture_output=True, timeout=35, env=env)
     if r.returncode != code:
         raise AssertionError((r.returncode, args, r.stderr[:280]))
     return r
 
+
 def artwork():
     with pymupdf.open() as doc:
         p = doc.new_page(width=200, height=280)
         p.draw_rect((12, 12, 100, 200), fill=(0.35,))
         return p.get_pixmap().tobytes("png")
+
 
 def ebook(fixed):
     html = b"<body><p>Reading by the shore.</p><img recindex=1></body>"
@@ -44,6 +47,7 @@ def ebook(fixed):
         struct.pack_into(">II", data, 78 + 8*i, len(data), i)
         data += record
     return data
+
 
 class CliContract(unittest.TestCase):
     def setUp(self):
@@ -64,6 +68,7 @@ class CliContract(unittest.TestCase):
         fonts = run("--list-fonts", "dejavu sans").stdout
         self.assertIn(b"Family: DejaVu Sans\n", fonts)
         self.assertNotIn(b"Family: DejaVu Serif", fonts)
+        # A minimal installation without fontconfig falls back to FreeType.
         fallback = run("--list-fonts", "DejaVu Sans", env={**os.environ, "PATH": ""})
         self.assertIn(b"Family: DejaVu Sans\n", fallback.stdout)
         r = run("--input", self.src, "--output", self.out, "--font-family",
@@ -116,6 +121,7 @@ class CliContract(unittest.TestCase):
                     urls = [[item.get("uri") for item in page.get_links()] for page in doc]
                     self.assertGreater(sum(target in group for group in urls), 1)
                     self.assertTrue(all(group == [target] for group in urls[:-1]))
+                    # Two separate table runs with the same URI still share one link.
                     self.assertEqual(urls[-1].count(table), 1)
 
     def test_comic_resize_without_tone_or_dither(self):
@@ -178,11 +184,11 @@ class CliContract(unittest.TestCase):
                 header, body = (struct.unpack_from(">I", data, pos)[0] for pos in (78, 86))
                 if damage == "palmdoc":
                     struct.pack_into(">H", data, header, 2)
-                    data[body:body+2] = b"\x80\x40"
+                    data[body:body+2] = b"\x80\x40"  # back-reference before any output
                 else:
                     struct.pack_into(">I", data, header + 36, 8)
                     field = 192 if damage == "flow" else 252
-                    struct.pack_into(">I", data, header + field, 2)
+                    struct.pack_into(">I", data, header + field, 2)  # image is not FDST or INDX
                 book.write_bytes(data)
                 run("--input", book, "--output", self.out, code=2)
                 self.assertEqual(self.out.read_bytes(), b"previous")
@@ -216,6 +222,8 @@ class CliContract(unittest.TestCase):
 
     @unittest.skipUnless(FONT.exists(), "DejaVu fixture required")
     def test_mode_override(self):
+        # A .cbz path tells the pipelines apart: the comic pipeline writes a
+        # CBZ there (to a .pdf path it writes a PDF), the text pipeline a PDF.
         out = self.root / "成品.cbz"
         for ext in ("mobi", "prc", "azw3", "kf8"):
             book = self.root / ("book." + ext)
@@ -294,6 +302,7 @@ class CliContract(unittest.TestCase):
         r = run("--print", "--input", image, "--output", self.out, "--print-dpi", "96")
         self.assertIn(b"PROGRESS stage=4 percent=100", r.stderr)
         self.assertTrue(self.out.read_bytes().startswith(b"%PDF"))
+
 
 if __name__ == "__main__":
     unittest.main()

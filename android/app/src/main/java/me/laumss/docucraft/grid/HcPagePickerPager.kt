@@ -12,6 +12,7 @@ import android.widget.TextView
 import me.laumss.docucraft.common.Strings
 import me.laumss.docucraft.host.HcScale
 
+/** Draw navigation directly so it also works in a host-owned resource context. */
 private class PageArrow(ctx: Context, key: String) : View(ctx) {
     private val direction = if (key == "first" || key == "pre") -1f else 1f
     private val edge = key == "first" || key == "last"
@@ -96,6 +97,10 @@ class HcPagePickerPager(ctx: Context, private val onPage: (Int) -> Unit) : Linea
         }
     }
 
+    /**
+     * Measure the widest page label for this digit count (e.g. 88 / 88). A fixed width of 100 clips
+     * 13 / 15. Relayout the row immediately when its width changes.
+     */
     private fun fitNumberWidth() {
         val digits = "8".repeat(count.toString().length)
         val need = kotlin.math.ceil(number.paint.measureText("$digits / $digits")).toInt() +

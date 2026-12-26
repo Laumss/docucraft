@@ -21,6 +21,7 @@ struct Face {
 
 std::vector<Face> scan() {
     std::vector<Face> faces;
+    // No user text is passed to the command. Filter the returned records locally.
     FILE* pipe = popen("fc-list -f '%{family[0]}\\t%{style[0]}\\t%{postscriptname}\\t%{file}\\n' 2>/dev/null", "r");
     if (pipe) {
         char* buf = nullptr;
@@ -80,7 +81,7 @@ const std::vector<Face>& installed() {
     static const auto faces = scan();
     return faces;
 }
-}
+}  // namespace
 
 std::string fontFile(const std::string& family, bool) {
     const auto query = lower(family);
@@ -112,4 +113,4 @@ int listFonts(const std::string& filter, bool) {
     }
     return installed().empty() ? 1 : 0;
 }
-}
+}  // namespace cli

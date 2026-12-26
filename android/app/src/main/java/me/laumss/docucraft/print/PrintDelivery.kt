@@ -10,6 +10,7 @@ import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.Dirs
 import me.laumss.docucraft.common.Strings
 
+/** Driverless job. The caller owns the source PNGs/PDF. All encoded payloads are private. */
 internal class PrintDelivery(
     private val target: PrintTarget,
     private val options: PrintSession.Options,
@@ -38,6 +39,9 @@ internal class PrintDelivery(
         val tempFiles = ArrayList<File>()
         try {
             Dirs.checkActive(cancelled)
+            // Automatic color detection
+            // Treat enabled ink, text or link color mapping as color output.
+            // If the printer supports color, also sample source pixels.
             val explicitColorRemap = InkColorRemap.isActive(inkChoices) || textChoice != 0 || linkChoice != 0
             val printerMaySupportColor = target.color ||
                 (target.caps?.colorSupported != false &&

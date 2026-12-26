@@ -59,6 +59,7 @@ class PrintLayoutModule(private val context: ReactApplicationContext) :
         }
     }
 
+    /** Mosaic's print: its PDF alone in the print panel. */
     private val printRequest: (MosaicLink.PrintRequest) -> Unit = { request ->
         if (!disposed) panelHost.openExternalPrint(request)
     }
@@ -85,6 +86,7 @@ class PrintLayoutModule(private val context: ReactApplicationContext) :
             .emit(event,Arguments.createMap().apply { putBoolean("enabled",enabled) })
     }
 
+    /** Notipal's convert: the conversion panel on the current document. */
     private fun externalOpen() {
         if (disposed) return
         (panelHost.conversion as? ConversionPanel)?.selectCurrentOnOpen()
@@ -109,6 +111,7 @@ class PrintLayoutModule(private val context: ReactApplicationContext) :
     }
 
     override fun getName() = "PrintLayout"
+    // Older JS bundles read this flag before registering the NOTE button.
     override fun getConstants(): Map<String, Any> = mapOf("printingEnabled" to true)
 
     @ReactMethod fun showDocumentPrint(promise: Promise) = panelHost.openPanel(PanelRoute.DOCUMENT_PRINT_SECTION, promise)

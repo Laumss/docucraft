@@ -8,6 +8,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
+/** Replacing a request invalidates both queued computations and already posted UI callbacks. */
 class WorkQueue(
     name: String,
     private val post: (() -> Unit) -> Unit = { Handler(Looper.getMainLooper()).post(it) },
@@ -38,6 +39,7 @@ class WorkQueue(
 
     @Synchronized override fun close() = close(null)
 
+    /** Drops queued work and runs [last] on the worker once the computation in progress has returned. */
     @Synchronized fun close(last: (() -> Unit)?) {
         invalidate()
         if (last != null && !executor.isShutdown) executor.execute(last)

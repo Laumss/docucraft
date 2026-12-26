@@ -102,6 +102,7 @@ class HcScrollHost(private val ctx: Context) {
         val child = scrollView.getChildAt(0) ?: return
         val contentH = child.height
         val viewH = scrollView.height
+        // Hide the indicator when content fits, allowing two pixels of measurement error.
         if (viewH <= 0 || contentH <= viewH + 2) {
             if (scrollBar.visibility != View.GONE) scrollBar.visibility = View.GONE
             return

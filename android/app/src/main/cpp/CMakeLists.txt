@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(DocuCraftPlugin LANGUAGES C CXX)
 
+# AGP invokes Ninja directly. Keep the memory-intensive debug compilation bounded.
 set_property(GLOBAL PROPERTY JOB_POOLS android_build=3)
 set(CMAKE_JOB_POOL_COMPILE android_build)
 set(CMAKE_JOB_POOL_LINK android_build)

@@ -24,6 +24,7 @@ import me.laumss.docucraft.common.Dirs
 import me.laumss.docucraft.convert.DocConverter
 import org.xmlpull.v1.XmlPullParser
 
+/** Document covers, filename cards and font previews for the picker. */
 object PickerCovers {
     private const val TAG = "DocuCraftCover"
     private const val VERSION = "v1"
@@ -35,6 +36,7 @@ object PickerCovers {
     val EXTENSIONS = setOf("pdf", "epub", "cbz", "zip", "note", "docx", "txt", "md", "markdown") +
         ebooks + PickerFormats.fonts
 
+    /** Use the host renderer for note pages. */
     @Volatile var noteRenderer: ((path: String, page: Int, pngPath: String,
                                   done: (Boolean, String) -> Unit) -> Unit)? = null
     private const val NOTE_TIMEOUT_MS = 20_000L
@@ -44,10 +46,12 @@ object PickerCovers {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     @Volatile private var trimmed = false
+    /** Serialize PdfRenderer instances for compatibility with older systems. */
     private val pdfLock = Any()
 
     fun supports(extension: String) = extension.lowercase(Locale.ROOT) in EXTENSIONS
 
+    /** Return a cover fitted to reqW×reqH, or null when unavailable. */
     fun load(ctx: Context, path: String, reqW: Int, reqH: Int): Bitmap? {
         if (reqW <= 0 || reqH <= 0) return null
         val file = File(path)
@@ -81,6 +85,7 @@ object PickerCovers {
                 "epub" -> epubCover(file, reqW, reqH)
                 "cbz", "zip" -> archiveCover(file, reqW, reqH)
                 "note" -> {
+                    // Treat a missing renderer or an unresponsive host as temporary.
                     transient = true
                     noteCover(file, key, reqW, reqH)?.also { transient = false }
                 }
@@ -93,6 +98,7 @@ object PickerCovers {
         }
         dir.mkdirs()
         if (bmp == null) {
+            // Allow a later retry after memory pressure.
             if (!transient) runCatching { none.createNewFile() }
             AppLog.i(TAG, "no cover: ${file.name}")
             return null
@@ -129,8 +135,12 @@ object PickerCovers {
         }
     }
 
+    // ── NOTE ───────────────────────────────────────────
+
+    /** Use the first page as the cover and downsample the host's full-page PNG. */
     private fun noteCover(file: File, key: String, reqW: Int, reqH: Int): Bitmap? {
         val render = noteRenderer ?: return null
+        // The host limits writes to the plugin directory and selected public folders.
         val png = Dirs.workFile("$key.host.png")
         png.delete()
         val latch = java.util.concurrent.CountDownLatch(1)
@@ -152,6 +162,8 @@ object PickerCovers {
         }
     }
 
+    // ── PDF ────────────────────────────────────────────
+
     private fun renderPdf(file: File, reqW: Int, reqH: Int): Bitmap? = synchronized(pdfLock) {
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
             PdfRenderer(fd).use { renderer ->
@@ -172,6 +184,7 @@ object PickerCovers {
         }
     }
 
+    /** Office thumbnails live in the package, not necessarily in word/media. Never pick an arbitrary illustration. */
     private fun wordCover(file: File, reqW: Int, reqH: Int): Bitmap? = ZipFile(file).use { zip ->
         val linked = runCatching { wordThumbnailPath(zip) }.getOrNull()
         linked?.let(zip::getEntry)?.let { entry ->
@@ -202,6 +215,8 @@ object PickerCovers {
         return null
     }
 
+    // ── EPUB ───────────────────────────────────────────
+
     private fun epubCover(file: File, reqW: Int, reqH: Int): Bitmap? = ZipFile(file).use { zip ->
         val href = runCatching { epubCoverPath(zip) }.getOrNull()
         href?.let { zip.getEntry(it) }?.let { entry ->
@@ -214,6 +229,7 @@ object PickerCovers {
         fallback?.let { decodeEntry(zip, it, reqW, reqH) }
     }
 
+    /** Resolve the cover image's ZIP path from the OPF. */
     private fun epubCoverPath(zip: ZipFile): String? {
         val opfPath = zip.getEntry("META-INF/container.xml")?.let { entry ->
             zip.getInputStream(entry).use { input ->
@@ -268,6 +284,7 @@ object PickerCovers {
         metaCoverId?.let { id ->
             items.firstOrNull { it.id == id }?.let { item ->
                 if (isImage(item)) return resolve(base, item.href)
+                // Some books point the cover metadata at a page rather than an image.
                 if (guideCover == null) guideCover = item.href
             }
         }
@@ -295,6 +312,7 @@ object PickerCovers {
 
     private fun extOf(path: String) = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
 
+    /** Resolve relative hrefs against the base directory, including parent and current directory segments. */
     private fun resolve(base: String, href: String): String {
         val decoded = runCatching { URLDecoder.decode(href.replace("+", "%2B"), "UTF-8") }.getOrDefault(href)
         val parts = ArrayList<String>()
@@ -309,6 +327,8 @@ object PickerCovers {
         return parts.joinToString("/")
     }
 
+    // ── CBZ / ZIP ──────────────────────────────────────
+
     private fun archiveCover(file: File, reqW: Int, reqH: Int): Bitmap? = ZipFile(file).use { zip ->
         val first = imageEntries(zip).firstOrNull() ?: return null
         decodeEntry(zip, first, reqW, reqH)
@@ -322,6 +342,7 @@ object PickerCovers {
         .sortedWith(compareBy(naturalOrder) { it.name.lowercase(Locale.ROOT) })
         .toList()
 
+    /** Compare numeric filename runs by value so page2 precedes page10. */
     private val chunk = Regex("""\d+|\D+""")
     private val naturalOrder = Comparator<String> { a, b ->
         val ra = chunk.findAll(a).map { it.value }.toList()
@@ -338,6 +359,8 @@ object PickerCovers {
         }
         ra.size - rb.size
     }
+
+    // Decoding
 
     private fun decodeEntry(zip: ZipFile, entry: java.util.zip.ZipEntry, reqW: Int, reqH: Int): Bitmap? {
         if (entry.size > MAX_ENTRY_BYTES) return null
@@ -366,12 +389,14 @@ object PickerCovers {
         return BitmapFactory.decodeFile(file.path, opts)
     }
 
+    /** Downsample by powers of two while both dimensions still cover the target box. */
     private fun sampleSize(w: Int, h: Int, reqW: Int, reqH: Int): Int {
         var sample = 1
         while (w / (sample * 2) >= reqW || h / (sample * 2) >= reqH) sample *= 2
         return sample
     }
 
+    /** Fit without upscaling and composite transparency onto white before JPEG encoding. */
     private fun fitInto(src: Bitmap, reqW: Int, reqH: Int): Bitmap {
         val s = min(1f, min(reqW.toFloat() / src.width, reqH.toFloat() / src.height))
         val w = max(1, (src.width * s).roundToInt())

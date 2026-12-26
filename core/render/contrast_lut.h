@@ -33,6 +33,8 @@ inline void ufUnion(std::vector<int>& parent, int a, int b) {
     if (a != b) parent[b] = a;
 }
 
+// Large, mostly-dark connected regions are already-designed night plates
+// (chapter title pages, black-bg illustrations). Glyphs stay small CCs.
 inline void markKeepDarkPlates(const uint8_t* px, int w, int h,
                                std::vector<uint8_t>* keep) {
     const size_t n = (size_t)w * (size_t)h;
@@ -88,6 +90,9 @@ inline void markKeepDarkPlates(const uint8_t* px, int w, int h,
     }
 }
 
+// MuPDF draws text-decoration as a 1 CSS-px stroke on a half-pixel, so the
+// line lands as ~50% gray. Naive invert leaves mid-gray on black. Snap those
+// thin horizontal runs to solid ink first; invert then yields pure white.
 inline void snapThinHorizontalInk(uint8_t* px, int w, int h,
                                   const std::vector<uint8_t>& keep) {
     if (w <= 0 || h <= 0) return;
@@ -124,8 +129,18 @@ inline void snapThinHorizontalInk(uint8_t* px, int w, int h,
     }
 }
 
-}
+}  // namespace night_invert_detail
 
+// True night mode: render black ink on a white (or textured) page, then invert
+// the finished grayscale bitmap. Large already-dark plates (chapter images)
+// are left alone so they do not become negatives. Thin underlines are crushed
+// to solid ink first so they invert to pure white instead of mid-gray.
+
+// Android/desktop expose levels 0..20 as a normalized 0.00..1.00 value.
+// The setting is absolute rather than an extra effect stacked on a fixed
+// gamma-2 pass: level 0 is identity, level 1 is gamma 1.5, and the default
+// level 2 is KOReader's gamma 2. Higher levels progressively add the previous
+// S-curve, reaching its full strength at level 20.
 inline void buildContrastLut(double setting, uint8_t (&lut)[256]) {
     const double level = std::clamp(setting, 0.0, 1.0) * 20.0;
     const double gamma = 1.0 + std::min(level, 2.0) * 0.5;
@@ -145,6 +160,8 @@ inline void buildContrastLut(double setting, uint8_t (&lut)[256]) {
     }
 }
 
+// Negative illustration levels lift shadow detail, keeping black outlines and
+// white paper fixed. Positive levels retain the existing darkening curve.
 inline void buildImageContrastLut(double setting, uint8_t (&lut)[256]) {
     if (setting >= 0) {
         buildContrastLut(setting, lut);
@@ -155,10 +172,20 @@ inline void buildImageContrastLut(double setting, uint8_t (&lut)[256]) {
         lut[i] = (uint8_t)std::lround(255.0 * std::pow(i / 255.0, gamma));
 }
 
+// A placed image's rectangle in full-page pixel coordinates. Used to give
+// raster illustrations (EPUB/MD/vertical) their own contrast curve instead of
+// the text curve, so high text dark-enhancement does not crush pictures.
 struct ImageRect {
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;   // half-open [x0,x1) x [y0,y1)
 };
 
+// Apply two tone curves to one page: pixels inside any image rectangle use
+// imageLut, everything else uses textLut. Rectangles are grown outward by
+// `grow` px so a picture's antialiased edge/border is not clipped by the text
+// curve (which would leave a dark halo around the illustration).
+//
+// Implementation builds a per-row [x0,x1) span list so the common case (few
+// images per page) stays close to a single linear pass.
 inline void applyContrastWithImageMask(uint8_t* pixels, int width, int height,
                                        const uint8_t (&textLut)[256],
                                        const uint8_t (&imageLut)[256],
@@ -170,6 +197,7 @@ inline void applyContrastWithImageMask(uint8_t* pixels, int width, int height,
         for (size_t i = 0; i < n; ++i) pixels[i] = textLut[pixels[i]];
         return;
     }
+    // Clamp + grow each rect once.
     std::vector<ImageRect> rects;
     rects.reserve(images.size());
     for (const ImageRect& r : images) {
@@ -185,6 +213,8 @@ inline void applyContrastWithImageMask(uint8_t* pixels, int width, int height,
         for (size_t i = 0; i < n; ++i) pixels[i] = textLut[pixels[i]];
         return;
     }
+    // Per-row coverage flags mark which columns belong to an image span, so the
+    // two curves are each applied exactly once to the original sample.
     std::vector<uint8_t> isImage((size_t)width, 0);
     for (int y = 0; y < height; ++y) {
         uint8_t* row = pixels + (size_t)y * width;
@@ -200,6 +230,7 @@ inline void applyContrastWithImageMask(uint8_t* pixels, int width, int height,
         }
         for (int x = 0; x < width; ++x)
             row[x] = isImage[x] ? imageLut[row[x]] : textLut[row[x]];
+        // Reset only the columns we touched for the next row.
         for (const ImageRect& r : rects) {
             if (y < r.y0 || y >= r.y1) continue;
             std::fill(isImage.begin() + r.x0, isImage.begin() + r.x1, uint8_t(0));
@@ -207,6 +238,11 @@ inline void applyContrastWithImageMask(uint8_t* pixels, int width, int height,
     }
 }
 
+// Puts the page background under a finished page by multiplying the two. Pages
+// are drawn on white and go through the tone curves and stroke expansion first,
+// so those settings never reach the background: it keeps the tones the user
+// chose. Placed illustrations stay opaque, the background does not show through
+// them. background is a width x height gray bitmap.
 inline void compositePageBackground(uint8_t* pixels, int width, int height,
                                     const uint8_t* background,
                                     const std::vector<ImageRect>& images) {
@@ -239,6 +275,10 @@ inline void compositePageBackground(uint8_t* pixels, int width, int height,
     }
 }
 
+// True night mode: render black ink on a white (or textured) page, then invert
+// the finished grayscale bitmap. Large already-dark plates (chapter images)
+// are left alone so they do not become negatives. Thin underlines are crushed
+// to solid ink first so they invert to pure white instead of mid-gray.
 inline void applyNightInvert(uint8_t* pixels, int width, int height,
                              bool enabled) {
     if (!enabled || !pixels || width <= 0 || height <= 0) return;
@@ -257,6 +297,6 @@ inline void applyNightInvert(uint8_t* pixels, size_t count, bool enabled) {
     applyNightInvert(pixels, (int)count, 1, enabled);
 }
 
-}
+}  // namespace docucraft
 
-#endif
+#endif  // DOCUCRAFT_RENDER_CONTRAST_LUT_H_

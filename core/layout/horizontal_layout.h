@@ -12,13 +12,17 @@
 
 namespace docucraft {
 
-class FontFace;
+class FontFace;  // render/font_face.h
 
 struct LayoutResult {
     std::vector<PageGlyphs>     pages;
     std::vector<HeadingAnchor>  headings;
+    // Page index at which each source block starts. This lets imported EPUB
+    // navigation target image-only chapters as well as text headings.
     std::vector<int>            blockPageIndex;
 
+    // An explicit break or full-page illustration may have already flushed
+    // the last page. Keep trailing navigation targets on that page.
     void clampTrailingAnchors() {
         if (pages.empty()) return;
         const int last = static_cast<int>(pages.size()) - 1;
@@ -35,7 +39,10 @@ public:
     HorizontalLayout& operator=(const HorizontalLayout&) = delete;
 
     LayoutResult run(const Document& doc);
+    // Keep only [first, end) and stop once a following page is known to exist.
+    // Indices remain absolute so page numbers and paragraph breaks match export.
     LayoutResult runPreview(const Document& doc, int first, int end, bool* more);
+    // Lay out one grid for placement among vertical columns, without copying its cells.
     std::vector<PageGlyphs> runTable(const Block& table);
 
 private:
@@ -43,6 +50,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-}
+}  // namespace docucraft
 
 #endif

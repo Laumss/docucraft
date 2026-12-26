@@ -36,6 +36,9 @@ void collectInlines(const pugi::xml_node& node, std::vector<InlineRun>& out,
                     const ImageSink* imageSink = nullptr,
                     const std::string& activeLink = {});
 
+// Local (namespace-prefix-stripped) element name. Some publishers write
+// prefixed markup throughout ("<opf:spine>", "<html:p>"); matching the raw
+// node name would miss every element in such a file.
 const char* localName(const pugi::xml_node& n) {
     const char* full = n.name();
     if (!full) return "";
@@ -62,6 +65,8 @@ bool hasClass(const pugi::xml_node& n, std::string_view token) {
     return false;
 }
 
+// KaTeX and MathJax may include both a presentation tree and a visual
+// fallback. Read exactly one representation, preferring the source tree.
 pugi::xml_node equationNode(const pugi::xml_node& n) {
     if (nameEq(n, "math") || texScript(n)) return n;
     if (hasClass(n, "katex") || hasClass(n, "katex-display") || nameEq(n, "mjx-container"))
@@ -102,6 +107,10 @@ void appendFlowText(InlineRun run, std::vector<InlineRun>& out) {
     }
 }
 
+// Tags whose text content is metadata or styling, not readable prose.
+// Without this filter, an EPUB's inline <style> CSS or <script> JS would be
+// treated as body text and explode the layout (each char becomes a glyph),
+// causing OOM on memory-constrained devices.
 bool isNonContentTag(const pugi::xml_node& n) {
     const char* nm = localName(n);
     if (!nm || !*nm) return false;
@@ -125,6 +134,7 @@ void applyRunStyle(InlineRun* run, const CssStyle* style) {
     run->cssFontSizeEm = style->fontSizeEm;
 }
 
+// CSS selector context over a pugi element (see CssNode).
 class PugiCssNode : public CssNode {
  public:
     explicit PugiCssNode(pugi::xml_node n) : n_(n) {}
@@ -145,6 +155,7 @@ class PugiCssNode : public CssNode {
     pugi::xml_node n_;
 };
 
+// Element's own CSS (sheet match + inline style attribute).
 CssStyle ownStyleOf(const pugi::xml_node& node, const CssSheet& sheet) {
     CssStyle own = sheet.match(PugiCssNode(node));
     const char* inl = node.attribute("style").as_string();
@@ -152,6 +163,7 @@ CssStyle ownStyleOf(const pugi::xml_node& node, const CssSheet& sheet) {
     return own;
 }
 
+// Inline kind implied by CSS font-weight/font-style on top of `kind`.
 InlineKind styledKind(InlineKind kind, const CssStyle& own) {
     if (kind == InlineKind::Code || kind == InlineKind::Ruby
         || kind == InlineKind::Superscript || kind == InlineKind::Subscript)
@@ -164,6 +176,7 @@ InlineKind styledKind(InlineKind kind, const CssStyle& own) {
     return kind;
 }
 
+// <image>/<img> descendants of an inline <svg>: hand them to the sink.
 void svgImagesToSink(const pugi::xml_node& svg, const ImageSink* imageSink) {
     if (!imageSink || !*imageSink) return;
     for (auto im : svg.select_nodes(".//*[local-name()='image']"))
@@ -231,7 +244,7 @@ void collectInlines(const pugi::xml_node& node, std::vector<InlineRun>& out,
         out.push_back(std::move(run));
         return;
     }
-    if (nameEq(node, "rp")) return;
+    if (nameEq(node, "rp")) return; // fallback parentheses for non-ruby readers
     if (nameEq(node, "rt")) {
         std::vector<InlineRun> inner;
         collectText(node, inner, InlineKind::Ruby, sheet, &effective, nullptr,
@@ -267,6 +280,8 @@ void collectInlines(const pugi::xml_node& node, std::vector<InlineRun>& out,
         if (href && *href) link = href;
         else if (node.attribute("filepos"))
             link = "#filepos-" + std::to_string(node.attribute("filepos").as_uint());
+        // Footnote reference without <sup> ("<a epub:type="noteref"><span>1
+        // </span></a>"): set it as a superscript, not body-size digits.
         const std::string etype = node.attribute("epub:type").as_string();
         if (etype.find("noteref") != std::string::npos && kind != InlineKind::Code)
             kind = InlineKind::Superscript;
@@ -286,6 +301,8 @@ bool isBlockTag(const pugi::xml_node& n) {
     return false;
 }
 
+// Phrasing content: elements that flow inside a line. Anything else found
+// directly in a container is treated as block-level.
 bool isInlineTag(const pugi::xml_node& n) {
     if (isEquation(n)) return true;
     static const char* names[] = {
@@ -308,12 +325,15 @@ bool hasBlockChild(const pugi::xml_node& n) {
     return false;
 }
 
+// True when all runs are line-breaks or whitespace-only — i.e. the block
+// would render as nothing but still cost a paragraphSpacing gap.
 bool isEffectivelyEmpty(const std::vector<InlineRun>& runs) {
     for (const auto& r : runs) {
         if (r.kind == InlineKind::LineBreak) continue;
         for (char c : r.text) {
             unsigned char u = (unsigned char)c;
             if (u == ' ' || u == '\t' || u == '\n' || u == '\r') continue;
+            // also skip nbsp (0xC2 0xA0) leading bytes — best-effort
             if (u == 0xC2 || u == 0xA0) continue;
             return false;
         }
@@ -325,12 +345,18 @@ bool isWideCp(uint32_t cp) {
     return textjoin::isWideScript(cp) || (cp >= 0x2010 && cp <= 0x2027);
 }
 
+// HTML white-space:normal over a block's runs: tabs/newlines become spaces,
+// runs of spaces collapse to one, and the block is trimmed at both ends and
+// around line breaks. A collapsible run that contains a source newline and
+// sits between two CJK characters disappears entirely (CSS Text 3 segment
+// break transformation): XHTML "第一句\n    第二句" reads 第一句第二句.
+// Curly quotes and dashes count as CJK only next to a CJK character.
 void collapseWhitespace(std::vector<InlineRun>& runs) {
     bool pendingSpace = false;
     bool pendingNewline = false;
-    uint32_t prevCp = 0;
-    bool atLineStart = true;
-    InlineRun* spaceOwner = nullptr;
+    uint32_t prevCp = 0;       // last emitted non-space codepoint
+    bool atLineStart = true;   // block start or right after a LineBreak
+    InlineRun* spaceOwner = nullptr;  // run the pending space would join
     for (auto& run : runs) {
         if (run.kind == InlineKind::LineBreak) {
             pendingSpace = pendingNewline = false;
@@ -357,10 +383,15 @@ void collapseWhitespace(std::vector<InlineRun>& runs) {
                 continue;
             }
             if (pendingSpace) {
+                // One side must be CJK proper; the other CJK or the curly
+                // quote / dash / ellipsis Chinese shares with Latin. So
+                // "“\n你好" joins, "ME,”\nbeautifully" keeps its space.
                 const bool drop = pendingNewline
                     && ((textjoin::isWideScript(prevCp) && isWideCp(cp))
                         || (isWideCp(prevCp) && textjoin::isWideScript(cp)));
                 if (!drop) {
+                    // The space belongs where it appeared: in this run if it
+                    // was seen here, else at the end of the earlier run.
                     if (spaceOwner == &run) out.push_back(' ');
                     else if (spaceOwner) spaceOwner->text.push_back(' ');
                 }
@@ -374,6 +405,8 @@ void collapseWhitespace(std::vector<InlineRun>& runs) {
         }
         run.text = std::move(out);
     }
+    // Trailing collapsible space at block end or before a line break was
+    // never emitted (it only becomes real when followed by content).
 }
 
 std::string collapseWhitespaceText(const std::string& s) {
@@ -382,6 +415,9 @@ std::string collapseWhitespaceText(const std::string& s) {
     return runs[0].text;
 }
 
+// Merge inherited props (line-height, text-indent, text-align, font weight
+// and style inherit in CSS; margins do not) into an element's own style to
+// get the effective block style.
 CssStyle blockStyleFrom(const CssStyle& own, const CssStyle& inh) {
     CssStyle s = own;
     if (s.lineHeightMul < 0) s.lineHeightMul = inh.lineHeightMul;
@@ -410,6 +446,10 @@ void emitPageBreak(Document* out) {
     out->blocks.push_back(std::move(b));
 }
 
+// Calibre / Kindle / generic EPUB page-break hooks on id or class. Printed
+// page-number markers (<span epub:type="pagebreak" title="12"/>, or the
+// same as a class) are excluded: they mark where the paper edition turned
+// a page, not a break the author wants.
 bool nodeHasText(const pugi::xml_node& node);
 
 bool looksLikePageBreakMarker(const pugi::xml_node& node) {
@@ -431,6 +471,8 @@ bool looksLikePageBreakMarker(const pugi::xml_node& node) {
         || match(node.attribute("class").as_string());
 }
 
+// Anchor ids met while walking, waiting for the next emitted block (so a
+// TOC entry "chapter.xhtml#s2" can land on the page where #s2 starts).
 thread_local std::vector<std::string> g_pendingAnchors;
 
 void collectAnchorIds(const pugi::xml_node& node, bool deep) {
@@ -482,6 +524,13 @@ struct WalkEnv {
     const CssSheet* sheet;
 };
 
+// Emits the inline content `nodes` (text nodes and phrasing elements, in
+// order) as blocks of `kind`. <img> inside the content becomes its own
+// Image block between the text pieces (an in-flow figure, or an inline
+// image when text surrounds it). `marker` (list bullet/number) prefixes the
+// first text block. `splitOnBreak` makes each <br> end the block: a <div>
+// whose paragraphs are separated only by <br> reads as paragraphs.
+// Returns true when at least one block was emitted.
 bool emitInlineGroup(const std::vector<pugi::xml_node>& nodes, BlockKind kind,
                      int level, int listDepth, int quoteDepth,
                      const CssStyle& style, const WalkEnv& env,
@@ -506,6 +555,8 @@ bool emitInlineGroup(const std::vector<pugi::xml_node>& nodes, BlockKind kind,
     ImageSink sink = [&](const pugi::xml_node& img) {
         if (!env.ctx.readImage) return;
         flushText();
+        // A picture inside a text block is an in-flow figure, never a
+        // full-page plate. With text around it (logo, icon) it flows inline.
         const bool isInline = imageIsInline(img, ownStyleOf(img, *env.sheet));
         emitImage(img, out, env.ctx, quoteDepth, false, isInline);
     };
@@ -559,6 +610,7 @@ std::vector<pugi::xml_node> childNodes(const pugi::xml_node& node) {
     return v;
 }
 
+// A block element whose children are all inline content (<p>, <h2>, <dt>…).
 void appendBlockKind(BlockKind kind, int level, int listDepth, int quoteDepth,
                      const pugi::xml_node& node, const CssStyle& style,
                      const WalkEnv& env) {
@@ -567,6 +619,12 @@ void appendBlockKind(BlockKind kind, int level, int listDepth, int quoteDepth,
     collectAnchorIds(node, false);
     emitInlineGroup(childNodes(node), kind, level, listDepth, quoteDepth, style, env);
 
+    // Preserve author blank lines: a paragraph element that yielded no content
+    // block at all (empty <p>, <p><br/></p>, whitespace-only) becomes ONE empty
+    // paragraph, which the layout renders as a blank-line gap. The dense "web"
+    // preset strips these again in normalizeCompactText(), so only the faithful
+    // presets (publish / fresh / note / vertical) keep them. Consecutive blanks
+    // and leading/post-page-break blanks are collapsed so spacing can't run away.
     if (kind == BlockKind::Paragraph && out->blocks.size() == blocksBefore
             && !out->blocks.empty()) {
         const Block& prev = out->blocks.back();
@@ -575,6 +633,9 @@ void appendBlockKind(BlockKind kind, int level, int listDepth, int quoteDepth,
         const bool prevBreak = prev.kind == BlockKind::PageBreak;
         if (!prevBlank && !prevBreak) {
             Block blank = makeStyledBlock(kind, level, listDepth, quoteDepth, style);
+            // A single line-break makes the layout emit one empty line (a real
+            // blank line) instead of skipping the empty block. normalizeCompactText
+            // (web preset) still treats a break-only paragraph as empty and drops it.
             blank.runs.push_back(InlineRun{InlineKind::LineBreak, "", 0});
             out->blocks.push_back(std::move(blank));
         }
@@ -613,9 +674,13 @@ bool imageIsInline(const pugi::xml_node& node, const CssStyle& style) {
     return false;
 }
 
+// Load the bitmap referenced by an <img>/<image> node and append an Image
+// block. When the bitmap cannot be loaded, the alt text stands in as a paragraph.
 void emitImage(const pugi::xml_node& node, Document* out, const HtmlToDocContext& ctx,
                int quoteDepth, bool fullPage, bool inlineImage) {
     if (!ctx.readImage) return;
+    // <img src> for HTML, <image xlink:href> inside SVG wrappers (common for
+    // EPUB cover pages).
     const char* src = node.attribute("src").as_string();
     if (!src || !*src) src = node.attribute("xlink:href").as_string();
     if (!src || !*src) src = node.attribute("href").as_string();
@@ -641,6 +706,7 @@ void emitImage(const pugi::xml_node& node, Document* out, const HtmlToDocContext
     ImageData img;
     img.rawBytes = std::move(imgData);
     img.altText = node.attribute("alt").as_string();
+    // An ordinary illustration's alt label is not evidence of mathematics.
     std::string source = node.attribute("data-tex").value();
     if (source.empty()) source = node.attribute("data-latex").value();
     const bool mathRole = std::string_view(node.attribute("role").value()) == "math" ||
@@ -669,6 +735,8 @@ void walkBlocks(const pugi::xml_node& node, Document* out, int listDepth, int qu
                 const HtmlToDocContext& ctx,
                 const CssSheet& sheet, const CssStyle& inh);
 
+// <pre>: whitespace and line breaks are kept; each source line becomes a
+// Code run separated by LineBreak runs (the layout engines break there).
 void emitPre(const pugi::xml_node& node, int quoteDepth, const CssStyle& style,
              const WalkEnv& env) {
     std::vector<InlineRun> runs;
@@ -678,6 +746,7 @@ void emitPre(const pugi::xml_node& node, int quoteDepth, const CssStyle& style,
         if (r.kind == InlineKind::LineBreak) flat.push_back('\n');
         else flat += r.text;
     }
+    // HTML drops one newline right after <pre>.
     if (!flat.empty() && flat[0] == '\r') flat.erase(0, 1);
     if (!flat.empty() && flat[0] == '\n') flat.erase(0, 1);
     while (!flat.empty() && (flat.back() == '\n' || flat.back() == '\r' || flat.back() == ' '))
@@ -690,6 +759,7 @@ void emitPre(const pugi::xml_node& node, int quoteDepth, const CssStyle& style,
         std::string line = flat.substr(start, end == std::string::npos
                                                   ? std::string::npos : end - start);
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        // Tabs to spaces: most fonts have no glyph for U+0009.
         std::string expanded;
         int col = 0;
         for (char c : line) {
@@ -711,14 +781,16 @@ void emitPre(const pugi::xml_node& node, int quoteDepth, const CssStyle& style,
 
 std::string listMarker(bool ordered, int number, int depth) {
     if (!ordered) {
-        static const char* kBullets[] = {"\xE2\x80\xA2 ",
-                                         "\xE2\x97\xA6 ",
-                                         "\xE2\x96\xAA "};
+        static const char* kBullets[] = {"\xE2\x80\xA2 ",   // •
+                                         "\xE2\x97\xA6 ",   // ◦
+                                         "\xE2\x96\xAA "};  // ▪
         return kBullets[std::min(depth, 2)];
     }
     return std::to_string(number) + ". ";
 }
 
+// <ul>/<ol>: one item block per <li> (with a bullet/number unless
+// list-style:none), nested lists one level deeper.
 void emitList(const pugi::xml_node& list, bool ordered, int listDepth,
               int quoteDepth, const CssStyle& listEff, const WalkEnv& env) {
     int number = 1;
@@ -730,6 +802,7 @@ void emitList(const pugi::xml_node& list, bool ordered, int listDepth,
         if (currentJobCancelled()) return;
         if (li.type() != pugi::node_element) continue;
         if (!nameEq(li, "li")) {
+            // Stray content directly in a list: walk it as blocks.
             walkBlocks(li, env.out, listDepth, quoteDepth, env.ctx, *env.sheet, listEff);
             continue;
         }
@@ -767,6 +840,7 @@ void emitList(const pugi::xml_node& list, bool ordered, int listDepth,
             if (nameEq(c, "ul") || nameEq(c, "ol")) {
                 emitList(c, nameEq(c, "ol"), listDepth + 1, quoteDepth, cEff, env);
             } else if (!itemEmitted && !hasBlockChild(c)) {
+                // <li><p>text</p></li>: the first paragraph is the item text.
                 collectAnchorIds(c, false);
                 if (emitInlineGroup(childNodes(c), kind, ordered ? number : 0,
                                     listDepth, quoteDepth, cEff, env, marker))
@@ -780,15 +854,21 @@ void emitList(const pugi::xml_node& list, bool ordered, int listDepth,
     }
 }
 
+// <table>: a real grid (two or more columns somewhere) becomes a Table
+// block; a one-column table is a layout box, so its cells are walked as
+// ordinary blocks.
 void emitTable(const pugi::xml_node& table, int listDepth, int quoteDepth,
                const CssStyle& eff, const WalkEnv& env) {
     std::vector<pugi::xml_node> rows;
     for (auto r : table.select_nodes(".//*[local-name()='tr']")) {
         if (currentJobCancelled()) return;
+        // Skip rows of nested tables.
         pugi::xml_node p = r.node().parent();
         while (p && !nameEq(p, "table")) p = p.parent();
         if (p == table) rows.push_back(r.node());
     }
+    // Columns that hold text. Empty cells (decorative bars, spacer columns
+    // in InDesign callout boxes) do not make a layout table a data table.
     size_t maxCols = 0;
     for (const auto& r : rows) {
         if (currentJobCancelled()) return;
@@ -833,6 +913,8 @@ void emitTable(const pugi::xml_node& table, int listDepth, int quoteDepth,
             cell.colspan = std::max(1, c.attribute("colspan").as_int(1));
             cell.rowspan = std::max(1, c.attribute("rowspan").as_int(1));
             const CssStyle cEff = blockStyleFrom(ownStyleOf(c, *env.sheet), eff);
+            // Block content inside a cell (<p>, <div>) reads as one text
+            // flow; paragraph boundaries become line breaks.
             std::function<void(const pugi::xml_node&)> gather = [&](const pugi::xml_node& n) {
                 for (auto k : n.children()) {
                     if (currentJobCancelled()) return;
@@ -866,6 +948,8 @@ void emitTable(const pugi::xml_node& table, int listDepth, int quoteDepth,
     if (!b.rows.empty()) env.out->blocks.push_back(std::move(b));
 }
 
+// Group inline content found directly in a container (text,
+// <span>, <a>…) is grouped into anonymous paragraphs styled by it.
 void walkBlocks(const pugi::xml_node& node, Document* out, int listDepth, int quoteDepth,
                 const HtmlToDocContext& ctx,
                 const CssSheet& sheet, const CssStyle& inh) {
@@ -874,7 +958,7 @@ void walkBlocks(const pugi::xml_node& node, Document* out, int listDepth, int qu
     auto flushGroup = [&]() {
         if (group.empty()) return;
         emitInlineGroup(group, BlockKind::Paragraph, 0, 0, quoteDepth, inh, env,
-                        {}, true);
+                        {}, /*splitOnBreak=*/true);
         group.clear();
     };
     for (auto child : node.children()) {
@@ -884,6 +968,8 @@ void walkBlocks(const pugi::xml_node& node, Document* out, int listDepth, int qu
             continue;
         }
         if (child.type() != pugi::node_element) continue;
+        // Local name: prefixed markup ("<html:p>") must dispatch the same as
+        // unprefixed.
         const char* n = localName(child);
         if (!n || !*n) continue;
         if (isNonContentTag(child) && std::strcmp(n, "svg") != 0) continue;
@@ -892,6 +978,7 @@ void walkBlocks(const pugi::xml_node& node, Document* out, int listDepth, int qu
         if (own.displayNone == 1) continue;
         const bool pageBreakMarker = looksLikePageBreakMarker(child);
 
+        // Phrasing content (and inline pictures) joins the running group.
         const bool isImg = std::strcmp(n, "img") == 0 || std::strcmp(n, "image") == 0;
         if (!pageBreakMarker && own.pageBreakBefore != 1 && own.pageBreakAfter != 1
             && (isInlineTag(child) || (isImg && imageIsInline(child, own)))) {
@@ -904,6 +991,10 @@ void walkBlocks(const pugi::xml_node& node, Document* out, int listDepth, int qu
         if (own.pageBreakBefore == 1 || pageBreakMarker)
             emitPageBreak(out);
 
+        // <svg> is not prose, but EPUB cover pages wrap the cover bitmap in
+        // one. Pull out any <image> descendants and drop everything else.
+        // An <svg> wrapper around a single <image> is the standard cover-page
+        // idiom: the SVG asks for width/height 100%, so treat it as full-page.
         if (std::strcmp(n, "svg") == 0) {
             auto imgs = child.select_nodes(".//*[local-name()='image']");
             const bool loneImage = (imgs.size() == 1);
@@ -920,11 +1011,18 @@ void walkBlocks(const pugi::xml_node& node, Document* out, int listDepth, int qu
         collectAnchorIds(child, false);
 
         if (isImg) {
+            // A block-level picture is a figure that fits the content box
+            // like every reading system does (Readium CSS: max-width/height
+            // 100%; crengine: fit page). Only a document that is nothing but
+            // one image becomes a full-page plate (see appendHtmlToDocument).
             emitImage(child, out, ctx, quoteDepth,
                       false, imageIsInline(child, own));
         } else if (n[0] == 'h' && n[1] >= '1' && n[1] <= '6' && n[2] == 0) {
             appendBlockKind(BlockKind::Heading, n[1] - '0', 0, quoteDepth, child, eff, env);
         } else if (std::strcmp(n, "hr") == 0) {
+            // A rule between scenes. Real chapter breaks come from the spine
+            // (every XHTML starts a page) or from page-break CSS/classes,
+            // handled above; a leading/trailing rule is dropped afterwards.
             Block b;
             b.kind = BlockKind::ThematicBreak;
             b.quoteDepth = quoteDepth;
@@ -940,16 +1038,22 @@ void walkBlocks(const pugi::xml_node& node, Document* out, int listDepth, int qu
         } else if (std::strcmp(n, "blockquote") == 0) {
             walkBlocks(child, out, listDepth, quoteDepth + 1, ctx, sheet, eff);
         } else if (hasBlockChild(child)) {
+            // Container (div/section/figure/main/…, or any unknown element
+            // holding block content): walk its children.
             walkBlocks(child, out, listDepth, quoteDepth, ctx, sheet, eff);
         } else if (std::strcmp(n, "p") == 0 || std::strcmp(n, "dt") == 0
                    || std::strcmp(n, "dd") == 0 || std::strcmp(n, "figcaption") == 0
                    || std::strcmp(n, "caption") == 0 || std::strcmp(n, "summary") == 0) {
             appendBlockKind(BlockKind::Paragraph, 0, 0, quoteDepth, child, eff, env);
         } else {
+            // A div (or other element) with only inline content acts as a
+            // paragraph; <br> inside separates paragraphs.
             emitInlineGroup(childNodes(child), BlockKind::Paragraph, 0, 0, quoteDepth,
-                            eff, env, {}, true);
+                            eff, env, {}, /*splitOnBreak=*/true);
         }
         attachPendingAnchors(out, blocksBefore);
+        // A shaded note box covers everything the element produced. An inner
+        // box already claimed its blocks and keeps its own id.
         if (own.backgroundGray > 0) {
             static std::atomic<uint32_t> nextBoxId{0};
             uint32_t id = ++nextBoxId;
@@ -967,7 +1071,7 @@ void walkBlocks(const pugi::xml_node& node, Document* out, int listDepth, int qu
     flushGroup();
 }
 
-}
+}  // namespace html
 
 void appendHtmlToDocument(const std::string& rawXml, const HtmlToDocContext& ctx, Document* out) {
     using namespace html;
@@ -976,9 +1080,14 @@ void appendHtmlToDocument(const std::string& rawXml, const HtmlToDocContext& ctx
     const auto& docPath = ctx.path;
     const std::string xml = expandHtmlEntities(rawXml);
     pugi::xml_document doc;
+    // Keep whitespace-only text: the space in "<i>a</i> <b>b</b>" separates
+    // words. collapseWhitespace() applies HTML white-space rules later.
     const unsigned flags = pugi::parse_default | pugi::parse_ws_pcdata | pugi::parse_fragment;
     auto res = doc.load_string(xml.c_str(), flags);
     if (!res) {
+        // Sloppy HTML ("<br>", "<img …>") — retry after HTML normalization;
+        // if that still fails, keep the partial tree pugixml built so the
+        // chapter is not lost.
         pugi::xml_document retry;
         auto res2 = retry.load_string(normalizeHtmlToXhtml(xml).c_str(), flags);
         if (res2) {
@@ -996,6 +1105,8 @@ void appendHtmlToDocument(const std::string& rawXml, const HtmlToDocContext& ctx
     if (rawXml.find("noteref") != std::string::npos) moveEpubFootnotes(doc, ctx.footnotes);
     g_pendingAnchors.clear();
 
+    // Per-file cascade: stylesheets this file actually links, then its own
+    // <style> blocks on top (document order == cascade order).
     CssSheet sheet;
     if (ctx.styles) sheet = *ctx.styles;
     for (auto ln : doc.select_nodes("//*[local-name()='link']")) {
@@ -1027,6 +1138,7 @@ void appendHtmlToDocument(const std::string& rawXml, const HtmlToDocContext& ctx
     auto body = doc.select_node("//*[local-name()='body']").node();
     if (!body) body = doc;
 
+    // body style: page margins (margin + padding) and inherited defaults.
     CssStyle bodyEff = ownStyleOf(body, sheet);
     if (ctx.useBodyPageMargins && !out->hasCssPageMargin) {
         auto side = [](float m, float p) {
@@ -1060,6 +1172,8 @@ void appendHtmlToDocument(const std::string& rawXml, const HtmlToDocContext& ctx
     walkBlocks(body, out, 0, 0, ctx, sheet, inh);
     g_pendingAnchors.clear();
 
+    // A rule at the very start or end of a chapter is a chapter ornament;
+    // the spine already starts a new page there.
     while (out->blocks.size() > blocksBefore
            && out->blocks.back().kind == BlockKind::ThematicBreak)
         out->blocks.pop_back();
@@ -1067,6 +1181,8 @@ void appendHtmlToDocument(const std::string& rawXml, const HtmlToDocContext& ctx
            && out->blocks[blocksBefore].kind == BlockKind::ThematicBreak)
         out->blocks.erase(out->blocks.begin() + (long)blocksBefore);
 
+    // A document whose entire body is one image and no text is a cover or a
+    // full-page plate, regardless of whether it used an <svg> wrapper.
     if (out->blocks.size() == blocksBefore + 1) {
         Block& only = out->blocks.back();
         if (only.kind == BlockKind::Image && !out->images[only.imageIndex].formula) only.imageFullPage = true;
@@ -1082,4 +1198,4 @@ void appendHtmlToDocument(const std::string& rawXml, const HtmlToDocContext& ctx
                 run.linkTarget.insert(0, ctx.path);
     }
 }
-}
+}  // namespace docucraft

@@ -12,6 +12,7 @@
 
 namespace docucraft {
 
+// Detect oversized blocks that extend into the handwriting area.
 bool noteMupdfCrossesDivider(const std::vector<PlacedGlyph>& glyphs,
                              const std::vector<ImageRect>& imageRects,
                              const Options& opts, int, int) {
@@ -91,6 +92,9 @@ void drawMupdfRuling(Bitmap8* bitmap, const std::vector<PlacedGlyph>& glyphs,
         }
     }
 
+    // A right-side multi-line text block with simultaneous body text to its
+    // left is a floated callout/column. Its text bbox sits inside the visual
+    // card, so the exclusion begins one body em earlier at the card/gutter.
     struct RulingExclusion {
         std::vector<uint32_t> blockIds;
         float x0, y0, y1;
@@ -161,6 +165,9 @@ void drawMupdfRuling(Bitmap8* bitmap, const std::vector<PlacedGlyph>& glyphs,
             groupY1 + rowStep * 0.85f});
     }
 
+    // Build the body grid from the main-flow rows. Float text has its own
+    // wrapping cadence and stays out of the row sampling while its geometry
+    // still clips every guide drawn beside it.
     std::vector<Row> rows;
     for (const auto& glyph : glyphs) {
         if (glyph.sourceUtf8.empty() || glyph.fontPx <= 0.0f) continue;
@@ -255,6 +262,9 @@ void drawMupdfRuling(Bitmap8* bitmap, const std::vector<PlacedGlyph>& glyphs,
     }
 }
 
+// EPUB via MuPDF's built-in HTML/EPUB layout engine (horizontal only).
+// Returns INK_ERR_PARSE before any output is written so the caller can fall
+// back to the legacy parser; any later failure is a real error.
 ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
                          const std::filesystem::path& output,
                          const Options& opts, const char* jobId,
@@ -262,6 +272,7 @@ ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
                          Logger* log, ConvertSession& session) {
     const std::string pKey = session.fileKey + "|" + parseFingerprint(input, opts);
     const std::string lKey = pKey + "|" + layoutFingerprint(opts);
+    // The logger belongs to the current API call, never to the cached engine.
     struct ScopedLogger {
         ConvertSession& session;
         ~ScopedLogger() { if (session.epub) session.epub->setLogger(nullptr); }
@@ -280,7 +291,7 @@ ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
         session.epub = std::make_shared<MupdfEpubEngine>();
         if (!session.epub->open(input, opts, log)) {
             session.epub.reset();
-            return INK_ERR_PARSE;
+            return INK_ERR_PARSE;   // open/layout failed → legacy fallback
         }
         engine = session.epub.get();
         session.kind = SessionKind::EpubMupdf;
@@ -299,9 +310,13 @@ ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
         return INK_ERR_CANCELLED;
     }
 
+    // Contrast is an absolute 0..20 selection. Level 2 is gamma 2; the
+    // selected level is not stacked on top of an unconditional baseline.
     uint8_t contrastLut[256];
     buildContrastLut(opts.contrastBoost, contrastLut);
     logContrastSelection(log, "mupdf-epub", opts.contrastBoost, contrastLut);
+    // Placed illustrations use their own (typically much gentler) curve so a
+    // high text dark-enhancement does not crush light-novel plates.
     uint8_t imageLut[256];
     buildImageContrastLut(opts.imageContrastBoost, imageLut);
     logContrastSelection(log, "mupdf-epub-img", opts.imageContrastBoost, imageLut);
@@ -317,6 +332,8 @@ ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
     }
     pdf.setMetadata(engine->title, engine->author);
     pdf.setReversedPageLabels(opts.reversePages);
+    // Test aid (Options::pageImageDir). Declared before the render pool so
+    // the pool joins, and every queued save() ends, before its destructor.
     auto pageImages = PageImageDump::create(opts, output, input, log);
     if (pageImages) pdf.setFileId(pageImages->id());
 
@@ -333,6 +350,9 @@ ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
     SpreadSink sink = makeSpreadSink(pdf, opts);
     emit(progressCb, progressUserdata, jobId, INK_STAGE_RENDER, 0);
 
+    // Footer faces: opened once on this owning thread. Worker paths only blit
+    // pre-rendered strips — FreeType faces are not thread-safe, so no worker
+    // ever touches these.
     FontFace footerRegular, footerFallback;
     FontFace* footerReg = nullptr;
     FontFace* footerFb  = nullptr;
@@ -354,6 +374,11 @@ ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
 
     std::atomic<int> noteOverflowPages{0};
 #if DOCUCRAFT_HAS_PARALLEL
+    // EPUB pages are first recorded as display lists on the document-owning
+    // thread. Workers replay those immutable lists through dedicated
+    // fz_clone_context instances and JPEG-encode them; PDF assembly remains
+    // ordered and streaming. The small submission window keeps at most two
+    // prepared pages per worker in memory rather than a whole 500-page book.
     struct RenderedPage {
         bool rendered = false;
         bool encoded = false;
@@ -365,7 +390,7 @@ ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
     struct PreparedPage {
         std::shared_ptr<MupdfEpubEngine::PageDisplayList> displayList;
         std::vector<PdfLink> links;
-        FooterStrip footerLeft, footerRight;
+        FooterStrip footerLeft, footerRight;   // pre-rendered on the owning thread
     };
     const int workers = renderWorkers(opts, pageCount);
     const int maxInflight = std::max(1, workers * 2);
@@ -387,11 +412,14 @@ ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
     std::vector<std::future<RenderedPage>> jobs((size_t)pageCount);
     ThreadPool pool(workers);
     auto submitPage = [&](int pageIndex0) {
+        // Reflowable EPUB documents mutate internal state while loading a page.
+        // Only workers replay the immutable list for pixels, text and images.
         auto prepared = std::make_shared<PreparedPage>();
         const auto prepareStart = std::chrono::steady_clock::now();
         prepared->displayList = engine->preparePage(pageIndex0);
         engine->links(pageIndex0, &prepared->links);
         if (footerReg) {
+            // FreeType work stays on this owning thread; workers only blit.
             const double fp = footerFontPx(opts);
             std::string left, right;
             formatFooterLabels(pageIndex0 + 1, pageCount, &left, &right);
@@ -599,4 +627,4 @@ ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
     return INK_OK;
 }
 
-}
+}  // namespace docucraft

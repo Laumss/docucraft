@@ -18,6 +18,14 @@ import me.laumss.docucraft.settings.ConvertPrefs
 import me.laumss.docucraft.ui.widgets.HcWidgets
 import java.io.File
 
+/**
+ * Pre-export confirmation sheet triggered by the top-right Generate button.
+ * Collects export-time options:
+ * - Bilingual: output format (PDF / TXT, independent of the layout preset)
+ * - Reflow & Bilingual PDF: Bookmarks, Footer progress, Page background, Black bg / White text,
+ *   Chinese script conversion, Ruling lines, plus OCR / Ignore text layer for PDF sources
+ * - PDF Raster: Auto trim, OCR, Ignore text layer, Black bg / White text, Bookmarks
+ */
 internal class ExportOptionsSheet(
     private val ctx: Context,
     private val mode: Mode,

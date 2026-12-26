@@ -42,6 +42,8 @@ size_t closing(const string& s, size_t p, string_view token, bool nested = false
     return string::npos;
 }
 
+// Display math uses a separate block. In inline text \[ and \] are
+// escaped literal brackets, including inside a link label.
 size_t inlineMathEnd(const string& text, size_t pos, size_t* delimiter) {
     if (text[pos] != '$' && text.compare(pos, 2, "\\(") != 0) return string::npos;
     return mathEnd(text, pos, delimiter);
@@ -122,7 +124,7 @@ void decodeLine(const string& text, std::vector<InlineRun>& runs, bool links) {
     }
     flush();
 }
-}
+}  // namespace
 
 std::string encodeBilingualRuns(const std::vector<InlineRun>& runs, size_t first) {
     string out;
@@ -136,6 +138,8 @@ std::string encodeBilingualRuns(const std::vector<InlineRun>& runs, size_t first
         if (run.kind == InlineKind::Ruby || run.mathContinuation) continue;
         if (run.kind == InlineKind::LineBreak) { closeLink(); out += '\n'; continue; }
         if (run.text.empty() && run.mathSource.empty()) continue;
+        // One label can contain styled words and several shaped math
+        // runs. Serialize its target once, outside the original formula.
         if (run.linkTarget != target) {
             closeLink();
             target = run.linkTarget;
@@ -163,4 +167,4 @@ void decodeBilingualRuns(const std::string& text, std::vector<InlineRun>& runs) 
         first = end + 1;
     }
 }
-}
+}  // namespace docucraft

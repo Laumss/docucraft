@@ -9,6 +9,7 @@ import me.laumss.docucraft.common.HostBroadcast
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
+/** Main-thread registry. A response, timeout or cancellation can claim each ID once. */
 internal class TranslationRequests(private val stopTimer: (Runnable) -> Unit) {
     private data class Pending(
         val owner: String?,
@@ -40,6 +41,7 @@ internal object NotipalTranslate {
     private const val CALLER = "docucraft"
     const val WATCHDOG_MESSAGE = "no result from Notipal"
     const val BATCH_TIMEOUT_MS = 240_000L
+    /** One chapter on a web AI through Anastrym: Notipal waits up to 65 minutes, so DocuCraft waits as long. */
     const val SERIAL_BATCH_TIMEOUT_MS = 65L * 60 * 1000
     private val receiver = HostBroadcast("me.laumss.notipal.TRANSLATE_RESULT")
     private val main = Handler(Looper.getMainLooper())
@@ -47,7 +49,9 @@ internal object NotipalTranslate {
 
     data class Result(val id: String, val ok: Boolean, val file: String = "", val error: String = "",
                       val message: String = "", val ms: Long = 0, val phone: Boolean = false, val model: String = "",
+                      /** Ping: the translator handles one request at a time (Anastrym), so send one chapter per batch. */
                       val serial: Boolean = false,
+                      /** Ping with [serial]: the most characters to send at once, 0 when unknown. */
                       val maxChars: Int = 0)
     private val pending = TranslationRequests { main.removeCallbacks(it) }
 

@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.View
 
+/** Print layout thumbnails on the shared 252 × 336 paper face. */
 internal class PrintLayoutArt(ctx: Context, private val layout: String) : View(ctx) {
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK

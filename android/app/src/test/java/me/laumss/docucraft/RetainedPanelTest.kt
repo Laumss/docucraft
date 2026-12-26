@@ -83,9 +83,10 @@ class RetainedPanelTest {
         panel.onCurrentFilePath(0,source.path)
         waitSelection()
         assertTrue(root.labels().any { it.text == source.name })
+        // Bilingual mode reopens the same document for translation; it is gone by now.
         assertTrue(source.delete())
         root.tap(Strings.t("tab_bilingual"))
-        panel.setForegroundActive(false)
+        panel.setForegroundActive(false) // No native host dialog on this surface.
         waitSelection()
         panel.setForegroundActive(true)
         assertTrue(root.labels().any { it.text == Strings.t("previous_source_missing") })
@@ -101,6 +102,7 @@ class RetainedPanelTest {
         assertEquals(Mode.BILINGUAL_PDF,getField<List<ConversionItem>>(panel,"items").single().mode)
         assertTrue(root.labels().any { it.text == Strings.t("bi_scope") })
         assertTrue(root.labels().any { it.text == source.name })
+        // Output format (PDF / TXT) lives in the pre-export sheet.
         root.tap(Strings.t("gen_action_bilingual"))
         assertTrue(root.labels().any { it.text == Strings.t("bi_output") })
         root.selectExportFormat("TXT")
@@ -183,6 +185,7 @@ class RetainedPanelTest {
         assertNotNull(hiddenBitmap)
         assertEquals(me.laumss.docucraft.convert.PreviewPosition(2, 0), getField(preview, "position"))
 
+        // Start conversion and hide to background via top pull.
         val session = getField<me.laumss.docucraft.convert.ConversionSession>(panel, "session")
         val ticket = session.start()
         setField(panel, "status", "Converting 40%")
@@ -190,6 +193,7 @@ class RetainedPanelTest {
         assertFalse(panel.isShowing)
         assertFalse(hiddenBitmap!!.isRecycled)
 
+        // Reopen while still converting: must not re-outline or re-render preview; restores exact page & progress.
         panel.selectCurrentOnOpen()
         val reopened = mount(panel)
         callInstanceMethod<Unit>(panel, "onContentMounted")
@@ -204,6 +208,7 @@ class RetainedPanelTest {
         assertTrue(progress.isShowing)
         assertTrue(reopened.labels().any { it.text == "Converting 40%" })
 
+        // Hide again while still converting, then finish conversion in background before reopening.
         panel.hide(notifyHost = false, preserveDocumentSource = true)
         val outFile = File(ctx.filesDir, "done.pdf").apply { writeText("pdf") }
         callInstanceMethod<Unit>(
@@ -218,6 +223,7 @@ class RetainedPanelTest {
         assertFalse(session.isBusy)
         assertTrue(panel.hasPendingOutput)
 
+        // Reopening after background completion restores hidden preview without re-reading.
         panel.selectCurrentOnOpen()
         val afterDone = mount(panel)
         callInstanceMethod<Unit>(panel, "onContentMounted")
@@ -230,6 +236,7 @@ class RetainedPanelTest {
         assertEquals(1f, afterDone.alpha)
         assertTrue(panel.hasPendingOutput)
 
+        // Explicit close after conversion clears preserved preview normally.
         panel.hide(notifyHost = false, preserveDocumentSource = false)
         assertTrue(hiddenBitmap.isRecycled)
         assertNull(preview.currentBitmap())
@@ -275,6 +282,7 @@ class RetainedPanelTest {
             assertEquals(View.GONE, export.visibility)
             assertFalse(print.isForegroundActive)
             assertSame(convert, router.currentPanel)
+            // A later route owns the screen, even if the pending conversion finishes afterwards.
             route(PanelRoute.DOCUMENT_PRINT_SECTION)
             val frame = incoming as ConversionFrame
             frame.awaitPreview(false)

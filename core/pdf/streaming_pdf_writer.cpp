@@ -81,6 +81,7 @@ uint32_t nextCodepoint(const std::string& utf8, size_t& pos) {
     return cp;
 }
 
+// Number of codepoints in a UTF-8 string (invalid lead bytes count as one).
 int countCodepoints(const std::string& utf8) {
     int n = 0;
     for (size_t pos = 0; pos < utf8.size();) { nextCodepoint(utf8, pos); ++n; }
@@ -105,6 +106,7 @@ void appendInt(std::string& s, long long v) {
     s.append(p, (size_t)(buf + sizeof(buf) - p));
 }
 
+// Fixed-point with one decimal; "12" instead of "12.0".
 void appendFixed1(std::string& s, float v) {
     const long long tenths = std::llround((double)v * 10.0);
     const bool neg = tenths < 0;
@@ -114,10 +116,17 @@ void appendFixed1(std::string& s, float v) {
     if (a % 10) { s.push_back('.'); s.push_back((char)('0' + a % 10)); }
 }
 
+// Text-layer font metrics (1/1000 em). Covers CJK ink (-0.12..0.88 em) and
+// Latin ascenders/descenders without the 1.37 em boxes a real fallback font's
+// hhea table produced.
 constexpr int kTextAscent    = 880;
 constexpr int kTextDescent   = -200;
 constexpr int kTextCapHeight = 700;
+// Pen error (pixels) tolerated inside a TJ run before a kerning adjustment
+// is emitted. Sub-pixel drift is invisible to selection and search.
 constexpr float kPenTolerancePx = 0.3f;
+// Whitespace advances are quantised to this many 1/1000 em so justified gaps
+// do not each claim their own CID.
 constexpr int kSpaceWidthStep = 10;
 
 bool isSpaceLike(uint32_t cp) {
@@ -125,6 +134,13 @@ bool isSpaceLike(uint32_t cp) {
         || cp == 0x2003 || cp == 0x2009 || cp == 0x200A || cp == 0x202F;
 }
 
+// ── Metrics-only TrueType ────────────────────────────────────────────────
+// Glyph k (k ≥ 1) has advance widths[k-1] and an empty outline; glyph 0 is
+// .notdef at 1000. Only the six tables PDF requires for CIDFontType2 are
+// present (glyf head hhea hmtx loca maxp). Embedding it makes every reader
+// take the advance from this table instead of guessing from a substitute
+// font: MuPDF in particular maps CIDs of a non-embedded font through
+// ToUnicode and keeps one (maximum) width per codepoint.
 void put16(std::vector<uint8_t>& v, uint32_t x) {
     v.push_back((uint8_t)(x >> 8)); v.push_back((uint8_t)x);
 }
@@ -150,43 +166,45 @@ std::vector<uint8_t> buildMetricsOnlyTrueType(const std::vector<uint16_t>& width
     struct Table { const char* tag; std::vector<uint8_t> data; };
     std::vector<Table> tables;
 
+    // glyf: never referenced (every loca entry is 0), kept non-empty for
+    // validators that reject zero-length tables.
     tables.push_back({"glyf", std::vector<uint8_t>(4, 0)});
 
     std::vector<uint8_t> head;
-    put32(head, 0x00010000);
-    put32(head, 0x00010000);
-    put32(head, 0);
-    put32(head, 0x5F0F3CF5);
-    put16(head, 0x000B);
-    put16(head, 1000);
-    for (int i = 0; i < 4; ++i) put32(head, 0);
-    put16(head, 0);
-    put16(head, (uint16_t)(int16_t)kTextDescent);
-    put16(head, 1000);
-    put16(head, (uint16_t)kTextAscent);
-    put16(head, 0);
-    put16(head, 8);
-    put16(head, 2);
-    put16(head, 0);
-    put16(head, 0);
+    put32(head, 0x00010000);          // version
+    put32(head, 0x00010000);          // fontRevision
+    put32(head, 0);                   // checkSumAdjustment (patched below)
+    put32(head, 0x5F0F3CF5);          // magicNumber
+    put16(head, 0x000B);              // flags
+    put16(head, 1000);                // unitsPerEm
+    for (int i = 0; i < 4; ++i) put32(head, 0);   // created, modified
+    put16(head, 0);                   // xMin
+    put16(head, (uint16_t)(int16_t)kTextDescent); // yMin
+    put16(head, 1000);                // xMax
+    put16(head, (uint16_t)kTextAscent);           // yMax
+    put16(head, 0);                   // macStyle
+    put16(head, 8);                   // lowestRecPPEM
+    put16(head, 2);                   // fontDirectionHint
+    put16(head, 0);                   // indexToLocFormat (short)
+    put16(head, 0);                   // glyphDataFormat
     tables.push_back({"head", std::move(head)});
 
     std::vector<uint8_t> hhea;
     put32(hhea, 0x00010000);
     put16(hhea, (uint16_t)kTextAscent);
     put16(hhea, (uint16_t)(int16_t)kTextDescent);
-    put16(hhea, 0);
-    put16(hhea, maxAdvance);
-    put16(hhea, 0); put16(hhea, 0); put16(hhea, 0);
-    put16(hhea, 1); put16(hhea, 0); put16(hhea, 0);
-    for (int i = 0; i < 4; ++i) put16(hhea, 0);
-    put16(hhea, 0);
-    put16(hhea, numGlyphs);
+    put16(hhea, 0);                   // lineGap
+    put16(hhea, maxAdvance);          // advanceWidthMax
+    put16(hhea, 0); put16(hhea, 0); put16(hhea, 0);   // min lsb, min rsb, xMaxExtent
+    put16(hhea, 1); put16(hhea, 0); put16(hhea, 0);   // caret slope rise/run, offset
+    for (int i = 0; i < 4; ++i) put16(hhea, 0);       // reserved
+    put16(hhea, 0);                   // metricDataFormat
+    put16(hhea, numGlyphs);           // numberOfHMetrics
     tables.push_back({"hhea", std::move(hhea)});
 
     std::vector<uint8_t> hmtx;
     hmtx.reserve(numGlyphs * 4);
-    put16(hmtx, 1000); put16(hmtx, 0);
+    put16(hmtx, 1000); put16(hmtx, 0);    // .notdef
     for (uint16_t w : widths) { put16(hmtx, w); put16(hmtx, 0); }
     tables.push_back({"hmtx", std::move(hmtx)});
 
@@ -195,14 +213,15 @@ std::vector<uint8_t> buildMetricsOnlyTrueType(const std::vector<uint16_t>& width
     std::vector<uint8_t> maxp;
     put32(maxp, 0x00010000);
     put16(maxp, numGlyphs);
-    put16(maxp, 0); put16(maxp, 0);
-    put16(maxp, 0); put16(maxp, 0);
-    put16(maxp, 1); put16(maxp, 0);
-    put16(maxp, 0); put16(maxp, 0); put16(maxp, 0);
-    put16(maxp, 0); put16(maxp, 0);
-    put16(maxp, 0); put16(maxp, 0);
+    put16(maxp, 0); put16(maxp, 0);       // maxPoints, maxContours
+    put16(maxp, 0); put16(maxp, 0);       // maxCompositePoints, maxCompositeContours
+    put16(maxp, 1); put16(maxp, 0);       // maxZones, maxTwilightPoints
+    put16(maxp, 0); put16(maxp, 0); put16(maxp, 0);   // maxStorage, maxFunctionDefs, maxInstructionDefs
+    put16(maxp, 0); put16(maxp, 0);       // maxStackElements, maxSizeOfInstructions
+    put16(maxp, 0); put16(maxp, 0);       // maxComponentElements, maxComponentDepth
     tables.push_back({"maxp", std::move(maxp)});
 
+    // Offset table + directory (tags are already in ascending order).
     const uint32_t numTables = (uint32_t)tables.size();
     uint32_t entrySelector = 0;
     while ((2u << entrySelector) <= numTables) ++entrySelector;
@@ -235,7 +254,11 @@ std::vector<uint8_t> buildMetricsOnlyTrueType(const std::vector<uint16_t>& width
     return font;
 }
 
-}
+}  // namespace
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Construction / open / close helpers
+// ═══════════════════════════════════════════════════════════════════════════
 
 StreamingPdfWriter::StreamingPdfWriter(const std::filesystem::path& outPath,
                                        int pageWidthPx, int pageHeightPx,
@@ -318,12 +341,18 @@ void StreamingPdfWriter::setMetadata(const std::string& title,
     metaAuthor_ = author;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Text layer: CID table and per-page encoding
+// ═══════════════════════════════════════════════════════════════════════════
+
 uint16_t StreamingPdfWriter::cidFor_(uint32_t codepoint, int widthUnits) {
     widthUnits = std::clamp(widthUnits, 0, 0xFFFF);
     const uint64_t key = ((uint64_t)codepoint << 16) | (uint64_t)widthUnits;
     auto it = cidByKey_.find(key);
     if (it != cidByKey_.end()) return it->second;
     if (cids_.size() >= 0xFFFE) {
+        // 2-byte CID space exhausted: keep the text searchable with whatever
+        // width this codepoint was first seen at.
         if (!cidSpaceFullWarned_ && log_) {
             cidSpaceFullWarned_ = true;
             log_->log(LogLevel::Warn, "pdf",
@@ -334,7 +363,7 @@ uint16_t StreamingPdfWriter::cidFor_(uint32_t codepoint, int widthUnits) {
         return 0;
     }
     cids_.push_back({codepoint, (uint16_t)widthUnits});
-    const uint16_t cid = (uint16_t)cids_.size();
+    const uint16_t cid = (uint16_t)cids_.size();   // 1-based
     cidByKey_.emplace(key, cid);
     cidByCodepoint_.emplace(codepoint, cid);
     return cid;
@@ -354,12 +383,15 @@ bool StreamingPdfWriter::appendTextContent_(const std::vector<PlacedGlyph>& glyp
     out.reserve(start + glyphs.size() * 6 + 64);
     out += "BT\n3 Tr\n";
 
+    // A run is one TJ array: same font size, same baseline, same direction.
+    // Horizontal runs advance along +x; rotated runs (vertical layout,
+    // glyph turned 90° clockwise) advance down the page along +y.
     bool  inRun = false;
-    bool  hexOpen = false;
+    bool  hexOpen = false;   // inside a <...> string of consecutive CIDs
     bool  runRotated = false;
     float runFontPx = -1.0f;
-    float runCross = 0.0f;
-    float pen = 0.0f;
+    float runCross = 0.0f;   // baseline coordinate perpendicular to the advance
+    float pen = 0.0f;        // reader's pen position along the advance axis (px)
     bool  any = false;
 
     auto closeHex = [&] {
@@ -381,8 +413,14 @@ bool StreamingPdfWriter::appendTextContent_(const std::vector<PlacedGlyph>& glyp
         const float gy = g.hasTextOrigin ? g.textY : g.y;
         const float along = g.rotated ? gy : gx;
         const float cross = g.rotated ? gx : gy;
+        // Zero is a real advance (ligature constituents, shared tate-chu-yoko
+        // cells); only a negative value means "unknown".
         const float widthPx = g.advance >= 0 ? g.advance : fontPx;
 
+        // MuPDF expands a ligature into its first letter carrying the whole
+        // advance followed by zero-advance letters sitting at the pen. Fold
+        // them into one cluster so the width is shared evenly; left as-is,
+        // readers drop the repeated 'f' of "ffi" as fake-bold overprint.
         const std::string* text = &g.sourceUtf8;
         merged.clear();
         if (widthPx > 0) {
@@ -407,6 +445,8 @@ bool StreamingPdfWriter::appendTextContent_(const std::vector<PlacedGlyph>& glyp
         float delta = 0.0f;
         if (continueRun) {
             delta = along - pen;
+            // Large jumps (tabs, columns) start a fresh matrix instead of a
+            // long kerning number.
             if (std::fabs(delta) > 2.0f * fontPx) continueRun = false;
         }
         if (!continueRun) {
@@ -417,7 +457,9 @@ bool StreamingPdfWriter::appendTextContent_(const std::vector<PlacedGlyph>& glyp
                 out += " Tf\n";
                 runFontPx = fontPx;
             }
+            // PDF y grows upward; glyph y is a baseline measured from the top.
             if (g.rotated) {
+                // Text space u (advance) → page +y down, v (up) → page +x.
                 out += "0 -1 1 0 ";
                 appendFixed1(out, gx);
                 out.push_back(' ');
@@ -435,6 +477,8 @@ bool StreamingPdfWriter::appendTextContent_(const std::vector<PlacedGlyph>& glyp
             pen = along;
             delta = 0.0f;
         } else if (std::fabs(delta) > kPenTolerancePx) {
+            // TJ numbers are in 1/1000 text-space units; positive moves the
+            // pen backwards.
             const long long adj = std::llround(-(double)delta / fontPx * 1000.0);
             if (adj != 0) {
                 closeHex();
@@ -443,6 +487,7 @@ bool StreamingPdfWriter::appendTextContent_(const std::vector<PlacedGlyph>& glyp
             }
         }
 
+        // Split a multi-codepoint cluster (ligature) evenly across its codepoints.
         const int n = countCodepoints(*text);
         const float perPx = n > 0 ? widthPx / (float)n : widthPx;
         const int widthUnits = (int)std::lround((double)perPx / fontPx * 1000.0);
@@ -456,6 +501,7 @@ bool StreamingPdfWriter::appendTextContent_(const std::vector<PlacedGlyph>& glyp
             const uint16_t cid = cidFor_(cp, units);
             if (!hexOpen) { out.push_back('<'); hexOpen = true; }
             appendHex4(out, cid);
+            // CID 0 (table full) falls under /DW 1000.
             const int w = cid ? cids_[cid - 1].width : 1000;
             pen += (float)w / 1000.0f * fontPx;
             any = true;
@@ -468,6 +514,10 @@ bool StreamingPdfWriter::appendTextContent_(const std::vector<PlacedGlyph>& glyp
     return true;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Page writing
+// ═══════════════════════════════════════════════════════════════════════════
+
 namespace {
 const char* filterName(StreamingPdfWriter::ImageCodec c) {
     return c == StreamingPdfWriter::ImageCodec::FlateGray4 ? "FlateDecode" : "DCTDecode";
@@ -475,7 +525,7 @@ const char* filterName(StreamingPdfWriter::ImageCodec c) {
 int bitsPerComponent(StreamingPdfWriter::ImageCodec c) {
     return c == StreamingPdfWriter::ImageCodec::FlateGray4 ? 4 : 8;
 }
-}
+}  // namespace
 
 int StreamingPdfWriter::addJpegPage(const uint8_t* jpegData, std::size_t jpegSize,
                                     const std::vector<PlacedGlyph>& glyphs,
@@ -483,6 +533,7 @@ int StreamingPdfWriter::addJpegPage(const uint8_t* jpegData, std::size_t jpegSiz
                                     ImageCodec codec) {
     if (!fp_ || !jpegData || jpegSize == 0) return -1;
 
+    // 1. Image XObject
     int imgId = allocObjId_();
     beginObject_(imgId);
     writeFmt_(
@@ -496,6 +547,7 @@ int StreamingPdfWriter::addJpegPage(const uint8_t* jpegData, std::size_t jpegSiz
     writeStr_("\nendstream\n");
     endObject_();
 
+    // 2. Content stream: draw image + optional invisible text
     std::string& content = textScratch_;
     content.clear();
     {
@@ -513,6 +565,8 @@ int StreamingPdfWriter::addJpegPage(const uint8_t* jpegData, std::size_t jpegSiz
     writeStr_("endstream\n");
     endObject_();
 
+    // 3. Reserve the page object. The dictionary is emitted at close(),
+    // after all page numbers are known, so internal links can target later pages.
     const int pageId = allocObjId_();
     pageObjIds_.push_back(pageId);
     pageRecords_.push_back({pageId, imgId, -1, contId, false, hasText, links});
@@ -620,10 +674,16 @@ void StreamingPdfWriter::reversePageOrder() {
     std::reverse(pageRecords_.begin(), pageRecords_.end());
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// close(): finalize font objects, outlines, xref
+// ═══════════════════════════════════════════════════════════════════════════
+
 bool StreamingPdfWriter::close() {
     if (!fp_) return false;
 
+    // ── CID font objects (deferred to close so the CID table is complete) ──
     if (type0FontObjId_) {
+        // ToUnicode CMap stream: CID → codepoint, 100 entries per block.
         std::string cmap;
         cmap.reserve(cids_.size() * 16 + 512);
         cmap += "/CIDInit /ProcSet findresource begin\n"
@@ -648,6 +708,7 @@ bool StreamingPdfWriter::close() {
                 if (cp <= 0xFFFF) {
                     appendHex4(cmap, (uint16_t)cp);
                 } else {
+                    // Supplementary plane: UTF-16 surrogate pair
                     const uint32_t v = cp - 0x10000;
                     appendHex4(cmap, (uint16_t)(0xD800 | (v >> 10)));
                     appendHex4(cmap, (uint16_t)(0xDC00 | (v & 0x3FF)));
@@ -667,6 +728,7 @@ bool StreamingPdfWriter::close() {
         writeStr_("endstream\n");
         endObject_();
 
+        // Embedded metrics-only TrueType: 6 bytes per CID, no outlines.
         std::vector<uint16_t> advances;
         advances.reserve(cids_.size());
         for (const auto& c : cids_) advances.push_back(c.width);
@@ -690,6 +752,7 @@ bool StreamingPdfWriter::close() {
             kTextAscent, kTextDescent, kTextCapHeight, fontFileObjId);
         endObject_();
 
+        // CIDFont (Type 2 = TrueType-based CID font) with per-CID widths.
         std::string widths;
         widths.reserve(cids_.size() * 5 + 16);
         widths += "/W[1[";
@@ -711,6 +774,7 @@ bool StreamingPdfWriter::close() {
         writeStr_(">>\n");
         endObject_();
 
+        // Type0 font wrapper
         beginObject_(type0FontObjId_);
         writeFmt_(
             "<</Type/Font/Subtype/Type0"
@@ -728,6 +792,12 @@ bool StreamingPdfWriter::close() {
         }
     }
 
+    // ── Link annotations and deferred page dictionaries ────────────────
+    // Page objects are reserved while images are streamed. Emit link objects
+    // now that every page object id is known, then publish each page dictionary.
+    // A URI without a scheme is an unresolved in-book reference (an EPUB
+    // href to a file missing from the archive, e.g. "OEBPS/Text/x.html#n").
+    // Readers treat it as a file launch that goes nowhere, so drop it.
     auto hasUriScheme = [](const std::string& u) {
         if (u.empty() || !std::isalpha(static_cast<unsigned char>(u[0]))) return false;
         for (size_t i = 1; i < u.size(); ++i) {
@@ -817,6 +887,7 @@ bool StreamingPdfWriter::close() {
         endObject_();
     }
 
+    // ── Outline tree ─────────────────────────────────────────────────────
     std::vector<int> outlineIds;
     outlineIds.reserve(outlines_.size());
     if (!outlines_.empty()) outlinesId_ = allocObjId_();
@@ -880,6 +951,7 @@ bool StreamingPdfWriter::close() {
         endObject_();
     }
 
+    // ── Info dict ────────────────────────────────────────────────────────
     infoId_ = allocObjId_();
     beginObject_(infoId_);
     writeStr_("<<");
@@ -900,6 +972,7 @@ bool StreamingPdfWriter::close() {
     writeStr_(">>\n");
     endObject_();
 
+    // ── Pages tree ──────────────────────────────────────────────────────
     beginObject_(pagesTreeId_);
     writeStr_("<</Type/Pages/Kids[");
     for (size_t i = 0; i < pageObjIds_.size(); ++i) {
@@ -909,6 +982,9 @@ bool StreamingPdfWriter::close() {
     writeFmt_("]/Count %zu>>\n", pageObjIds_.size());
     endObject_();
 
+    // ── Page labels ─────────────────────────────────────────────────────
+    // A label range only counts upwards, so a descending number takes one
+    // range per page.
     int pageLabelsId = 0;
     if (reversedLabels_ && !pageObjIds_.empty()) {
         const int n = (int)pageObjIds_.size();
@@ -921,6 +997,7 @@ bool StreamingPdfWriter::close() {
         endObject_();
     }
 
+    // ── Catalog ─────────────────────────────────────────────────────────
     beginObject_(catalogId_);
     writeStr_("<</Type/Catalog");
     writeFmt_("/Pages %d 0 R", pagesTreeId_);
@@ -931,6 +1008,7 @@ bool StreamingPdfWriter::close() {
     writeStr_(">>\n");
     endObject_();
 
+    // ── xref ────────────────────────────────────────────────────────────
     uint64_t xrefStart = cursor_;
     int nObjects = nextId_;
     writeFmt_("xref\n0 %d\n", nObjects);
@@ -964,9 +1042,14 @@ bool StreamingPdfWriter::close() {
         if (log_) log_->log(LogLevel::Error, "pdf", "failed to write complete PDF");
         return false;
     }
+    // Publish only after the complete xref/trailer is written. File watchers
+    // may open a CREATE event immediately, so exposing the .pdf while it is
+    // still streaming produces transient "repairing PDF" errors.
     std::error_code ec;
     std::filesystem::rename(tempPath_, outPath_, ec);
     if (ec) {
+        // Windows cannot replace an existing file with rename; retry after
+        // removing the prior output. POSIX keeps the atomic replacement path.
         std::error_code removeEc;
         std::filesystem::remove(outPath_, removeEc);
         ec.clear();
@@ -995,4 +1078,4 @@ bool StreamingPdfWriter::addOutline(const std::string& title, int level,
     return true;
 }
 
-}
+}  // namespace docucraft

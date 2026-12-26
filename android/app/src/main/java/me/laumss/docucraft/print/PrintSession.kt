@@ -16,6 +16,10 @@ import me.laumss.docucraft.host.exportRasterPage
 import me.laumss.docucraft.host.noteLinkAreas
 import me.laumss.docucraft.host.renderPlainPdf
 
+/**
+ * A session owns one in-flight job. Pages are zero-based and retain picker order.
+ * Completion runs on main and returns a file for PDF output, or null for a submitted IPP job.
+ */
 class PrintSession internal constructor(
     private val sdkProvider: () -> SupernoteSdkBridge,
     private val post: (() -> Unit) -> Unit,
@@ -82,6 +86,7 @@ class PrintSession internal constructor(
     @Volatile private var active: Job? = null
     val isBusy get() = active != null
 
+    /** Cancel before submission or between writes. No withdrawal is promised after printer receipt. */
     fun cancel() {
         val job = active ?: return
         job.cancelled.set(true)
@@ -93,6 +98,7 @@ class PrintSession internal constructor(
         status: (String) -> Unit = {}, done: (Result<File?>) -> Unit,
     ) = start(options, output, null, status, { _, answer -> answer(options.paper) }, done)
 
+    /** A media mismatch asks the UI to pick a paper, or answer null to cancel. */
     fun print(
         options: Options, printer: IppPrintClient.PrinterConfig,
         status: (String) -> Unit = {},
@@ -148,6 +154,8 @@ class PrintSession internal constructor(
             }, "DocuCraft-print").apply { isDaemon = true }.start()
         }
 
+        // Only the main queue mutates prompt state. Once rendering has started,
+        // cancellation waits for the worker to relinquish its files.
         private var waitingForPaper = false
 
         fun cancelPrompt() {

@@ -193,9 +193,12 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         val split = split()
         val preview = rect(split.preview)
         assertTrue(preview.bottom <= rect(split.controls.view).top)
+        // Preview expands into remaining space above compact primary controls (> 45% of workspace height).
         assertTrue("preview height ratio was ${preview.height().toFloat() / split.view.height}",
             preview.height().toFloat() / split.view.height >= 0.45f)
+        // Right preset strip sits to the right of the preview.
         assertTrue(preview.right <= rect(split.presetHost).left)
+        // Very tall controls are capped and scrollable so the preview is never crushed.
         split.controls.content.addView(View(ctx), LinearLayout.LayoutParams(1, 6000))
         layout()
         val cappedPreview = rect(split.preview)
@@ -226,6 +229,8 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         assertTrue(controlsRect.bottom <= bottomRect.top)
         assertEquals(2048, bottomRect.width())
 
+        // Level 2 (detail) in landscape keeps double-page preview on left (70%) and 1-column options on right (30%),
+        // while keeping bottomBarHost full-width at the bottom.
         split.setMode(detail = true, showPresets = false)
         split.view.measure(
             View.MeasureSpec.makeMeasureSpec(2048, View.MeasureSpec.EXACTLY),
@@ -244,6 +249,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
     @Test fun rotationKeepsPreviewPositionAndUsesDoublePageInLandscape() {
         open("txt")
         val split = split()
+        // Portrait: Level 1 single-page.
         assertFalse(state().wantsTwoPages())
         setField(state(), "position", PreviewPosition(3, 1))
         RuntimeEnvironment.setQualifiers("+land")
@@ -252,6 +258,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         assertSame(split, split())
         assertTrue(split.isLandscapeLayout)
         assertEquals(PreviewPosition(3, 1), getField(state(), "position"))
+        // Landscape: BOTH Level 1 and Level 2 show double-page preview.
         assertTrue(state().wantsTwoPages())
         root.tap(Strings.t("fine_tune"))
         layout(2048, 1536)
@@ -260,6 +267,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
     }
 
     @Test fun landscapeDetectedFromSurfaceSizeEvenWhenConfigSaysPortrait() {
+        // Supernote host plugin container may report ORIENTATION_PORTRAIT in resources even when rotated.
         open("md")
         assertFalse(split().isLandscapeLayout)
         layout(2560, 1920)
@@ -270,6 +278,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         val previewRect = rect(split().preview)
         val controlsRect = rect(split().controls.view)
         assertTrue(previewRect.bottom <= controlsRect.top)
+        // Entering detail mode in landscape keeps double-page left + 1-col options & pinned slider right + full-width bottom bar.
         root.tap(Strings.t("fine_tune"))
         layout(2560, 1920)
         assertTrue(state().wantsTwoPages())
@@ -320,10 +329,12 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         val earlier = File(ctx.filesDir, "earlier.txt").apply { writeText("earlier") }
         setField(panel, "last", File(ctx.filesDir, "result.pdf"))
         open("txt")
+        // Without a previous conversion source, none of the legacy/previous links appear.
         val shownNoPrev = texts()
         for (text in listOf("打开最近结果", "自动识别", Strings.t("use_previous_conversion_source"))) {
             assertFalse(text, text in shownNoPrev)
         }
+        // Source actions share a single line and never crowd the preview toolbar.
         setField(panel, "previous", SourceHistory.Source(listOf(earlier.path), Mode.REFLOW))
         callInstanceMethod<Unit>(panel, "redraw", ClassParameter.from(Boolean::class.javaPrimitiveType, false))
         layout()
@@ -335,6 +346,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         assertTrue(rect(split().loupeButton).top >= rect(prevLink).bottom)
         assertTrue(rect(split().fullscreenButton).top >= rect(prevLink).bottom)
         assertFalse("打开最近结果" in texts())
+        // When previous matches the already selected file, the link stays hidden.
         val currentPath = items().single().source.path
         setField(panel, "previous", SourceHistory.Source(listOf(currentPath), Mode.REFLOW))
         callInstanceMethod<Unit>(panel, "redraw", ClassParameter.from(Boolean::class.javaPrimitiveType, false))
@@ -395,6 +407,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         assertTrue("${Strings.t("more_params")} ›" in shown)
         assertEquals(root.width, split().bottomBarHost.width)
         assertFalse(Strings.t("margin_h") in shown)
+        // The preview tools and text settings sit below Save in both orientations.
         val activeLabel = root.labels().first { it.text.toString() == Strings.t("preset_publish") }
         val save = "＋ ${Strings.t("preset_save_current")}"
         val fontSize = Strings.t("font_size")
@@ -420,6 +433,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         }
         assertEquals(Color.BLACK, activeLabel.currentTextColor)
         assertTrue((activeLabel.parent as View).isSelected)
+        // Tapping image quality cycles 90% -> 95% -> 100% -> 85%.
         root.tap("90%")
         assertEquals(95, AppSettings.load(ctx).convert.quality)
         root.tap(resolution)
@@ -433,6 +447,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         open("pdf")
         val controller = state()
         controller.reset()
+        // Navigate in the preview independently of the host reader.
         setField(panel, "boundDocumentPath", "")
         val queue = WorkQueue("pdf-spread-test")
         val outlines = mutableListOf<Int>()
@@ -549,6 +564,8 @@ class ConversionLayoutTest : ConversionPanelFixture() {
     }
 
     @Test fun pdfRasterPrimaryShowsHeaderFooterCutAndSixPresets() {
+        // Switching from a reflow document (e.g. md/epub) to a PDF always resets the active tab back to Original (PDF_RASTER),
+        // even if REFLOW was previously selected on an earlier PDF.
         open("pdf")
         tab("tab_reflow")
         assertEquals(Mode.REFLOW, items().single().mode)
@@ -561,6 +578,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
             "pdf_preset_spread", "pdf_preset_compact", "pdf_header_cut", "pdf_footer_cut")) {
             assertTrue(key, Strings.t(key) in shown)
         }
+        // Auto-trim / OCR / Ignore text / Black-bg-white-text live in Export Options.
         assertFalse(Strings.t("pdf_trim_white") in shown)
         assertFalse(Strings.t("pdf_ocr") in shown)
         root.tap(Strings.t("pdf_preset_spread"))
@@ -568,12 +586,14 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         root.tap(Strings.t("pdf_preset_darken"))
         assertEquals(listOf(5, 6, 3, 1), AppSettings.load(ctx).pdf.let { listOf(it.weight, it.ink, it.scanClarity, it.scanClean) })
         assertFalse(AppSettings.load(ctx).pdf.split)
+        // PDF Raster also offers Save custom style dialog (copies active Darken preset with custom name + description).
         assertTrue("＋ ${Strings.t("preset_save_current")}" in texts())
         root.tap("＋ ${Strings.t("preset_save_current")}")
         layout()
         val dialog = getField<me.laumss.docucraft.ui.convert.SavePresetDialog?>(panel, "savePresetDialog")
         assertNotNull(dialog)
         assertTrue(Strings.t("preset_copy_from", Strings.t("pdf_preset_darken")) in texts())
+        // Same card style as the copies dialog: rounded outline card, no close ×.
         assertFalse("×" in texts())
         val presetCard = (dialog!!.view.getChildAt(0).background as android.graphics.drawable.GradientDrawable)
         assertTrue(presetCard.cornerRadius > 0f)
@@ -588,6 +608,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         assertEquals("重墨留白", savedPdf.customStyles.single().desc)
         assertEquals(listOf(5, 6, 3, 1), listOf(savedPdf.weight, savedPdf.ink, savedPdf.scanClarity, savedPdf.scanClean))
         assertTrue("老书加深" in texts() && "重墨留白" in texts())
+        // Paper columns and two-up spread are preset-only and must not appear as toggles in More options.
         root.tap(Strings.t("fine_tune"))
         layout()
         val detailTexts = texts()
@@ -660,6 +681,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         assertEquals(1, shown.count { it == "44px" })
         assertEquals(0, shown.count { it == Strings.t("main_font") })
         assertFalse(Strings.t("bi_output") in shown)
+        // Clicking Generate opens pre-export sheet with only PDF / TXT.
         root.tap(Strings.t("gen_action_bilingual"))
         layout()
         val sheetTexts = texts()
@@ -755,6 +777,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         root.tap(Strings.t("preset_fresh"))
         root.tap(Strings.t("fine_tune"))
         layout()
+        // Level 2 hides top bar, topChrome, and locator footer.
         assertEquals(View.GONE, getField<HcPanelBar.Handle>(panel, "bar").view.visibility)
         assertEquals(View.GONE, split().topChrome.visibility)
         assertEquals(View.GONE, split().footer.visibility)
@@ -763,8 +786,10 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         assertFalse(Strings.t("font_adjust") in detailTexts)
         assertTrue("‹ ${Strings.t("back")}" in detailTexts)
         assertTrue(Strings.t("fine_tune_reset") in detailTexts)
+        // Font size and main font are NOT in the fine-tune matrix.
         assertFalse(Strings.t("font_size") in detailTexts)
 
+        // Open FontAdjustDialog: transparent backdrop (no shadow), 3 font buttons, Kai in zh / Mono in en.
         val fonts = split().fontButton
         assertEquals(Strings.t("font_adjust"), fonts.contentDescription)
         assertTrue(fonts.performClick())
@@ -775,9 +800,11 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         assertTrue("楷体" in modalTextsZh)
         val modalView = getField<Any>(panel, "fontModal").let { getField<FrameLayout>(it, "view") }
         assertEquals(Color.TRANSPARENT, (modalView.background as ColorDrawable).color)
+        // Verify English localization uses "Mono" for font_kai_mono.
         Strings.setLocale("en")
         assertEquals("Mono", Strings.t("font_kai_mono"))
         Strings.setLocale("zh")
+        // Close font modal and verify per-preset reset.
         callInstanceMethod<Unit>(panel, "closeFontModal")
         val tuned = AppSettings.load(ctx).let { it.copy(convert = it.convert.copy(lineHeight = 2.5f)) }
         tuned.save(ctx)
@@ -799,6 +826,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         for (key in listOf("bookmarks", "footer_progress", "page_background", "white_text", "zh_convert", "ruling")) {
             assertTrue(key, Strings.t(key) in reflowExport)
         }
+        // Same card style as the copies dialog: transparent backdrop, no dimming.
         val sheetView = getField<Any>(panel, "exportSheet").let { getField<FrameLayout>(it, "view") }
         assertEquals(Color.TRANSPARENT, (sheetView.background as ColorDrawable).color)
         root.tap(Strings.t("export_back"))
@@ -837,6 +865,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
             level.flatMap { v -> if (v is android.view.ViewGroup) (0 until v.childCount).map(v::getChildAt) else emptyList() }
                 .ifEmpty { null }
         }.flatten().toList()
+        // Shared slider preserves original Supernote circular stepper buttons.
         assertTrue(views.count { it is DrawnStepperButton } >= 2)
         val bar = views.filterIsInstance<SeekBar>().first()
         shadowOf(bar).onSeekBarChangeListener.onStartTrackingTouch(bar)
@@ -875,6 +904,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
     }
 
     @Test fun loupeMagnifierCyclesHidesPresetsAndClampsViewport() {
+        // Pure geometry clamping check (3x crop inside 1440x1920).
         val edge = LoupeGeometry.compute(1440, 1920, 600, 900, 3f, 0f, 0f)
         assertEquals(0f, edge.left, 1e-4f)
         assertEquals(0f, edge.top, 1e-4f)
@@ -888,6 +918,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         assertEquals(View.VISIBLE, split.presetHost.visibility)
         assertEquals(View.GONE, split.loupe.visibility)
 
+        // Tapping zoom enters the 2× split loupe and replaces the plus icon with a minus.
         assertFalse(split.loupeIcon.zoomOut)
         val loupeBefore = rect(split.loupeButton)
         val fsBefore = rect(split.fullscreenButton)
@@ -900,6 +931,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         assertFalse(Strings.t("preview_loupe_n", 2) in texts())
         assertFalse(Strings.t("preview_loupe_n", 3) in texts())
 
+        // Tap zoom-out icon -> back to normal with plus icon in the same position.
         split.loupeButton.performClick()
         layout()
         assertEquals(View.GONE, split.loupe.visibility)
@@ -907,6 +939,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         assertFalse(split.loupeIcon.zoomOut)
         assertEquals(loupeBefore.top, rect(split.loupeButton).top)
 
+        // Tap-to-jump updates viewport center cleanly.
         val bmp = android.graphics.Bitmap.createBitmap(1440, 1920, android.graphics.Bitmap.Config.ARGB_8888)
         try {
             val loupe = PreviewLoupeView(ctx) {}
@@ -928,6 +961,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
         val bmp2 = android.graphics.Bitmap.createBitmap(600, 800, android.graphics.Bitmap.Config.ARGB_8888)
         try {
             val outline = PreviewOutline(false, listOf(PreviewUnit("一", 1, 600), PreviewUnit("二", 1, 600)))
+            // Guard LAST_PAGE against Int.MAX_VALUE + 1 overflow (which caused error 7).
             assertEquals(PreviewPosition(1, 0), outline.next(PreviewPosition(0, PreviewPosition.LAST_PAGE), 4))
             assertEquals(PreviewPosition(0, 2), outline.previous(PreviewPosition(0, PreviewPosition.LAST_PAGE), 4))
 
@@ -939,6 +973,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
             setField(state(), "position", PreviewPosition(0, 0))
             setField(state(), "shown", PreviewSheet(bmp1, pages = 2, page = 0, secondBitmap = bmp2,
                 secondUnit = 0, secondPage = 1, secondPages = 2))
+            // Outer preview supports direct left/right swipe paging without flanking side arrow buttons.
             var outerNext = 0
             var outerPrev = 0
             val outerLayout = ConversionLayout(ctx, onPrevPage = { outerPrev++ }, onNextPage = { outerNext++ }).apply {
@@ -958,6 +993,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
             assertEquals(1, outerNext)
             assertEquals(0, outerPrev)
 
+            // Stepping next in 2-page mode past a 2-subpage unit (0,0)+(0,1) jumps directly to unit (1,0), not (0,1).
             state().stepNext(twoPageStep = true)
             assertEquals(PreviewPosition(1, 0), getField<PreviewPosition>(state(), "position"))
             state().stepPrevious(twoPageStep = true)
@@ -969,7 +1005,9 @@ class ConversionLayoutTest : ConversionPanelFixture() {
             val fs = getField<FullscreenPreviewOverlay?>(panel, "fullscreen")
             assertNotNull(fs)
             assertNotNull(fs!!.pageImage.drawable)
+            // Portrait fullscreen shows 1 page; landscape fullscreen shows 2 pages side-by-side.
             assertEquals(View.GONE, fs.secondPageImage.visibility)
+            // Tapping the page does not zoom or hide the bottom pager bar.
             assertFalse(fs.pageImage.hasOnClickListeners())
             layout(2560, 1920)
             shadowOf(android.os.Looper.getMainLooper()).idle()
@@ -977,6 +1015,7 @@ class ConversionLayoutTest : ConversionPanelFixture() {
             assertEquals(View.VISIBLE, fs.secondPageImage.visibility)
             assertNotNull(fs.secondPageImage.drawable)
 
+            // Horizontal finger swipe left triggers next page, swipe right triggers previous page.
             var nextCount = 0
             var prevCount = 0
             val swipeFs = FullscreenPreviewOverlay(ctx, onPrevPage = { prevCount++ }, onNextPage = { nextCount++ },

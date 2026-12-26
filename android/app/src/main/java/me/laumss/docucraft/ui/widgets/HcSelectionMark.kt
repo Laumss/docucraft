@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.view.View
 
+/** Keep a white backing behind the mark even when drawn on a dark page. */
 internal object HcSelectionArtwork {
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG)
 

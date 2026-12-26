@@ -7,6 +7,8 @@ apply plugin: "org.jetbrains.kotlin.android"
 def repo = rootProject.projectDir.parentFile
 def metadata = new JsonSlurper().parse(new File(repo, "PluginConfig.json"))
 def rnVersion = new JsonSlurper().parse(new File(repo, "package.json")).dependencies["react-native"]
+// AGP keys its native build directory on the exact CMake arguments. When the
+// SDK is present, use the same directory for local and OCR-required builds.
 def hasOcrSdk = new File(repo, "third_party/ncnn/arm64-v8a/lib/libncnn.a").isFile()
 def requireOcr = findProperty("DOCUCRAFT_REQUIRE_OCR") ?: System.getenv("DOCUCRAFT_REQUIRE_OCR") ?:
     (hasOcrSdk ? "ON" : "OFF")
@@ -67,6 +69,7 @@ android {
             signingConfig signing.PATH ? signingConfigs.production : signingConfigs.debug
         }
     }
+    // The host provides RN and Hermes. Remove their copies before APK signing.
     packaging {
         jniLibs {
             excludes += [
@@ -87,6 +90,7 @@ dependencies {
     implementation "com.facebook.react:hermes-android:${rnVersion}"
 }
 
+// Only the external host bundle is used, so no RN bundle task runs inside the APK.
 def generated = new File(repo, "build/generated")
 def bundle = tasks.register("bundlePlugin", Exec) {
     workingDir repo
@@ -95,6 +99,8 @@ def bundle = tasks.register("bundlePlugin", Exec) {
     inputs.dir(new File(repo, "assets"))
     inputs.dir(new File(repo, "src"))
     outputs.dir(generated)
+    // Gradle fingerprints all inputs and generated assets. A stale or absent bundle
+    // makes this task run, at which point an explicit reuse request must fail.
     doFirst {
         if (project.hasProperty("useExistingBundle")) {
             throw new GradleException("Bundle missing or stale. Rebuild without --use-existing-bundle.")
@@ -134,6 +140,7 @@ def bundle = tasks.register("bundlePlugin", Exec) {
         preserveFileTimestamps = false
         reproducibleFileOrder = true
         duplicatesStrategy = DuplicatesStrategy.FAIL
+        // Some firmware reads the icon and metadata before loading the native APK.
         from(new File(repo, metadata.iconPath))
         from(new File(repo, "PluginConfig.json")) {
             filteringCharset = "UTF-8"

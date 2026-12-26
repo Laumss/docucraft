@@ -1,3 +1,4 @@
+// Windows-only integration test. Never listen outside loopback or touch firewall rules.
 #include <winsock2.h>
 #include "companion_server.h"
 #include <iostream>
@@ -86,6 +87,7 @@ void exercise(Settings& settings, int expected, bool retry = false) {
     check(pair.status == 200 && pair.body.at("port") == expected, "pairing port mismatch");
 }
 
+
 }
 
 int main() {
@@ -96,6 +98,7 @@ int main() {
     int result = 0;
     try {
         Settings settings(root);
+        // The default can already fall inside a Windows exclusion range.
         bool available = false;
         {
             Socket probe(SOCK_STREAM);

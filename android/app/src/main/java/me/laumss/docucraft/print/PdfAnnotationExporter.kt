@@ -10,14 +10,20 @@ import me.laumss.docucraft.common.PluginIdentity
 import me.laumss.docucraft.common.Strings
 import me.laumss.docucraft.convert.DocConverter
 
+/**
+ * Publishes a copy of an existing PDF with Supernote strokes stored as standard
+ * editable PDF annotations. HCAN v3 carries original centerlines (when
+ * available), native filled contours, and PDF-space highlights/underlines.
+ * The binary packet keeps large handwriting sets away from JNI arrays/JSON.
+ */
 object PdfAnnotationExporter {
     data class Stroke(
         val penType: Int,
         val rgb: Int,
         val thicknessPx: Float,
         val uuid: String,
-        val segments: List<FloatArray>,
-        val contours: List<FloatArray>,
+        val segments: List<FloatArray>, // x0,y0,x1,y1,... in page-pixel coordinates
+        val contours: List<FloatArray>, // native filled outlines in page-pixel coordinates
     )
 
     data class Page(
@@ -98,6 +104,7 @@ object PdfAnnotationExporter {
         }.apply { isDaemon = true }.start()
     }
 
+    /** Big-endian HCAN v3 adds PDF-space text markup after the existing ink records. */
     private fun writePacket(file: File, pages: List<Page>) {
         writePacket(file, pages, SupernoteTextMarks.Snapshot(false, emptyList()))
     }

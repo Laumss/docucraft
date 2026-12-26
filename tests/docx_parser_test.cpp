@@ -209,6 +209,8 @@ void verticalTable(const Document& doc, const fs::path& font) {
     }
     assert(rows == 60);
 
+    // A column at the natural width of its longest word fits the entire
+    // word even when subtracting cell padding in fractional pixels.
     opts.fontSize = 19;
     auto& cell = excerpt.blocks[1].rows[1].cells.front();
     cell.runs.front().text = "step0000000";
@@ -264,6 +266,8 @@ void partRelationships(const Fixture& f) {
 }
 
 void overlappingHeader(Options opts, const FontSet& fonts, Logger* log) {
+    // The left header reaches the second row. A new cell in that row
+    // continues through the body, so the first two rows cannot repeat.
     Document doc;
     auto& grid = doc.blocks.emplace_back();
     grid.kind = BlockKind::Table;
@@ -305,8 +309,10 @@ void overlappingHeader(Options opts, const FontSet& fonts, Logger* log) {
 }
 
 void wideTableHeader(Options opts, const FontSet& fonts, Logger* log) {
+    // Two columns fit per group. Only the first group has a merged header.
     opts.pageWidth = 420;
     opts.marginLeft = opts.marginRight = 50;
+    // Page three has space for only one of the two incoming header rows.
     opts.pageHeight = 850;
     opts.marginTop = opts.marginBottom = 50;
     opts.footerProgress = false;
@@ -368,6 +374,8 @@ void overflowingTables(const fs::path& font) {
         const bool merged = rows > 1;
         opts = base;
         opts.fontSize = header ? 19 : 20;
+        // Two pages of 245 fractional-height lines each. Per-line float
+        // accumulation can place the last line just beyond the measured cell.
         if (lineCount == 490) {
             opts.pageHeight = 5400;
             opts.marginTop = opts.marginBottom = 48;
@@ -477,6 +485,7 @@ void corruptOrCancelled(const Fixture& f) {
     const auto bad = f.dir / "bad.docx";
     std::ofstream(bad) << "bad zip";
     assert(parseDocx(bad, &doc, nullptr) == INK_ERR_PARSE);
+    // A well-formed XML payload with a bad ZIP CRC must not be published.
     std::ifstream in(f.path, std::ios::binary);
     std::string bytes{std::istreambuf_iterator<char>(in), {}};
     auto pos = bytes.find("North");
@@ -533,7 +542,7 @@ void pipeline(const Fixture& f) {
     auto all = j.at("blocks").dump();
     assert(all.find("Only once") != std::string::npos && all.find("Only once") == all.rfind("Only once"));
 }
-}
+}  // namespace
 
 int main() {
     Fixture sample;

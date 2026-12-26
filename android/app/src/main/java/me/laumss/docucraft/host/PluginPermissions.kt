@@ -14,6 +14,7 @@ import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.Dirs
 import me.laumss.docucraft.common.Strings
 
+/** While-in-use file grants expire when a picker or another app becomes active. */
 open class PluginPermissions(private val context: ReactApplicationContext) {
     private val main = Handler(Looper.getMainLooper())
     private val generation = AtomicInteger()
@@ -36,6 +37,7 @@ open class PluginPermissions(private val context: ReactApplicationContext) {
 
     internal fun requestFileAccess(isCurrent: () -> Boolean, done: (String?) -> Unit) {
         val token = generation.get()
+        // Reuse storage access while no picker or external app has invalidated it.
         if (token == grantedAt) {
             done(null)
             return
@@ -72,6 +74,7 @@ open class PluginPermissions(private val context: ReactApplicationContext) {
         }
     }
 
+    /** Only the worker copying a completed result to shared storage waits for DELETE. */
     internal fun verifyPublicWrite(cancelled: () -> Boolean) {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Publish files on a worker" }
         val complete = CountDownLatch(1)

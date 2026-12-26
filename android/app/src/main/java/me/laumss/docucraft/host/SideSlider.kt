@@ -13,15 +13,19 @@ import kotlin.math.abs
 import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.PluginIdentity
 
+/** Read the side sliders for quick page turns and continuous scrubbing. */
 class SideSlider(
     private val ctx: Context,
     private val rotation: () -> Int,
     private val listener: Listener,
 ) {
     interface Listener {
+        /** Quick swipe direction is +1 for next and -1 for previous. */
         fun onTurn(step: Int)
+        /** Begin scrubbing at [pos] after a hold and move, or on touch-down when resuming. */
         fun onScrubStart(pos: Int)
         fun onScrubMove(pos: Int)
+        /** End single-finger tracking on lift or when a second finger lands. */
         fun onScrubEnd()
     }
 
@@ -30,6 +34,7 @@ class SideSlider(
         const val SIDE_LEFT = 1
         const val SIDE_RIGHT = 2
 
+        /** Slider coordinates range from 0 to LENGTH. */
         const val LENGTH = 240
 
         private const val DIR_28 = "/sys/devices/platform/fe5d0000.i2c/i2c-4/4-0028/"
@@ -39,8 +44,10 @@ class SideSlider(
         private const val RIGHT_FILE = "r_x"
 
         private const val SLIP_OFFSET = 2
+        // Use half the reader's 400 ms hold delay.
         private const val LONG_PRESS_MS = 200L
         private const val SCRUB_START = 20
+        // A large jump between samples can mean the finger lifted and landed again.
         private const val SCRUB_JUMP = 50
         private const val IDLE_POLL_MS = 100L
         private const val ZERO_DEBOUNCE = 2
@@ -50,6 +57,7 @@ class SideSlider(
             "varchar", "int", "integer", "long", "float", "boolean", "string", "text", "settings",
         )
 
+        /** The host maps keys 300/301 to one slider and 309/310 to the other. */
         fun isSliderKey(keyCode: Int): Boolean = keyCode in 300..301 || keyCode in 309..310
     }
 
@@ -60,6 +68,7 @@ class SideSlider(
         var downAt = 0L
         var slide = false
         var two = false
+        // Start tracking after the finger holds for LONG_PRESS_MS and then moves far enough.
         var held = false
         var scrub = false
         var zeros = 0
@@ -81,13 +90,18 @@ class SideSlider(
     private val inverted = Build.BOARD == "A5X2"
     @Volatile private var token = 0
     @Volatile private var running = false
+    // Side as seen by the user (1 left, 2 right), determined when polling starts.
     @Volatile private var preferredSide = SIDE_RIGHT
+    // Extend the tap guard on every sample and keep it active briefly after lift-off.
     @Volatile private var tapGuardUntil = 0L
 
+    /** Stay active during scrubbing and the grace period for resuming it. */
     @Volatile var scrubSession = false
 
+    /** Return the slider side as seen by the user ([SIDE_LEFT] or [SIDE_RIGHT]). */
     val side: Int get() = preferredSide
 
+    /** Suppress accidental taps during slider gestures and briefly after lift-off. */
     fun blocksTap(): Boolean = SystemClock.uptimeMillis() < tapGuardUntil
 
     fun start() {
@@ -104,6 +118,8 @@ class SideSlider(
     }
 
     private fun pollLoop(mine: Int) {
+        // Restore the plugin ID because threads created on the main thread can inherit another
+        // plugin's identity.
         PluginIdentity.claim()
         val dir = when {
             File(PROBE_28).exists() -> DIR_28
@@ -130,6 +146,7 @@ class SideSlider(
         AppLog.i(TAG, "stopped")
     }
 
+    /** Read one slider. Return true while touched to increase the polling rate. */
     private fun poll(path: String, physicalSide: Int, s: SideState, mine: Int): Boolean {
         val positions = parsePositions(readSysfs(path))
         val now = SystemClock.uptimeMillis()
@@ -205,6 +222,7 @@ class SideSlider(
         main.post { if (token == mine && running) block() }
     }
 
+    // Slider files refer to physical sides. Reverse portrait swaps the user's left and right.
     private fun flipped(): Boolean = rotation() == Surface.ROTATION_180
 
     private fun isPreferred(physicalSide: Int): Boolean {
@@ -245,6 +263,7 @@ class SideSlider(
         0L
     }
 
+    /** Each byte encodes a position, with zero indicating no contact. */
     private fun parsePositions(packed: Long): IntArray? {
         if (packed == 0L) return null
         val positions = ArrayList<Int>(2)
@@ -260,6 +279,7 @@ class SideSlider(
         return if (positions.isEmpty()) null else positions.toIntArray()
     }
 
+    /** Use the writing posture to select the slider opposite the writing hand. */
     private fun readPreferredSide(): Int {
         val posture = readSetting("writing_posture")?.toIntOrNull()
         if (posture != null) return if (posture < 4) SIDE_RIGHT else SIDE_LEFT
@@ -278,7 +298,7 @@ class SideSlider(
                     }
                 }
             } catch (_: Exception) {
-                continue
+                continue // Firmware versions expose different settings tables.
             }
         }
         return runCatching { Settings.System.getString(resolver, key) }.getOrNull()

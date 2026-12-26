@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.view.View
 import android.widget.TextView
 
+/** On uses a white knob on the right against black. Off uses an outlined white track. */
 internal class HcSwitchMark(ctx: Context) : View(ctx) {
     var checked = false
         set(value) {
@@ -17,6 +18,7 @@ internal class HcSwitchMark(ctx: Context) : View(ctx) {
             invalidate()
         }
 
+    /** Update the ON/OFF label to the left of the switch with its state. */
     var stateLabel: TextView? = null
         set(value) {
             field = value
@@ -25,11 +27,13 @@ internal class HcSwitchMark(ctx: Context) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
 
+    // Match the proportions of SupernoteNote's SideBarSwitch.
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val u = height / 60f
         val stroke = 4f * u
         val r = height / 2f
+        // Draw the stroke inside the edge to match GradientDrawable.
         rect.set(stroke / 2, stroke / 2, width - stroke / 2, height - stroke / 2)
         paint.style = Paint.Style.FILL
         paint.color = if (checked) Color.BLACK else Color.WHITE

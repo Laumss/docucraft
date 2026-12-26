@@ -4,8 +4,10 @@ import android.graphics.RectF
 import java.io.File
 import me.laumss.docucraft.host.Element
 
+/** Note link bounds in page pixels, matching the element coordinates. */
 object NoteLinkAreas {
 
+    /** Allow for a three-pixel stroke, antialiasing and host rendering offsets. */
     private const val BAND = 6f
     private const val ICON_OFFSET = 50f
     private const val ICON_SIZE = 42f
@@ -19,6 +21,7 @@ object NoteLinkAreas {
         return "${file.absolutePath}|${file.lastModified()}|${file.length()}#$page"
     }
 
+    /** Null means elements have not been fetched. An empty result means there are no links. */
     @Synchronized
     fun get(path: String, page: Int): List<RectF>? = cache[key(path, page)]
 
@@ -60,6 +63,7 @@ object NoteLinkAreas {
         return areas
     }
 
+    /** Expand a horizontal or vertical segment by [BAND]. */
     private fun band(x0: Float, y0: Float, x1: Float, y1: Float) =
         RectF(minOf(x0, x1) - BAND, minOf(y0, y1) - BAND, maxOf(x0, x1) + BAND, maxOf(y0, y1) + BAND)
 }

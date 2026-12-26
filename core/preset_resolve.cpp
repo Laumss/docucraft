@@ -7,10 +7,14 @@
 
 namespace docucraft {
 
+// Faithful port of the CLI-side expansion (formerly cli/main.cpp parseArgs)
+// plus the em->px paragraph-spacing conversion the CLI did when emitting JSON.
 bool resolvePresetOverrides(const OptionOverrides& ov, Options* io,
                             std::string* errMsg) {
     if (!io) return false;
 
+    // Pass 1: explicit caller values win. Current callers send u; legacy pixel
+    // values retain second priority for saved jobs and older frontends.
     auto horizontal = [&](double u, int px, int fallback) {
         if (u >= 0.0) return horizontalMarginUToPx(u, io->pageWidth, io->pageHeight);
         return px >= 0 ? px : fallback;
@@ -27,6 +31,8 @@ bool resolvePresetOverrides(const OptionOverrides& ov, Options* io,
     if (ov.firstLineIndentChars >= 0.0) io->firstLineIndentChars = ov.firstLineIndentChars;
     if (ov.paragraphSpacingPx   >= 0.0) io->paragraphSpacing     = ov.paragraphSpacingPx;
 
+    // A raster spread fits the cropped source into the requested box.
+    // Text presets' readability floors would swallow the entire low end of both sliders.
     const bool rasterSpread = io->preset.empty() && io->splitLandscape && io->pdfMode == PdfMode::Raster;
     const int minHorizontal = rasterSpread ? 0 : std::max(1,
         horizontalMarginUToPx(kMinHorizontalMarginU, io->pageWidth, io->pageHeight));
@@ -53,13 +59,15 @@ bool resolvePresetOverrides(const OptionOverrides& ov, Options* io,
         return false;
     }
 
+    // Pass 2: preset fills only what the caller did NOT specify.
     if (ov.lineHeightMul        < 0.0) io->lineHeightMul        = p->lineHeight;
     if (ov.firstLineIndentChars < 0.0) io->firstLineIndentChars = p->indentChars;
     if (ov.paragraphSpacingPx   < 0.0)
-        io->paragraphSpacing = (double)p->paraSpacingEm * io->fontSize;
+        io->paragraphSpacing = (double)p->paraSpacingEm * io->fontSize;  // em -> px
 
     auto margins = resolveReadingPresetMargins(*p, io->pageWidth, io->pageHeight);
     if (io->preset == "note") {
+        // Remove the factory reservation before choosing the note side.
         margins.bottom = minVertical;
         margins.right = minHorizontal;
     }
@@ -77,6 +85,7 @@ bool resolvePresetOverrides(const OptionOverrides& ov, Options* io,
         inset = (region.before ? region.divider : extent - region.divider) + gap;
     }
 
+    // Every caller gets the same page-relative lower bounds.
     io->marginTop = std::max(minVertical, io->marginTop);
     io->marginRight = std::max(minHorizontal, io->marginRight);
     io->marginBottom = std::max(minVertical, io->marginBottom);
@@ -84,4 +93,4 @@ bool resolvePresetOverrides(const OptionOverrides& ov, Options* io,
     return true;
 }
 
-}
+}  // namespace docucraft

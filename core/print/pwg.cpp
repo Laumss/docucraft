@@ -37,6 +37,8 @@ inline bool samePixel(const uint8_t* a, const uint8_t* b) {
     return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
 }
 
+// One PackBits line. Mirrors the Kotlin packBitsEncodeLine step for step so
+// the output stays byte-identical to what the device produced before.
 template <int Unit>
 void encodeLine(const uint8_t* line, int width, std::vector<uint8_t>* out) {
     int pos = 0;
@@ -55,6 +57,7 @@ void encodeLine(const uint8_t* line, int width, std::vector<uint8_t>* out) {
         int lit = 1;
         ++pos;
         while (pos < width && lit < 128) {
+            // The next pixel starts a run of two: stop the literal before it.
             if (pos + 1 < width &&
                 samePixel<Unit>(line + (size_t)pos * Unit, line + (size_t)(pos + 1) * Unit))
                 break;
@@ -82,7 +85,7 @@ void encodeRowsT(const uint8_t* data, int width, int rows, std::vector<uint8_t>*
     }
 }
 
-}
+}  // namespace
 
 void encodeRows(const uint8_t* data, int width, int rows, int unit,
                 std::vector<uint8_t>* out) {
@@ -128,5 +131,5 @@ bool decodeRows(const uint8_t* data, size_t size, int width, int rows, int unit,
     return true;
 }
 
-}
-}
+}  // namespace pwg
+}  // namespace docucraft

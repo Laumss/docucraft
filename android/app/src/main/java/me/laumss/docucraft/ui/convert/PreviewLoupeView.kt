@@ -16,6 +16,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/** Preview zoom modes toggled from the preview zoom icon (normal ↔ 2x split loupe). */
 internal enum class PreviewZoomMode(val factor: Float) {
     NORMAL(1f),
     LOUPE_2X(2f);
@@ -25,12 +26,14 @@ internal enum class PreviewZoomMode(val factor: Float) {
     val isLoupe: Boolean get() = this != NORMAL
 }
 
+/** Spatial arrangement of the full-page thumbnail and magnified detail region. */
 internal enum class LoupeLayoutMode {
     SIDE_BY_SIDE,
     STACKED,
     OVERLAY_RIGHT,
 }
 
+/** Pure normalized crop & clamping math for the split thumbnail + magnified crop view. */
 internal object LoupeGeometry {
     data class ViewportRect(
         val cx: Float,
@@ -52,6 +55,10 @@ internal object LoupeGeometry {
         }
     }
 
+    /**
+     * Computes a clamped normalized crop rectangle matching [detailW]:[detailH] at magnification [zoom]
+     * inside a bitmap of size [bmpW]x[bmpH], centered as close as possible to ([cx], [cy]).
+     */
     fun compute(
         bmpW: Int,
         bmpH: Int,
@@ -86,6 +93,13 @@ internal object LoupeGeometry {
     }
 }
 
+/**
+ * Split thumbnail + magnified detail preview modeled on Mosaic's OverviewMap interaction:
+ * - Overview at left or below shows the full page with a draggable viewport box.
+ * - Detail at right or above shows the live crop and accepts drag panning.
+ * - Both panes follow the finger with plain invalidates; [onDragStateChanged] lets the panel hold the system's
+ *   full-screen auto refresh for the drag ([me.laumss.docucraft.host.DragFullAuto]), as Super Document's viewfinder does.
+ */
 internal class PreviewLoupeView(
     ctx: Context,
     private val onDragStateChanged: (Boolean) -> Unit,
@@ -172,6 +186,10 @@ internal class PreviewLoupeView(
         detailPane.invalidate()
     }
 
+    /**
+     * Sets the target JPEG quality (85/90/95/100) simulated ONLY in the magnified right pane when resting.
+     * Normal thumbnails stay raw uncompressed bitmaps for maximum preview speed.
+     */
     fun setJpegQuality(quality: Int) {
         val clamped = quality.coerceIn(75, 100)
         if (jpegQuality == clamped) return
@@ -257,6 +275,7 @@ internal class PreviewLoupeView(
         super.onDetachedFromWindow()
     }
 
+    /** Left pane: full page thumbnail with Mosaic-style black-and-halo draggable viewport box. */
     internal inner class OverviewPane(ctx: Context) : View(ctx) {
         private val density = ctx.resources.displayMetrics.density
         private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
@@ -419,6 +438,7 @@ internal class PreviewLoupeView(
         }
     }
 
+    /** Right pane: crisp live magnified crop matching the exact viewport box; supports direct pan dragging. */
     internal inner class DetailPane(ctx: Context) : View(ctx) {
         private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
         private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -493,6 +513,7 @@ internal class PreviewLoupeView(
             val src = vp.toBitmapRect(bmp.width, bmp.height)
             dstRect.set(paddingLeft.toFloat(), paddingTop.toFloat(), (width - paddingRight).toFloat(), (height - paddingBottom).toFloat())
             canvas.drawColor(Color.WHITE)
+            // Show actual JPEG quality compression only in the resting magnified view; during drag draw raw for speed.
             val patch = if (!dragging && jpegQuality < 100) jpegPreviewPatch(bmp, src, jpegQuality) else null
             if (patch != null) {
                 canvas.drawBitmap(patch, null, dstRect, imagePaint)
@@ -545,6 +566,7 @@ internal class PreviewLoupeView(
     }
 }
 
+/** Crisp drawn magnifying glass icon: '+' for zoom-in, '−' when [zoomOut] is true. */
 internal class LoupeIconView(ctx: Context) : View(ctx) {
     var zoomOut: Boolean = false
         set(value) {
@@ -575,6 +597,7 @@ internal class LoupeIconView(ctx: Context) : View(ctx) {
     }
 }
 
+/** Crisp drawn 4-corner fullscreen icon [ ⛶ ] for the preview toolbar. */
 internal class FullscreenIconView(ctx: Context) : View(ctx) {
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
@@ -591,12 +614,16 @@ internal class FullscreenIconView(ctx: Context) : View(ctx) {
         val b = height - pad
         val seg = minOf(r - l, b - t) * 0.30f
         if (seg <= 0f) return
+        // Top-left
         canvas.drawLine(l, t + seg, l, t, stroke)
         canvas.drawLine(l, t, l + seg, t, stroke)
+        // Top-right
         canvas.drawLine(r - seg, t, r, t, stroke)
         canvas.drawLine(r, t, r, t + seg, stroke)
+        // Bottom-left
         canvas.drawLine(l, b - seg, l, b, stroke)
         canvas.drawLine(l, b, l + seg, b, stroke)
+        // Bottom-right
         canvas.drawLine(r - seg, b, r, b, stroke)
         canvas.drawLine(r, b - seg, r, b, stroke)
     }

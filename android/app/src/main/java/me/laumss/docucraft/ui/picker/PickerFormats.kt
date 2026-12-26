@@ -2,6 +2,7 @@ package me.laumss.docucraft.ui.picker
 
 import me.laumss.docucraft.convert.Modes
 
+/** Conversion accepts exactly the inputs for which the session can resolve a mode. */
 object PickerFormats {
     const val MAX_DOCUMENTS = 5
     val fonts = setOf("ttf", "otf", "ttc", "otc")
@@ -34,6 +35,8 @@ object PickerFormats {
         return productOrder.filter(names::remove) + names.sorted()
     }
 
+    // Root aggregation skips archives until ZIP is selected. Folder browsing
+    // and the chip list still use the full set of supported extensions.
     internal fun scanTypes(types: Set<String>, root: Boolean, chips: Set<String>) =
         if (root && "zip" !in chips && "zip" in types) types - "zip" else types
 
@@ -45,6 +48,7 @@ object PickerFormats {
     fun hasImages(types: Set<String>, chips: Set<String>) = types.any { key(it) in chips }
 }
 
+/** One ordered collection across folders and filters. Only image selections use the image limit. */
 internal class PickerSelection(
     private val allowImageMulti: Boolean,
     private val allowDocMulti: Boolean,

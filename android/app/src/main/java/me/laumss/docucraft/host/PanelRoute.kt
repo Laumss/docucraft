@@ -4,6 +4,7 @@ enum class PanelHost { NOTE, DOCUMENT }
 
 enum class PanelWorkflow { PRINTING, CONVERSION, PAGE_GRID, SETTINGS }
 
+/** Resolve the user's entry before constructing either workflow's panel. */
 data class PanelRoute(val section: Int, val workflow: PanelWorkflow) {
     fun <T> createPanel(
         printing: () -> T,
@@ -19,9 +20,19 @@ data class PanelRoute(val section: Int, val workflow: PanelWorkflow) {
 
     companion object {
         const val PAGE_GRID_SECTION = 3
+        /** Settings button in the host's plugin manager. */
         const val SETTINGS_SECTION = 4
         const val DOCUMENT_PRINT_SECTION = 5
 
+        /**
+         * A cold surface may precede the button event, so a missing section
+         * means conversion. Each printing section only exists in one host:
+         * Note Print is registered for NOTE, Export is a DOCUMENT tab. A stale
+         * section from the other host falls back to conversion instead of
+         * mounting a print panel with no matching tab. Section 3 is the
+         * reader's page grid (PageGridPanel); it checks the file type itself,
+         * so a misdetected host still opens it.
+         */
         fun resolve(section: Int?, host: PanelHost): PanelRoute {
             val requested = section ?: 1
             return when {

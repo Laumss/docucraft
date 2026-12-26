@@ -10,20 +10,22 @@
 namespace docucraft {
 namespace {
 
-constexpr int kInkLevel = 200;
+constexpr int kInkLevel = 200;  // probe pixels darker than this count as ink
 
 enum RowState : uint8_t { kBlank = 0, kSplit = 1, kSpan = 2 };
 enum BandType : uint8_t { kBandSplit = 1, kBandSpan = 2, kBandTwo = 3, kBandFull = 4 };
 
 struct Run {
-    int y0 = 0, y1 = 0;
+    int y0 = 0, y1 = 0;        // body rows, half-open; first..last non-blank row
     uint8_t type = kBandSplit;
-    int rowsL = 0, rowsR = 0;
-    int fullL = 0, fullR = 0;
+    int rowsL = 0, rowsR = 0;  // split rows with ink on each side
+    int fullL = 0, fullR = 0;  // text lines spanning most of each column width
 };
 
 int clampi(int v, int lo, int hi) { return std::max(lo, std::min(v, hi)); }
 
+// Debug summary writer. The format attribute lets the compiler check each
+// literal at the call site; NDK builds use -Werror=format-security.
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 2, 3)))
 #endif
@@ -37,7 +39,7 @@ void say(std::string* debug, const char* fmt, ...) {
     *debug = buf;
 }
 
-}
+}  // namespace
 
 const char* columnRegionKindName(ColumnRegionKind kind) {
     switch (kind) {
@@ -62,6 +64,7 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
     if (bw < 40 || bh < 40) { say(debug, "single: body too small"); return out; }
     const float pt = std::max(0.25f, in.pxPerPt);
 
+    // Text lines clipped to body coordinates; oversized boxes are ignored.
     struct Box { int x0, y0, x1, y1; };
     std::vector<Box> lines;
     for (const auto& l : in.lines) {
@@ -71,6 +74,12 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
         lines.push_back(b);
     }
 
+    // Thresholds below are in "text units" u: one PDF point, or the median
+    // text line box height / 12 when type is larger than that (one point for
+    // 10pt type on a 12pt line box). Points alone fail on PDFs whose page
+    // units are enlarged, such as a DocuCraft output re-converted: a 1920pt
+    // page set in 60pt type would otherwise get a 4.5pt word bridge and turn
+    // every word gap into a candidate gutter.
     float u = pt;
     {
         std::vector<int> heights;
@@ -81,6 +90,8 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
             std::nth_element(heights.begin(), heights.begin() + heights.size() / 2, heights.end());
             lineBox = (float)heights[heights.size() / 2];
         } else {
+            // No usable text layer: runs of inked rows approximate a text
+            // line's ink height (about 10/12 of its line box).
             std::vector<int> runs;
             for (int y = 0, run = 0; y <= bh; ++y) {
                 bool ink = false;
@@ -100,6 +111,8 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
         u = std::min(std::max(pt, lineBox / 12.0f), 8.0f * pt);
     }
 
+    // 1. Ink coverage with short horizontal gaps bridged, so the words of one
+    //    line form a solid run while the column gutter stays open.
     const int bridge = std::max(2, (int)std::lround(4.5f * u));
     std::vector<uint8_t> cov((size_t)bw * bh, 0);
     for (int y = 0; y < bh; ++y) {
@@ -127,6 +140,8 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
     }
     if (inkRows < (int)(20 * u)) { say(debug, "single: little ink rows=%d", inkRows); return out; }
 
+    // 2. Content x-extent without narrow edge slivers (arXiv stamps, review
+    //    line numbers) that sit apart from the body.
     std::vector<std::pair<int, int>> xr;
     for (int x = 0; x < bw;) {
         while (x < bw && !colCount[x]) ++x;
@@ -144,6 +159,9 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
     if (xr.empty()) { say(debug, "single: empty"); return out; }
     const int cx0 = xr.front().first, cx1 = xr.back().second, cw = cx1 - cx0;
 
+    // 3. Gutter: the least covered x in the middle of the content. A gutter
+    //    from an earlier page is tried first; full-width figures and tables
+    //    in the upper half of a page can hide it from the free search.
     auto leastCovered = [&](int x0, int x1, int target, int* best) {
         int m = INT_MAX;
         *best = -1;
@@ -160,6 +178,8 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
         const int hx0 = clampi((int)std::floor(in.gutterHint.x0) - bx0, cx0, cx1);
         const int hx1 = clampi((int)std::ceil(in.gutterHint.x1) - bx0, cx0, cx1);
         if (hx1 > hx0 && hx0 - cx0 >= cw / 5 && cx1 - hx1 >= cw / 5) {
+            // A known gutter only needs enough clear rows for one real
+            // two-column band; band classification below still decides.
             const int hm = leastCovered(hx0, hx1, (hx0 + hx1) / 2, &best);
             const int clearNeeded = std::max((int)std::lround(24.0f * u), inkRows * 15 / 100);
             if (best >= 0 && inkRows - hm >= clearNeeded) {
@@ -174,6 +194,7 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
     const int tol = std::max(2, inkRows / 50);
     int ga = best, gb = best + 1;
     if (fromHint) {
+        // Keep the known gutter, minus edges that this page clearly inks.
         const int tolHint = std::max(tol, inkRows / 10);
         ga = lo; gb = hi;
         while (ga < gb && colCount[ga] > m + tolHint) ++ga;
@@ -189,6 +210,7 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
     }
     const int gmid = (ga + gb) / 2;
 
+    // 4. Row states. A row spans when ink (or a text line) crosses the gutter.
     std::vector<uint8_t> spanLine(bh, 0);
     for (const auto& b : lines)
         if (b.x0 < ga && b.x1 > gb)
@@ -202,6 +224,7 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
         else if (hasL[y] || hasR[y]) state[y] = kSplit;
     }
 
+    // 5. Runs of equal state; blank rows inside a run belong to it.
     std::vector<Run> runs;
     for (int y = 0; y < bh; ++y) {
         if (state[y] == kBlank) continue;
@@ -226,6 +249,8 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
         runs.swap(merged);
     };
 
+    // 6a. A sliver of spanning rows between split rows is noise (a stray
+    //     stroke touching the gutter), not a full-width element.
     const int spanMin = std::max(2, (int)std::lround(3.0f * u));
     for (size_t i = 0; i < runs.size(); ++i) {
         if (runs[i].type != kBandSpan || runs[i].y1 - runs[i].y0 >= spanMin) continue;
@@ -235,6 +260,11 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
     }
     merge();
 
+    // 6b. A split run is a two-column band when both sides carry real ink.
+    //     With a text layer, one side must also hold running text: at least
+    //     two lines filling most of the column width. Table cells, figure
+    //     legends, axis labels and subfigure captions are short, so wide
+    //     tables and side-by-side plots stay whole.
     const bool haveText = !lines.empty();
     const int minSide = std::max(4, (int)std::lround(18.0f * u));
     const int minTwo = std::max(8, (int)std::lround(24.0f * u));
@@ -257,6 +287,10 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
         twoBands += two;
     }
     merge();
+    // Real pages alternate full-width and two-column bands a few times at
+    // most. Many short bands mean the "gutter" is a coincidence (word gaps,
+    // table columns); splitting would scramble reading order and multiply
+    // per-region rendering work.
     constexpr size_t kMaxBands = 12;
     if (twoBands && runs.size() > kMaxBands) {
         say(debug, "single: fragmented bands=%d gutter=%d..%d", (int)runs.size(), ga + bx0, gb + bx0);
@@ -264,6 +298,8 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
     }
     if (!twoBands) { say(debug, "single: no two-column band gutter=%d..%d", ga + bx0, gb + bx0); return out; }
 
+    // 7. Padding around trimmed regions: half the usual blank gap between
+    //    lines of one column, so joined regions keep normal line spacing.
     std::vector<int> gaps;
     for (int y = 1, run = 0; y < bh; ++y) {
         if (!hasL[y]) { ++run; continue; }
@@ -287,6 +323,8 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
         }
         return *first >= 0;
     };
+    // Column cells reach a little into the gutter so ink that protrudes past
+    // the justified edge is kept; both columns share one scale.
     const int padX = std::max(1, (int)std::lround(2.0f * u));
     const int leftX1 = std::min(gmid, ga + padX), rightX0 = std::max(gmid, gb - padX);
     const float fitTwo = (float)std::max(leftX1 - cx0, cx1 - rightX0);
@@ -319,4 +357,4 @@ std::vector<ColumnRegion> detectColumnRegions(const ColumnDetectInput& in,
     return out;
 }
 
-}
+}  // namespace docucraft

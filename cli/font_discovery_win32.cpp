@@ -60,6 +60,7 @@ ComPtr<IDWriteFont> lookup(IDWriteFontCollection* fonts, const std::string& name
                                          DWRITE_FONT_STYLE_NORMAL, &font);
         if (font) return font;
     }
+    // Some font managers register only the full name or the PostScript name.
     const auto query = lower(name);
     for (UINT32 i = 0; i < fonts->GetFontFamilyCount(); ++i) {
         ComPtr<IDWriteFontFamily> family;
@@ -97,6 +98,7 @@ std::string directWrite(IDWriteFont* font, std::vector<uint8_t>* bytes) {
             return utf8(path);
         }
     }
+    // Read the complete stream, including shaping tables, for in-memory faces.
     if (!bytes) return {};
     ComPtr<IDWriteFontFileStream> stream;
     UINT64 length = 0;
@@ -195,6 +197,8 @@ std::vector<uint8_t> gdi(const std::string& family, bool list) {
     return data;
 }
 
+// Process-local files let previews and conversion share one options mapping.
+// They disappear at CLI exit and never shadow a subsequently installed face.
 std::string temporaryFont(const std::vector<uint8_t>& data) {
     static docucraft::StagingArea area;
     if (data.empty() || !area.create(fs::temp_directory_path())) return {};
@@ -204,7 +208,7 @@ std::string temporaryFont(const std::vector<uint8_t>& data) {
     out.close();
     return out ? path.u8string() : "";
 }
-}
+}  // namespace
 
 std::string fontFile(const std::string& family, bool allowMemory) {
     static auto fonts = collection();
@@ -246,4 +250,4 @@ int listFonts(const std::string& filter, bool useGdi) {
     }
     return 0;
 }
-}
+}  // namespace cli

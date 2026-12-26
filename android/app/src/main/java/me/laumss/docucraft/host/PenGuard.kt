@@ -11,6 +11,7 @@ import me.laumss.docucraft.BuildConfig
 import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.PluginIdentity
 
+/** Loominary's global drawPath gate, owned by the attached Hardcopy surface. */
 object PenGuard {
     private const val TAG = "HcPenGuard"
     private val APP_NAME = BuildConfig.APPLICATION_ID
@@ -27,6 +28,7 @@ object PenGuard {
     private var generation = 0
     private var active = false
     private var lastPenReassertAt = 0L
+    // Binder and gate state belong exclusively to the worker thread.
     private var binder: IBinder? = null
     private var gateClosed = false
 
@@ -42,6 +44,12 @@ object PenGuard {
         if (active) schedule(++generation, true)
     }
 
+    /**
+     * Stylus hover or down on the panel surface. Hosts rewrite the table on
+     * rotation, resume and pen hover, after the settle writes have ended, so
+     * close the gate again before the pen lands. One write that keeps the
+     * generation: pending settle writes of the last state change still run.
+     */
     fun onPenNear(hold: Boolean) {
         val now = SystemClock.uptimeMillis()
         val interval = if (hold) HOVER_HOLD_REASSERT_MS else PEN_REASSERT_MS
@@ -58,14 +66,25 @@ object PenGuard {
             active = false
             schedule(++generation, false)
         }
+        // This barrier runs after the writable transaction on the same worker.
+        // The host may rebuild its own areas only after this transaction ends.
         if (onReleased != null) worker.execute { onReleased() }
     }
 
+    /**
+     * Stop guarding without writing the writable table, so the global block
+     * stays. For panels opened over host UI that keeps needing the block after
+     * we close (settings over the plugin manager): 18888 would also clear
+     * PluginHost's own full-screen block. The host rewrites the table when its
+     * plugin window closes, on resume and on pen hover. Pending settle writes
+     * are dropped so they cannot override that rewrite.
+     */
     fun handOff(onReleased: (() -> Unit)? = null) = synchronized(lock) {
         if (active) {
             active = false
             val gen = ++generation
             worker.execute {
+                // The host's rewrite replaces our table: redo the full close sequence next time.
                 gateClosed = false
                 AppLog.i(TAG, "handoff generation=$gen keeps global disabled")
             }
@@ -74,6 +93,7 @@ object PenGuard {
     }
 
     private fun schedule(gen: Int, disabled: Boolean, settle: Boolean = disabled) {
+        // Scheduled delays leave the worker available for immediate release.
         val delays = if (settle) longArrayOf(0, 400, 900, 1700) else longArrayOf(0)
         for (delay in delays) {
             worker.schedule(work@{
@@ -120,6 +140,8 @@ object PenGuard {
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         try {
+            // Match Loominary: the drawPath compatibility service enforces this
+            // token even for INTERFACE_TRANSACTION, so use the protocol constant.
             data.writeInterfaceToken(INTERFACE_TOKEN)
             data.writeString(APP_NAME)
             data.writeInt(rects.size)

@@ -12,6 +12,11 @@ import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.Strings
 import me.laumss.docucraft.print.PrintSession
 
+/**
+ * Picker thumbnails: grayscale baseline JPEG files sized to the grid cell.
+ * Encoding goes through libdocucraft_jni (the same fast-DCT baseline encoder as
+ * the raster PDF pages); Bitmap.compress(JPEG) is the fallback.
+ */
 object ThumbnailCodec {
     private const val TAG = "ThumbnailCodec"
     const val JPEG_QUALITY = 85
@@ -29,6 +34,7 @@ object ThumbnailCodec {
     @JvmStatic
     private external fun nativeEncodeGrayJpeg(bitmap: Bitmap, quality: Int): ByteArray?
 
+    /** Thumbnail width for a view [viewWidth] px wide: next multiple of 64, 128..[max]. */
     fun widthFor(viewWidth: Int, max: Int = PrintSession.THUMBNAIL_TARGET_WIDTH): Int =
         ((viewWidth + 63) / 64 * 64).coerceIn(128, max.coerceAtLeast(128))
 
@@ -43,6 +49,7 @@ object ThumbnailCodec {
         return out.toByteArray()
     }
 
+    /** Encodes [bitmap] into [target] through a temp file, so readers never see half a file. */
     fun write(bitmap: Bitmap, target: File) {
         val bytes = encode(bitmap)
         synchronized(ThumbnailCodec::class.java) {
@@ -58,6 +65,11 @@ object ThumbnailCodec {
         }
     }
 
+    /**
+     * Decodes [source] (any format BitmapFactory reads) scaled to [width] px,
+     * composited on white (host PNGs of .mark layers are transparent), and
+     * writes it to [target] as JPEG.
+     */
     fun transcode(source: String, target: File, width: Int) {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(source, bounds)
@@ -82,16 +94,19 @@ object ThumbnailCodec {
         }
     }
 
+    /** Decodes a thumbnail for display in a view about [reqWidth] px wide. */
     fun decodeForView(path: String, reqWidth: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
         if (bounds.outWidth <= 0) return null
         return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
             inSampleSize = sampleFor(bounds.outWidth, reqWidth)
+            // Gray pages: RGB_565 halves the memory of ARGB_8888 with no visible loss.
             inPreferredConfig = Bitmap.Config.RGB_565
         })
     }
 
+    /** Largest power-of-two sample that keeps the decoded width >= [reqWidth]. */
     private fun sampleFor(sourceWidth: Int, reqWidth: Int): Int {
         var sample = 1
         while (sourceWidth / (sample * 2) >= reqWidth.coerceAtLeast(1)) sample *= 2

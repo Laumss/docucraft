@@ -16,6 +16,13 @@ import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.PluginIdentity
 import me.laumss.docucraft.common.Strings
 
+/**
+ * Kotlin-facing access to the SDK objects already loaded by PluginHost.
+ *
+ * Simple SDK calls enter HostCommonAPI with the current PluginAppAPI context.
+ * Element calls retain their native List<Element> representation through the
+ * renderer and use a priority queue to keep host trail-cache ownership clear.
+ */
 class SupernoteSdkBridge(
     internal val reactContext: ReactApplicationContext,
 ) {
@@ -43,6 +50,8 @@ class SupernoteSdkBridge(
     internal val renderExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread({ PluginIdentity.claim(); runnable.run() }, "DocuCraft-vector-render").apply { isDaemon = true }
     }
+    // PNG encoding of a rendered page runs here so renderExecutor is free for
+    // the next page while the previous one compresses.
     internal val compressExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread({ PluginIdentity.claim(); runnable.run() }, "DocuCraft-png-encode").apply { isDaemon = true }
     }
@@ -53,6 +62,7 @@ class SupernoteSdkBridge(
     @Volatile internal var closed = false
         private set
 
+    /** Generic host Ratta confirmation dialog (returns true when the confirm button is tapped). */
     fun showConfirmDialog(
         message: String,
         cancelLabel: String,
@@ -66,6 +76,7 @@ class SupernoteSdkBridge(
         ) { value, _ -> callback(value == true) }
     }
 
+    /** [confirmLabel] overrides the default file action label. */
     fun showOpenResultDialog(
         resultType: String,
         confirmLabel: String? = null,
@@ -83,6 +94,12 @@ class SupernoteSdkBridge(
         ) { value, error -> callback(value as? Boolean, error) }
     }
 
+    /**
+     * Opens the host's file manager at [path] through sn-plugin-lib's `RTNFileUtils.openFilePath`
+     * ("Open file path in file manager"; not in the public API reference). The SDK starts
+     * com.ratta.supernote.inbox/.explorer.FileManagerMainActivity with `only_open_file` = [path],
+     * `folder_path` = the host's current file and `source_type` = 2.
+     */
     fun openInFileManager(path: String, callback: (Boolean, String?) -> Unit) {
         invokePromise("RTNFileUtils", "openFilePath", listOf(path)) { value, error ->
             if (error != null) AppLog.w(TAG, "openFilePath($path): $error")
@@ -133,6 +150,7 @@ class SupernoteSdkBridge(
         ) { value, error -> callback(value == true, error) }
     }
 
+    /** Turns the reader's current document to [page0] (0-based): HostCommonAPI.jumpToPage. */
     fun jumpToPage(
         page0: Int,
         onSubmitted: () -> Unit,
@@ -161,6 +179,7 @@ class SupernoteSdkBridge(
         }
     }
 
+    /** Match Loominary's host compatibility: current hosts can expose a no-arg close. */
     fun closePluginView(onResult: (Boolean) -> Unit = {}) {
         val completed = AtomicBoolean(false)
         fun finish(success: Boolean) {
@@ -260,6 +279,7 @@ class SupernoteSdkBridge(
             return
         }
         try {
+            // Hold the page queue until host removal and local recycle complete.
             reactContext.runOnNativeModulesQueueThread {
                 try {
                     val pluginApp = pluginAppCache ?: getPluginApp()
@@ -309,6 +329,7 @@ class SupernoteSdkBridge(
                 postMain { callback(null, null) }
                 return@runNative
             }
+            // A host may respond synchronously then throw, or deliver a duplicate binder callback.
             val settled = AtomicBoolean(false)
             try {
                 val pluginApp = getPluginApp()
@@ -349,6 +370,7 @@ class SupernoteSdkBridge(
                                     if (response?.isSuccess != true) {
                                         fail(response?.message ?: Strings.t("host_callback_empty"))
                                     } else {
+                                        // readElementFromFile must stay on the Binder callback thread.
                                         val result = if (elements) ElementFileResponse.read(pluginApp, response.result)
                                             else response.result
                                         postMain { callback(result, null) }

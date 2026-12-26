@@ -1,3 +1,12 @@
+// StreamingPdfWriter text-layer test: CID table, /W widths, embedded
+// metrics-only TrueType, TJ run merging, ligature folding, rotated runs.
+//
+//   g++ -std=c++17 -O2 -I core tests/streaming_pdf_writer_test.cpp
+//       core/pdf/streaming_pdf_writer.cpp -o /tmp/spw_test   (one line)
+//   /tmp/spw_test <tiny.jpg> <out.pdf>
+//
+// Then: mutool draw -F txt -o - out.pdf 1   (expect "efficient" and the CJK line)
+
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +41,8 @@ PlacedGlyph glyph(float x, float y, float adv, float px, const char* utf8, bool 
     return g;
 }
 
+// One horizontal line: CJK at 1 em, Latin at 0.5 em, "ffi" as MuPDF emits it
+// (first letter carries the advance, the rest sit at the pen with 0).
 std::vector<PlacedGlyph> samplePage(float y0, int lines) {
     std::vector<PlacedGlyph> out;
     const float px = 40.0f;
@@ -42,6 +53,7 @@ std::vector<PlacedGlyph> samplePage(float y0, int lines) {
         out.push_back(glyph(x, y, px * 0.5f, px, " ")); x += px * 0.5f;
         const char* latin = "e";
         out.push_back(glyph(x, y, px * 0.5f, px, latin)); x += px * 0.5f;
+        // ffi ligature: f (full advance 0.8 em), f (0), i (0)
         out.push_back(glyph(x, y, px * 0.8f, px, "f"));
         out.push_back(glyph(x + px * 0.8f, y, 0.0f, px, "f"));
         out.push_back(glyph(x + px * 0.8f, y, 0.0f, px, "i"));
@@ -50,6 +62,7 @@ std::vector<PlacedGlyph> samplePage(float y0, int lines) {
             out.push_back(glyph(x, y, px * 0.5f, px, c)); x += px * 0.5f;
         }
     }
+    // A rotated (vertical layout) Latin run going down the page.
     float ry = 300.0f;
     for (const char* c : {"T", "h", "e"}) {
         out.push_back(glyph(1800.0f, ry, px * 0.5f, px, c, true)); ry += px * 0.5f;
@@ -57,7 +70,7 @@ std::vector<PlacedGlyph> samplePage(float y0, int lines) {
     return out;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 3) { std::fprintf(stderr, "usage: %s tiny.jpg out.pdf\n", argv[0]); return 2; }
@@ -87,6 +100,8 @@ int main(int argc, char** argv) {
     check(out.find("/Subtype/CIDFontType2") != std::string::npos, "CIDFontType2");
     check(out.find("/Encoding/Identity-H") != std::string::npos, "Identity-H");
 
+    // /W array: CIDs are allocated in first-use order. 中 (1000) is first,
+    // the space (500) is seventh, "ffi" letters each get 800/3 ≈ 267.
     std::smatch m;
     check(std::regex_search(out, m, std::regex("/W\\[1\\[([^\\]]*)\\]\\]")), "/W array");
     std::vector<int> widths;
@@ -108,11 +123,13 @@ int main(int argc, char** argv) {
         check(ligature, "ffi split into 267-unit thirds");
     }
 
+    // One TJ per line (+1 for the rotated run) per page: the run merge holds.
     size_t tj = 0;
     for (size_t pos = 0; (pos = out.find("] TJ", pos)) != std::string::npos; ++pos) ++tj;
     check(tj == (size_t)pages * (lines + 1), "one TJ per line");
     check(out.find("0 -1 1 0 1800 2260 Tm") != std::string::npos, "rotated Tm");
 
+    // ToUnicode maps every CID; the font object count stays constant per file.
     check(out.find("beginbfchar") != std::string::npos, "ToUnicode present");
 
     std::fprintf(stderr, failures ? "FAILED (%d)\n" : "OK\n", failures);

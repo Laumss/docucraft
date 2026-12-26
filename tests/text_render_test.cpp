@@ -66,9 +66,9 @@ void testBlockSpans() {
     opts.contrastBoost = 0;
     PageGlyphs page;
     page.rects = {
-        {1.5f, 1.5f, 20, 16, 200, 100, 2, 5},
-        {-3, 7, 12, 3, 180, 0, 0, 0},
-        {24, 2, 3, 16, 200, 80, 2, 0},
+        {1.5f, 1.5f, 20, 16, 200, 100, 2, 5},  // rounded, fractional edges
+        {-3, 7, 12, 3, 180, 0, 0, 0},          // clipped and overlapping
+        {24, 2, 3, 16, 200, 80, 2, 0},        // border consumes the fill
     };
     Bitmap8 out;
     expect(PageRaster(opts, {}, nullptr).render(page, &out), "render rectangles");
@@ -81,7 +81,7 @@ void testBlockSpans() {
     expect(pixel(25, 8) == 80 && pixel(27, 8) == 255, "narrow border");
 }
 
-}
+}  // namespace
 
 int main() {
     testGrayPacking();

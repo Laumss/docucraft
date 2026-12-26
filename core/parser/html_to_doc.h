@@ -10,6 +10,7 @@ namespace docucraft {
 class CssSheet;
 struct EpubFootnoteStats;
 
+// Each container resolves image and stylesheet URLs relative to this chapter.
 struct HtmlToDocContext {
     std::string path;
     int spineIndex = -1;
@@ -20,7 +21,7 @@ struct HtmlToDocContext {
     std::function<bool(const std::string&, std::string*)> readCss;
     std::function<void(const std::string&, const std::string&)> registerFonts;
     bool useBodyPageMargins = true;
-    bool deferImages = false;
+    bool deferImages = false;  // readImage records the reference without filling the buffer.
 };
 
 void appendHtmlToDocument(const std::string& xhtml, const HtmlToDocContext& ctx, Document* doc);
@@ -30,4 +31,4 @@ std::string trim(const std::string& s);
 bool nameEq(const pugi::xml_node& node, const char* name);
 std::string collapseWhitespaceText(const std::string& text);
 }
-}
+}  // namespace docucraft

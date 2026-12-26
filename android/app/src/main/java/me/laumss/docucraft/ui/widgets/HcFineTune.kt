@@ -10,6 +10,7 @@ import android.widget.TextView
 import me.laumss.docucraft.common.Strings
 import me.laumss.docucraft.host.HcScale
 
+/** Place the fine-tuning controls on a separate panel page. */
 internal class FineTuneSection(
     ctx: Context, expanded: Boolean, modified: Int,
     onToggle: (Boolean) -> Unit, onReset: () -> Unit,

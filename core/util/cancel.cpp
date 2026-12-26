@@ -25,6 +25,7 @@ void CancelRegistry::release(const Token& token) {
 }
 
 void CancelRegistry::cancel(const char* id) {
+    // A request just before the top-level call starts must also take effect.
     if (auto token = acquire(id)) token->cancelled = true;
 }
 
@@ -54,4 +55,4 @@ CancelRegistry::Token CancelScope::current() { return active; }
 bool currentJobCancelled() { return active && active->cancelled; }
 bool jobCancelled(const char* id) { return CancelRegistry::instance().cancelled(id); }
 
-}
+}  // namespace docucraft

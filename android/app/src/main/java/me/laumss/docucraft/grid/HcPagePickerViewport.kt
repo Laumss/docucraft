@@ -9,6 +9,28 @@ import kotlin.math.hypot
 import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.host.HcScale
 
+/**
+ * Intercepts horizontal finger drags so page swipes cancel thumbnail clicks. With [penSwipe],
+ * a single stylus drags and swipes the same way (thumbnail taps with the pen still click).
+ * [onDragStart] fires once per gesture as soon as the drag is recognised, with the
+ * direction the swipe would turn (+1 next, -1 previous), so a caller can start
+ * preparing that screen before the finger lifts.
+ *
+ * With [onPinch], a second finger turns the gesture into a two-finger gesture (thumbnail
+ * clicks are cancelled). It starts on ACTION_POINTER_DOWN or on the first event that
+ * carries two pointers, whichever comes first, so it still works if the second finger
+ * only shows up in a MOVE. Any pointer that is not a stylus or eraser counts as a finger;
+ * fingers are followed by pointer id and the first two are the pinch pair (a third
+ * contact, such as a palm, never pinches). The pinch fires once per gesture when both
+ * fingers of the pair have moved at least [pinchFingerMove] in roughly opposite
+ * directions and their spread has grown or shrunk far enough: +1 spread (zoom in), -1
+ * pinched (zoom out), with the point between the fingers when the two-finger gesture
+ * began (viewport coordinates). A gesture that never pinched is still a swipe, read from
+ * the finger that moved furthest sideways when the last finger lifts: one finger swiping
+ * next to a resting one, or two fingers swiping together, turns the screen. The same
+ * thresholds as the document app's DoubleFingerGestureDetector (each finger more than
+ * 50 px, opposite directions) keep a swipe with another contact from reading as a pinch.
+ */
 class HcPagePickerViewport(
     ctx: Context,
     private val onDragStart: ((Int) -> Unit)? = null,
@@ -20,6 +42,7 @@ class HcPagePickerViewport(
         const val TAG = "HcPagePicker"
         const val PINCH_SPREAD_RATIO = 1.25f
         const val PINCH_CLOSE_RATIO = 0.8f
+        // cos of the angle between the two fingers' paths: -0.5 = at least 120 degrees apart.
         const val PINCH_OPPOSED_COS = -0.5f
         const val MAX_TRACKED = 16
     }
@@ -27,16 +50,20 @@ class HcPagePickerViewport(
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
     private val turnDistance = HcScale.dp(ctx, 48).toFloat().coerceAtLeast(slop * 2)
     private val pinchDistance = HcScale.dp(ctx, 32).toFloat().coerceAtLeast(slop * 2)
+    // How far each finger of the pinch pair has to travel.
     private val pinchFingerMove = HcScale.dp(ctx, 20).toFloat().coerceAtLeast(slop)
     private var downX = 0f
     private var downY = 0f
     private var eligible = false
     private var dragging = false
+    // Fingers of the current gesture by pointer id (pens skipped), only with [onPinch]:
+    // where each went down and where it is now; a lifted finger keeps its last position.
     private val startX = FloatArray(MAX_TRACKED)
     private val startY = FloatArray(MAX_TRACKED)
     private val lastX = FloatArray(MAX_TRACKED)
     private val lastY = FloatArray(MAX_TRACKED)
     private val tracked = BooleanArray(MAX_TRACKED)
+    // Two-finger state lasts until the last finger lifts; one pinch step per gesture.
     private var twoFingers = false
     private var pinchFired = false
     private var pairA = -1
@@ -50,6 +77,7 @@ class HcPagePickerViewport(
     private var pinchMax = 1f
     private var pinchX = 0f
     private var pinchY = 0f
+    // Diagnostics (pinch views only): most pointers seen in this gesture, logged when it ends.
     private var maxPointers = 0
     private var pinchSkipLogged = false
 
@@ -120,9 +148,11 @@ class HcPagePickerViewport(
         return true
     }
 
+    /** Records where every finger went down and where it is now (pinch views only). */
     private fun trackFingers(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> tracked.fill(false)
+            // A new finger may reuse the id of one that already lifted.
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val id = event.getPointerId(event.actionIndex)
                 if (id in tracked.indices) tracked[id] = false
@@ -141,6 +171,7 @@ class HcPagePickerViewport(
         }
     }
 
+    /** Two fingers down: start a two-finger gesture when [onPinch] is set. A drag already under way stays one. */
     private fun beginTwoFingers(event: MotionEvent, via: String): Boolean {
         if (onPinch == null || twoFingers || event.pointerCount < 2) return false
         val fingers = (0 until event.pointerCount)
@@ -174,6 +205,7 @@ class HcPagePickerViewport(
         return true
     }
 
+    /** True while the gesture is a two-finger gesture, so the single-finger swipe does not read it. */
     private fun handleTwoFingers(event: MotionEvent): Boolean {
         if (onPinch == null) return false
         when (event.actionMasked) {
@@ -230,6 +262,11 @@ class HcPagePickerViewport(
         if (swipe != 0) onSwipe(swipe)
     }
 
+    /**
+     * The swipe of the finger that moved furthest sideways since it went down: +1 next,
+     * -1 previous, 0 none (shorter than [minDx], not mostly horizontal, or fingers that
+     * travelled sideways went opposite ways).
+     */
     private fun swipeDirection(minDx: Float): Int {
         var bestDx = 0f
         var bestDy = 0f

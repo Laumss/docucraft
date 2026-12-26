@@ -58,16 +58,21 @@ struct GlyphMeta {
     PlacedGlyph g;
     int image = -1;
     float imageHeight = 0.f;
-    bool isWhitespace = false;
-    bool breakAfter   = false;
+    bool isWhitespace = false;   // glyph represents a space-like cluster
+    bool breakAfter   = false;   // line may break after this glyph
+    // Drawing offset from the pen position: HarfBuzz x_offset (mark
+    // positioning) plus the left trim of a compressed opening bracket.
     float xShift = 0.0f;
 };
 
+// Characters after which a line may break besides spaces: CJK text and
+// CJK-style punctuation (dashes, curly quotes, ellipsis), and ASCII '-' '/'
+// inside long words and URLs.
 bool allowsBreakAfter(uint32_t cp) {
     if (isCjk(cp)) return true;
     if (textjoin::isWideScript(cp)) return true;
-    if (cp >= 0x2010 && cp <= 0x2027) return true;
-    if (cp == 0x200B) return true;
+    if (cp >= 0x2010 && cp <= 0x2027) return true;   // ‐ – — ‘ ’ “ ” … ·
+    if (cp == 0x200B) return true;                   // zero-width space
     if (cp == '-' || cp == '/') return true;
     return false;
 }
@@ -83,11 +88,16 @@ uint32_t glyphCodepoint(const GlyphMeta& gm) {
 bool canBreakBetween(const GlyphMeta& left, const GlyphMeta& right) {
     const uint32_t l = glyphCodepoint(left);
     const uint32_t r = glyphCodepoint(right);
+    // A break before a CJK character is allowed after any glyph
+    // ("GitHub上" may break after "GitHub").
     bool allow = left.breakAfter || (isCjk(r) && !right.isWhitespace);
+    // '-' and '/' only break inside words: "a-b", "x/y", not "- item".
     if ((l == '-' || l == '/') && !left.isWhitespace) {
         allow = right.g.sourceUtf8.size() == 1 && std::isalnum((unsigned char)right.g.sourceUtf8[0]);
     }
-    if (l == 0x00A0 || r == 0x00A0) allow = false;
+    if (l == 0x00A0 || r == 0x00A0) allow = false;   // no-break space
+    // A curly quote glued to a Latin letter or digit is an apostrophe or a
+    // quote inside a word ("doesn’t", "’90s"): no break after it.
     if ((l == 0x2018 || l == 0x2019 || l == 0x201C || l == 0x201D)
             && !right.isWhitespace && right.g.sourceUtf8.size() == 1
             && std::isalnum((unsigned char)right.g.sourceUtf8[0])) {
@@ -100,7 +110,7 @@ void shapeSingle(const std::string& text, FontFace* face, FontSlot slot,
                  double px, std::vector<GlyphMeta>& out) {
     if (!face || !face->isOpen() || text.empty()) return;
 
-    HbGuard hbGuard;
+    HbGuard hbGuard;  // fz_hb_lock for MuPDF's bundled HarfBuzz (no-op otherwise)
     hb_buffer_t* buf = hb_buffer_create();
     hb_buffer_add_utf8(buf, text.c_str(), (int)text.size(), 0, (int)text.size());
     hb_buffer_set_direction(buf, HB_DIRECTION_LTR);
@@ -130,6 +140,8 @@ void shapeSingle(const std::string& text, FontFace* face, FontSlot slot,
         }
 
         uint32_t cp = utf8At(text, byteStart);
+        // NBSP keeps its width at a line edge and never breaks; U+3000 is
+        // CJK and already breaks after itself.
         gm.isWhitespace = (cp == ' ' || cp == '\t' || cp == 0x00A0);
         gm.breakAfter   = isBreakableSpace(cp) || allowsBreakAfter(cp);
 
@@ -138,6 +150,7 @@ void shapeSingle(const std::string& text, FontFace* face, FontSlot slot,
     hb_buffer_destroy(buf);
 }
 
+// UTF-8 byte length of codepoint starting at s[off]
 int utf8CharLen(const std::string& s, int off) {
     if (off >= (int)s.size()) return 0;
     uint8_t b = (uint8_t)s[off];
@@ -169,6 +182,9 @@ void shapeRunInto(const std::string& text, FontSlot preferredSlot,
         candidates[candidateCount++] = Candidate{face, slot};
     };
 
+    // Preserve the font selected by EPUB semantics/embedded @font-face first,
+    // then use the global missing-glyph chain requested by the UI:
+    // main serif → sans/heiti → kai → platform system fallback.
     add(preferredSlot);
     add(FontSlot::Regular);
     add(FontSlot::Sans);
@@ -179,6 +195,8 @@ void shapeRunInto(const std::string& text, FontSlot preferredSlot,
     auto candidateFor = [&](uint32_t cp) {
         for (int i = 0; i < candidateCount; ++i)
             if (fontHasGlyph(candidates[i].face, cp)) return i;
+        // No face has the glyph. Shape with the requested face so FreeType
+        // emits its .notdef glyph rather than silently dropping the character.
         return 0;
     };
 
@@ -263,6 +281,8 @@ FontSlot slotForRun(const Block& b, const InlineRun& r, const FontSet& fonts) {
     }
 }
 
+// Full-width CJK punctuation that may be compressed to half width when two
+// meet ("。」", "，“"), or at a justified line end.
 bool isCjkPunct(uint32_t cp) {
     return (cp >= 0x3001 && cp <= 0x3002) || (cp >= 0x3008 && cp <= 0x3011)
         || (cp >= 0x3014 && cp <= 0x301B)
@@ -272,6 +292,8 @@ bool isCjkPunct(uint32_t cp) {
         || cp == 0x2018 || cp == 0x2019 || cp == 0x201C || cp == 0x201D;
 }
 
+// Gaps that justification may widen: a space, or any boundary touching a
+// CJK character. Gaps inside Latin words never stretch.
 bool isStretchableGap(const GlyphMeta& a, const GlyphMeta& b) {
     if (a.isWhitespace) return glyphCodepoint(a) != 0x00A0;
     if (b.isWhitespace) return false;
@@ -281,7 +303,7 @@ bool isStretchableGap(const GlyphMeta& a, const GlyphMeta& b) {
 
 enum class LineAlign { Start, Center, End };
 
-}
+}  // namespace
 
 MathBox shapeMathText(const std::string& tex, const FontSet& fonts, float px, InlineKind style) {
     MathBox box;
@@ -314,9 +336,9 @@ struct HorizontalLayout::Impl {
     struct QueuedLine {
         std::vector<GlyphMeta> glyphs;
         float xStart = 0.0f;
-        float avail = 0.0f;
-        bool justify = false;
-        bool blank = false;
+        float avail = 0.0f;       // line box width available from xStart
+        bool justify = false;     // stretch to `avail` (a wrapped, non-final line)
+        bool blank = false;       // an empty line from consecutive <br>
     };
 
     Options       opts;
@@ -330,17 +352,24 @@ struct HorizontalLayout::Impl {
     PageGlyphs    currentPage;
     float         penY;
     int           pageIdx0;
+    // Line-height multiplier for the block currently being laid out
+    // (CSS per-block override or the global Options value).
     double        curLineHeightMul;
     bool          codeBlockActive;
     int           codeBoxRectIndex;
     LineAlign     curAlign = LineAlign::Start;
     bool          curJustify = false;
+    // Set by run(): the block after the current one holds text, so a heading
+    // must keep room for its first lines on the same page.
     bool          nextBlockIsText = false;
+    // Ink side of full-width punctuation, per (slot, glyph, size).
     std::map<uint64_t, int8_t> punctInkCache;
 
+    // Bilingual column (layoutPair): text blocks are wrapped and placed in
+    // [colX, colX + colW]. colW <= 0 = the full content width.
     float         colX = 0.0f;
     float         colW = 0.0f;
-    float         colHang = 0.0f;
+    float         colHang = 0.0f;   // room for hanging punctuation on the right
     int8_t        colIndex = -1;
     bool          skipHeadingAnchor = false;
     float contentLeft() const { return colW > 0.0f ? colX : (float)opts.marginLeft; }
@@ -357,6 +386,8 @@ struct HorizontalLayout::Impl {
     }
     void clearColumn() { setColumn(-1, 0.0f, 0.0f, 0.0f); }
 
+    // Shaded note box (Block::boxId): one gray rect per page the box spans,
+    // content inset by the padding on both sides.
     uint32_t      boxId = 0;
     uint8_t       boxGray = 0;
     float         boxTop = 0.0f;
@@ -365,6 +396,9 @@ struct HorizontalLayout::Impl {
     float boxPadX() const { return (float)(opts.fontSize * 0.8); }
     float boxPadY() const { return (float)(opts.fontSize * 0.5); }
 
+    // Fill the box part on the current page, if anything was placed in it.
+    // Inserted before the box's own rects (cells, code bands) so those stay
+    // on top of the gray.
     void flushBoxRect(float bottom) {
         if (currentPage.glyphs.size() == boxGlyphsAt
             && currentPage.images.size() == boxImagesAt
@@ -398,6 +432,8 @@ struct HorizontalLayout::Impl {
         opts.marginRight += pad;
         geo.marginLeft += pad;
         geo.marginRight += pad;
+        // Lines stop one padding above the content bottom, so the gray never
+        // crosses it (in the note preset that bottom is the divider).
         boxSavedBottom = geo.marginBottom;
         geo.marginBottom += (int)std::lround(boxPadY());
     }
@@ -418,12 +454,18 @@ struct HorizontalLayout::Impl {
         : opts(o), geo(geometryFromOptions(o)), fonts(fs), log(l),
           penY((float)o.marginTop), pageIdx0(0), curLineHeightMul(o.lineHeightMul),
           codeBlockActive(false), codeBoxRectIndex(-1) {
+        // Keep body content clear of the fixed footer band while retaining the
+        // user's text margin as an independent minimum.
         geo.marginBottom = footerContentBottomInsetPx(o);
         currentPage.pageNumber = 1;
     }
 
     FontFace* faceFor(FontSlot s) { return fonts.faceFor(s); }
 
+    // Face whose vertical metrics size a line holding glyphs of slot `s`.
+    // Missing-glyph fallbacks (Sans/Kai/Fallback) and Bold use the main
+    // font's metrics: one rare character from a fallback font with a taller
+    // ascender must not push its line's baseline down and break the grid.
     FontFace* metricFace(FontSlot s) {
         if (s == FontSlot::Fallback || s == FontSlot::Sans || s == FontSlot::Kai
             || s == FontSlot::Bold) {
@@ -449,6 +491,9 @@ struct HorizontalLayout::Impl {
         }
         return d;
     }
+    // CSS line-height semantics, the same rule MuPDF's EPUB engine uses:
+    // line box = largest font size on the line x multiplier, never tighter
+    // than kMinEmLeading ems.
     static constexpr double kMinEmLeading = 1.05;
     double maxLineHeight(const std::vector<GlyphMeta>& line) {
         double h = 0;
@@ -458,11 +503,15 @@ struct HorizontalLayout::Impl {
     double bodyLineHeight(double mul) {
         return opts.fontSize * std::max(kMinEmLeading, mul);
     }
+    // Distance from the line box top to the baseline: the glyph
+    // ascent+descent is centred inside the line box (CSS half-leading).
     double baselineOffset(const std::vector<GlyphMeta>& line, double lineH,
                           double asc) {
         return asc + (lineH - (asc + maxDescent(line))) * 0.5;
     }
 
+    // -1 ink in the left half (。，、」』）), 1 right half (「『（),
+    // 0 centred or not full-width.
     int punctInk(const GlyphMeta& gm) {
         const uint32_t cp = glyphCodepoint(gm);
         if (!isCjkPunct(cp) || gm.g.advance < gm.g.fontPx * 0.8f) return 0;
@@ -483,6 +532,9 @@ struct HorizontalLayout::Impl {
         return ink;
     }
 
+    // Adjacent full-width punctuation shares one em ("。」" is 1.5em, not 2):
+    // trim the empty half of the first mark when its ink sits left, else the
+    // empty half of the second when its ink sits right.
     void compressPunctuation(std::vector<GlyphMeta>& all) {
         for (size_t i = 0; i + 1 < all.size(); ++i) {
             const uint32_t a = glyphCodepoint(all[i]);
@@ -522,12 +574,18 @@ struct HorizontalLayout::Impl {
         penY = (float)opts.marginTop;
         codeBoxRectIndex = -1;
         if (boxId != 0) {
+            // The box continues: it reopens at the content top with its
+            // padding inside.
             boxTop = penY;
             penY += boxPadY();
             boxRectAt = boxGlyphsAt = boxImagesAt = 0;
         }
     }
 
+    // Place glyphs in `line` onto the current page starting at xStart.
+    // line[].g.x is overwritten with the page-relative x. A justified line is
+    // stretched to `avail` (after trimming a final half-empty punctuation
+    // mark); otherwise `curAlign` positions it within `avail`.
     void emitLine(std::vector<GlyphMeta>& line, float xStart, float avail = 0.0f,
                   bool justify = false) {
         if (line.empty()) return;
@@ -538,6 +596,7 @@ struct HorizontalLayout::Impl {
         float natural = 0.0f;
         for (const auto& gm : line) natural += gm.g.advance;
         if (avail > 0.0f && justify && natural < avail) {
+            // Line-end compression: "……说。" ends flush with the margin ink.
             GlyphMeta& last = line.back();
             if (punctInk(last) < 0) {
                 natural -= last.g.advance * 0.5f;
@@ -548,6 +607,8 @@ struct HorizontalLayout::Impl {
             for (size_t k = 0; k + 1 < line.size(); ++k)
                 if (isStretchableGap(line[k], line[k + 1])) ++opportunities;
             const float fontPx = line.front().g.fontPx;
+            // Very loose lines (a long word pushed down, few gaps) stay
+            // ragged rather than opening rivers of space.
             if (opportunities > 0 && extra / opportunities <= fontPx * 0.9f) {
                 const float each = extra / opportunities;
                 for (size_t k = 0; k + 1 < line.size(); ++k)
@@ -573,6 +634,7 @@ struct HorizontalLayout::Impl {
                 bg.y = penY - verticalPad;
                 bg.w = (float)geo.width - outerLeft - outerRight;
                 bg.h = (float)lineH + verticalPad * 2.0f;
+                // After gamma 2 these land near 14/15 fill and 8/15 border.
                 bg.fillGray = 247;
                 bg.borderGray = 187;
                 bg.borderWidth = 3;
@@ -590,6 +652,8 @@ struct HorizontalLayout::Impl {
             auto& gm = line[k];
             gm.g.x = x + gm.xShift;
             gm.g.y = baseline + gm.g.y;
+            // The text layer box covers the stretched gap too, so selection
+            // has no holes.
             if (gm.image >= 0) {
                 currentPage.images.push_back({gm.image, x, baseline - gm.imageHeight * .82f,
                                               gm.g.advance, gm.imageHeight});
@@ -602,6 +666,7 @@ struct HorizontalLayout::Impl {
             gm.g.x = x - gm.g.advance;
         }
 
+        // Split into sub-spans by FontSlot so each span uses one font
         size_t i = 0;
         while (i < line.size()) {
             if (line[i].image >= 0) { ++i; continue; }
@@ -655,6 +720,10 @@ struct HorizontalLayout::Impl {
         line.clear();
     }
 
+    // Measure a complete text block before placing it. Wrapped Markdown lines
+    // remain independently pageable: a three-line-or-longer block may use the
+    // final slot on the current page and carry at least two continuation lines
+    // to the next page. A two-line block still moves together.
     float queuedHeight(const QueuedLine& q) {
         return q.blank ? (float)bodyLineHeight(curLineHeightMul)
                        : (float)maxLineHeight(q.glyphs);
@@ -671,6 +740,8 @@ struct HorizontalLayout::Impl {
                 || !currentPage.rects.empty() || !currentPage.hRules.empty();
         };
 
+        // Keep-with-next (headings): the whole block plus `keepBelow` of the
+        // following text must fit, else start on a fresh page.
         if (keepBelow > 0.0f && pageHasContent()) {
             float total = 0.0f;
             for (const auto& q : lines) total += queuedHeight(q);
@@ -680,6 +751,7 @@ struct HorizontalLayout::Impl {
         }
 
         while (first < lines.size()) {
+            // Blank lines at the top of a page are dropped, like a reader.
             if (lines[first].blank && !pageHasContent()) {
                 ++first;
                 continue;
@@ -694,6 +766,8 @@ struct HorizontalLayout::Impl {
             }
 
             if (fit == 0) {
+                // A line taller than the whole page (huge heading on a short
+                // landscape page) is placed anyway instead of looping forever.
                 if (!pageHasContent()) fit = 1;
                 else {
                     newPage();
@@ -729,12 +803,14 @@ struct HorizontalLayout::Impl {
 
     bool layoutTable(const Block& b) {
         if (b.rows.empty()) return true;
+        // Grid placement as in HTML: each cell takes the first free slot of
+        // its row; colspan and rowspan cover the slots right of and below it.
         struct Placed {
             const TableCell* cell = nullptr;
             int r = 0, c = 0, cs = 1, rs = 1;
             std::vector<GlyphMeta> glyphs;
             float naturalWidth = 0;
-            float longest = 0;
+            float longest = 0;   // widest unbreakable stretch
         };
         const int numRows = (int)b.rows.size();
         std::vector<Placed> placed;
@@ -764,6 +840,8 @@ struct HorizontalLayout::Impl {
         if (numCols == 0) return true;
         for (auto& row : occ) row.resize(numCols, -1);
 
+        // Identical cell graphs can share one row-height and pagination
+        // calculation. The right half mirrors slot positions, including spans.
         const float contentW = (float)geo.contentWidth();
         const bool translated = opts.bilingual && !b.rowsDst.empty();
         const float gutter = (float)opts.fontSize * 1.2f;
@@ -817,6 +895,8 @@ struct HorizontalLayout::Impl {
             const double px = header ? opts.fontSize * 1.05 : opts.fontSize;
             for (const auto& r : cell.runs) {
                 if (r.kind == InlineKind::LineBreak) {
+                    // <br> / paragraph boundary inside a cell: a zero-width
+                    // marker the cell wrapper turns into a line break.
                     GlyphMeta gm{};
                     gm.g.advance = 0.0f;
                     gm.g.fontSlot = FontSlot::Regular;
@@ -864,6 +944,13 @@ struct HorizontalLayout::Impl {
             }
         }
 
+        // Browser-style auto layout: a column needs at least its widest word
+        // (minimum) and would like its unwrapped text (natural). Columns
+        // that fit by minimum share the page; the space beyond the minimums
+        // goes to each column in proportion to natural - minimum, so long
+        // cells wrap and short Yes/No columns stay narrow. Single-column
+        // cells set the columns; a spanning cell that does not fit its
+        // columns widens them in proportion.
         std::vector<float> naturalColW(numCols, 0.0f);
         std::vector<float> minWordColW(numCols, 0.0f);
         for (const auto& p : placed) {
@@ -895,9 +982,16 @@ struct HorizontalLayout::Impl {
             for (int k = p.c; k < c1; ++k) naturalColW[k] = std::max(naturalColW[k], minColWs[k]);
         }
         if (paired) {
+            // Use the same widths in each language. The gutter is not a
+            // cell and must stay empty even in a header or a merged row.
             std::fill(naturalColW.begin(), naturalColW.end(), halfColumn);
             std::fill(minColWs.begin(), minColWs.end(), halfColumn);
         }
+        // Like the relay MarkdownView, a table whose minimum widths still do
+        // not fit is split into consecutive column groups stacked vertically,
+        // which keeps text readable instead of shrinking 10+ columns into
+        // collisions. Groups end where no spanning cell is cut if possible;
+        // a cell that is cut appears in each group it reaches.
         std::vector<char> cutOk(numCols + 1, 1);
         for (const auto& p : placed)
             for (int k = p.c + 1; k < p.c + p.cs && k < numCols; ++k) cutOk[k] = 0;
@@ -924,6 +1018,7 @@ struct HorizontalLayout::Impl {
             for (int k = start; k < numCols; ++k) g.push_back(k);
             groups.push_back(std::move(g));
         }
+        // Even out the groups so the last one is not a lone column.
         while (groups.size() >= 2) {
             auto& prev = groups[groups.size() - 2];
             auto& last = groups.back();
@@ -973,8 +1068,12 @@ struct HorizontalLayout::Impl {
                     lastBreak = (int)line.size() - 2;
                 }
                 if (width > maxW && line.size() > 1 && lastBreak >= 0) {
+                    // Tables enforce the same kinsoku boundaries but do not
+                    // optically hang into the neighbouring cell; move the
+                    // preceding character together with closing punctuation.
                     flushAt(lastBreak);
                 } else if (width > maxW && line.size() > 1) {
+                    // Unbreakable token wider than the cell: split it.
                     flushAt((int)line.size() - 2);
                 }
             }
@@ -983,6 +1082,8 @@ struct HorizontalLayout::Impl {
             return lines;
         };
 
+        // Header rows: the first row when it is a header, with the rows its
+        // cells span. They repeat when the table continues on a new page.
         int headerRows = 0;
         if (!b.rows[0].cells.empty() && b.rows[0].cells[0].isHeader) {
             headerRows = 1;
@@ -1002,6 +1103,9 @@ struct HorizontalLayout::Impl {
             std::vector<float> widths;
             float sumNatural = 0, sumMin = 0;
             for (int ci : cols) { sumNatural += naturalColW[ci]; sumMin += minColWs[ci]; }
+            // Short columns (Yes/No, prices, short headers) keep their
+            // natural width when the long ones can still reach their
+            // minimum; the long text columns absorb the wrapping.
             const float shortColW = (float)(opts.fontSize * 8.0);
             float shortNat = 0, longMin = 0, longNat = 0;
             for (int ci : cols) {
@@ -1032,6 +1136,7 @@ struct HorizontalLayout::Impl {
                 return colX[c - g0] + (paired && c >= splitAt ? gutter : 0.f);
             };
 
+            // Cells of this group, wrapped to the columns they cover here.
             std::vector<CellLines> lines(placed.size());
             std::vector<double> cellH(placed.size(), 0.0);
             std::vector<std::vector<int>> startsAt(numRows);
@@ -1044,6 +1149,8 @@ struct HorizontalLayout::Impl {
                 const int a = std::max(p.c, g0), z = std::min(p.c + p.cs, g1);
                 if (a >= z) continue;
                 const float w = colX[z - g0] - colX[a - g0];
+                // Subtracting two absolute column edges and the padding can
+                // undershoot the measured natural width by a fraction of a pixel.
                 const float inner = std::max(1.0f, w - padX * 2.0f);
                 lines[pi] = wrapCell(p.glyphs, inner + .001f);
                 double h = padY * 2.0f;
@@ -1052,14 +1159,18 @@ struct HorizontalLayout::Impl {
                     oneLine = std::max(oneLine, lineH + 2 * padY);
                     h += lineH;
                 }
+                // If a fresh page cannot hold even one line with its
+                // padding, retrying that row cannot make progress.
                 if (oneLine > pageH) return false;
                 cellH[pi] = h;
                 startsAt[p.r].push_back((int)pi);
                 if (p.rs == 1) rowH[p.r] = std::max(rowH[p.r], (float)h);
             }
+            // Slots no cell reaches (short rows) are drawn empty.
             for (int r = 0; r < numRows; ++r)
                 for (int ci = g0; ci < g1; ++ci)
                     if (occ[r][ci] < 0) rowH[r] = std::max(rowH[r], emptyH);
+            // A row-spanning cell taller than its rows stretches the last.
             std::vector<size_t> spanning;
             for (size_t pi = 0; pi < placed.size(); ++pi)
                 if (placed[pi].rs > 1 && cellH[pi] > 0) spanning.push_back(pi);
@@ -1074,6 +1185,9 @@ struct HorizontalLayout::Impl {
                 if (cellH[pi] > sum) rowH[p.r + p.rs - 1] += cellH[pi] - sum;
             }
 
+            // Each page owns one rectangle per visible cell, including
+            // cells whose rowspan started on an earlier page. Only split
+            // groups advance the line cursor. Repeated headers start at zero.
             const float bottom = (float)(geo.height - geo.marginBottom);
             std::vector<size_t> nextLine(placed.size(), 0);
             auto drawRows = [&](int from, int to, bool split = false, bool partialLastRow = false) {
@@ -1110,6 +1224,8 @@ struct HorizontalLayout::Impl {
                         cellBg.borderGray = 175;
                         cellBg.borderWidth = 1;
                         currentPage.rects.push_back(cellBg);
+                        // Accumulate in the same precision as the measured cell
+                        // height. Rounding each baseline can lose the final line.
                         double lineY = double(y) + padY;
                         if (p.rs > 1) lineY += std::max(0.0, (h - cellH[pi]) * 0.5);
                         const bool continues = p.r + p.rs > to ||
@@ -1120,12 +1236,17 @@ struct HorizontalLayout::Impl {
                             const float lineH = line.empty() ? (float)opts.fontSize
                                                             : (float)maxLineHeight(line);
                             if (split) {
+                                // Only a cell with a subsequent fragment may
+                                // defer lines. The final fragment was sized
+                                // above to hold all of its remaining content.
                                 if (continues && lineY + lineH > double(y) + h - padY + .01) break;
                                 ++nextLine[pi];
                                 cellH[pi] -= lineH;
                             }
                             const float asc = line.empty() ? (float)(opts.fontSize * 0.8)
                                                           : (float)maxAscender(line);
+                            // Split the line-height leading above and below the
+                            // glyphs so cell text sits centred, not top-aligned.
                             const float lead = line.empty() ? 0.0f
                                 : (float)baselineOffset(line, lineH, asc) - asc;
                             const float baseline = lineY + lead + asc;
@@ -1155,6 +1276,7 @@ struct HorizontalLayout::Impl {
                 }
                 penY = rowY.back();
             };
+            // Rows tied together by row spans move to a new page as a unit.
             auto unitEnd = [&](int from) {
                 int end = from + 1;
                 for (int k = from; k < end; ++k)
@@ -1167,6 +1289,9 @@ struct HorizontalLayout::Impl {
                 return h;
             };
             const float headH = rowsHeight(0, headerRows);
+            // Header depth is shared by all column groups. Keep these rows
+            // together even if the span defining them is in another group.
+            // Repeating a span into the body would duplicate its text.
             const bool repeatHeader = headerRows > 0 && headH < pageH / 4.0f &&
                                       !headerCrossesBody;
             auto continueTable = [&](int row, float need) {
@@ -1182,6 +1307,9 @@ struct HorizontalLayout::Impl {
                     if (penY + unitH > bottom) continueTable(r, unitH);
                     drawRows(r, end);
                 } else {
+                    // Keep whole rows whenever possible. On continuation the
+                    // end of a span may need extra height for new padding and
+                    // lines that could not fit at the previous page boundary.
                     std::vector<float> offsets(end - r + 1);
                     if (penY + oneLine > bottom) continueTable(r, oneLine);
                     for (int from = r; from < end;) {
@@ -1205,6 +1333,9 @@ struct HorizontalLayout::Impl {
                             }
                             if (used + height > room) {
                                 if (used > 0) break;
+                                // One row is taller than the remaining page.
+                                // Split its text by complete lines, then visit
+                                // this same row again with the remaining text.
                                 rowH[to++] = room;
                                 partial = true;
                                 break;
@@ -1225,17 +1356,21 @@ struct HorizontalLayout::Impl {
         return !translated || paired || layoutTableTranslation(b);
     }
 
+    // A text block wrapped into lines, not yet placed.
     struct BuiltBlock {
         std::vector<QueuedLine> lines;
-        int headingIndex = -1;
-        bool headingLike = false;
+        int headingIndex = -1;     // into result.headings
+        bool headingLike = false;  // keeps two body lines with it
     };
 
+    // Shapes and wraps a text block into queued lines within the current
+    // column; the spacing before the block is added to penY here. False =
+    // the block has no glyphs.
     bool buildBlock(const Block& b, BuiltBlock* built) {
         codeBlockActive = b.kind == BlockKind::CodeBlock;
         codeBoxRectIndex = -1;
         std::vector<GlyphMeta> all;
-        std::vector<bool> isHardBreak;
+        std::vector<bool> isHardBreak;  // parallel to `all`
         for (auto& r : b.runs) {
             if (r.inlineImageIndex >= 0) {
                 GlyphMeta gm{};
@@ -1273,10 +1408,14 @@ struct HorizontalLayout::Impl {
             const bool nativeBold = slot == FontSlot::Bold && fonts.bold;
             const auto link = PlacedGlyph::shareLink(r.linkTarget);
             for (size_t gi = before; gi < all.size(); ++gi) {
+                // A glyph the bold face lacks fell back to another face and
+                // needs synthetic emboldening like everything else.
                 all[gi].g.syntheticBold = strong
                     && !(nativeBold && all[gi].g.fontSlot == FontSlot::Bold);
                 all[gi].g.oblique = r.kind == InlineKind::Emphasis;
                 all[gi].g.linkTarget = link;
+                // Gamma 2 maps 132 to ~68 (4/15 of 255), a stable dark gray
+                // on a 16-level e-ink display.
                 if (r.kind == InlineKind::Code && b.kind != BlockKind::CodeBlock)
                     all[gi].g.inkGray = 132;
                 if (r.kind == InlineKind::Superscript)
@@ -1291,6 +1430,8 @@ struct HorizontalLayout::Impl {
             return false;
         }
         if (!codeBlockActive) compressPunctuation(all);
+        // Width of the list marker ("• ", "12. "): continuation lines align
+        // with the item text, not with the bullet.
         float markerW = 0.0f;
         if ((b.kind == BlockKind::OrderedItem || b.kind == BlockKind::UnorderedItem)
                 && !b.runs.empty() && b.runs[0].kind != InlineKind::LineBreak) {
@@ -1311,6 +1452,7 @@ struct HorizontalLayout::Impl {
                   && (b.kind == BlockKind::Paragraph || b.kind == BlockKind::OrderedItem
                       || b.kind == BlockKind::UnorderedItem);
 
+        // Markdown hierarchy needs visible whitespace as well as size/weight.
         if (b.kind == BlockKind::Heading && penY > (float)opts.marginTop) {
             penY += (float)(opts.fontSize * (b.level <= 2 ? 0.8 : 0.45));
         } else if (codeBlockActive && penY > (float)opts.marginTop) {
@@ -1320,6 +1462,7 @@ struct HorizontalLayout::Impl {
             penY += (float)(opts.fontSize * 0.4);
         }
 
+        // CSS per-block overrides (EPUB): line and paragraph spacing (before).
         const bool regularRuledParagraph = opts.drawRuling
                                          && b.kind == BlockKind::Paragraph;
         curLineHeightMul = (!regularRuledParagraph && b.cssLineHeightMul >= 0)
@@ -1353,16 +1496,20 @@ struct HorizontalLayout::Impl {
                  - (float)(opts.fontSize * 0.9) - xStart;
         }
 
+        // Paragraph first-line indent (in em units of the base font size).
+        // CSS text-indent overrides the global setting; explicit 0 disables.
         float indentPx = 0.0f;
         const double indentChars = (b.cssTextIndentEm >= 0)
                                        ? (double)b.cssTextIndentEm
                                        : opts.firstLineIndentChars;
         if (b.kind == BlockKind::Paragraph && indentChars != 0.0
                 && curAlign == LineAlign::Start) {
+            // CSS em is relative to the paragraph's own font size.
             const double em = b.cssFontSizeEm > 0 ? opts.fontSize * b.cssFontSizeEm
                                                   : opts.fontSize;
             indentPx = (float)(indentChars * em);
         }
+        // The marker hangs left of the item text on the first line.
         if (markerW > 0.0f) indentPx = -markerW;
         bool firstLine = true;
         auto curXStart = [&]() { return xStart + (firstLine ? indentPx : 0.0f); };
@@ -1381,11 +1528,13 @@ struct HorizontalLayout::Impl {
             headingIndex = (int)result.headings.size() - 1;
         }
 
+        // Greedy line builder. Keep the naturally wrapped lines queued until
+        // the complete block can choose a balanced page boundary.
         std::vector<QueuedLine> paragraphLines;
         std::vector<GlyphMeta> line;
         line.reserve(all.size());
         float lineW = 0.0f;
-        int   lastBreak = -1;
+        int   lastBreak = -1;       // index in `line` after which we may break
 
         auto queue = [&](std::vector<GlyphMeta>&& glyphs, bool justify) {
             QueuedLine q;
@@ -1397,10 +1546,13 @@ struct HorizontalLayout::Impl {
             firstLine = false;
         };
         auto flush = [&](int upToIncl) {
+            // Emit line[0..upToIncl] (inclusive), keep tail.
             std::vector<GlyphMeta> head(line.begin(), line.begin() + upToIncl + 1);
+            // Trim trailing whitespace from head.
             while (!head.empty() && head.back().isWhitespace) head.pop_back();
-            queue(std::move(head), true);
+            queue(std::move(head), /*justify=*/true);
             std::vector<GlyphMeta> tail(line.begin() + upToIncl + 1, line.end());
+            // Strip leading whitespace from tail.
             while (!tail.empty() && tail.front().isWhitespace) tail.erase(tail.begin());
             line = std::move(tail);
             lineW = 0.0f;
@@ -1410,6 +1562,8 @@ struct HorizontalLayout::Impl {
                 if (canBreakBetween(line[i], line[i + 1])) lastBreak = i;
             }
         };
+        // Width without trailing spaces: a space that only overhangs the
+        // margin never forces the word before it onto the next line.
         auto visibleW = [&]() {
             float w = lineW;
             for (int k = (int)line.size() - 1; k >= 0 && line[k].isWhitespace; --k)
@@ -1417,13 +1571,15 @@ struct HorizontalLayout::Impl {
             return w;
         };
 
-        bool prevHardBreak = true;
+        bool prevHardBreak = true;  // block start counts: "<p><br/>x" opens with a blank
         for (size_t i = 0; i < all.size(); ++i) {
             if (isHardBreak[i]) {
                 if (!line.empty()) {
-                    queue(std::move(line), false);
+                    queue(std::move(line), /*justify=*/false);
                     line.clear();
                 } else if (prevHardBreak || paragraphLines.empty()) {
+                    // Consecutive breaks (or a break-only paragraph) make a
+                    // visible empty line.
                     QueuedLine q;
                     q.blank = true;
                     paragraphLines.push_back(std::move(q));
@@ -1437,6 +1593,9 @@ struct HorizontalLayout::Impl {
             line.push_back(all[i]);
             lineW += all[i].g.advance;
 
+            // A break position becomes final only after the glyph on its right
+            // is known: closing punctuation may not start the next line, and
+            // opening punctuation may not end the current one.
             if (line.size() >= 2
                 && canBreakBetween(line[line.size() - 2], line.back())) {
                 lastBreak = (int)line.size() - 2;
@@ -1444,11 +1603,16 @@ struct HorizontalLayout::Impl {
 
             while (visibleW() > curMaxW()) {
                 const uint32_t cp = glyphCodepoint(line.back());
+                // Hanging punctuation: one mark may protrude into the right
+                // margin (at most one em, and never past the page edge).
                 const float marginRoom = hangRoom();
                 const float hangingLimit = codeBlockActive ? 0.0f
                     : std::min(line.back().g.fontPx * 1.05f, marginRoom);
                 if (linebreak::isHangingPunctuation(cp)
                     && visibleW() <= curMaxW() + hangingLimit) {
+                    // Keep a closing-punctuation chain on this line. Once the
+                    // next ordinary glyph arrives, the legal break after the
+                    // chain is selected and the punctuation remains hanging.
                     break;
                 }
                 if (lastBreak >= 0) {
@@ -1457,11 +1621,15 @@ struct HorizontalLayout::Impl {
                 }
                 if (line.size() == 1) {
                     std::vector<GlyphMeta> tmp = std::move(line);
-                    queue(std::move(tmp), false);
+                    queue(std::move(tmp), /*justify=*/false);
                     line.clear();
                     lineW = 0.0f;
                     break;
                 }
+                // No legal break in the whole line (a URL, a long word or
+                // identifier): break between characters rather than run off
+                // the page. Avoid starting the new line with a mark that is
+                // forbidden there when an earlier split exists.
                 int at = (int)line.size() - 2;
                 while (at > 0 && linebreak::isLineStartForbidden(glyphCodepoint(line[at + 1])))
                     --at;
@@ -1469,8 +1637,11 @@ struct HorizontalLayout::Impl {
             }
         }
         if (!line.empty()) {
-            queue(std::move(line), false);
+            queue(std::move(line), /*justify=*/false);
         }
+        // Headings keep two body lines with them. Books exported from
+        // InDesign mark subheads as short bold/enlarged <p> rather than <h*>;
+        // those count too (layout only — they are not added to the outline).
         bool headingLike = b.kind == BlockKind::Heading;
         if (!headingLike && b.kind == BlockKind::Paragraph && paragraphLines.size() == 1
                 && b.quoteDepth == 0) {
@@ -1517,12 +1688,17 @@ struct HorizontalLayout::Impl {
         finishBlock(b);
     }
 
+    // Spacing after a text block and per-block state reset.
     void finishBlock(const Block& b) {
+        // Spacing (after): CSS margin-bottom overrides global paragraphSpacing.
         if (!opts.drawRuling || b.kind != BlockKind::Paragraph) {
             penY += (b.cssMarginBottomEm >= 0)
                         ? (float)(b.cssMarginBottomEm * opts.fontSize)
                         : (float)opts.paragraphSpacing;
         }
+        // Leave a clear visual break after the rounded card. Part of this
+        // distance covers the card's bottom padding; the rest remains as true
+        // whitespace before the following paragraph.
         if (codeBlockActive) penY += (float)(opts.fontSize * 1.15);
         codeBlockActive = false;
         codeBoxRectIndex = -1;
@@ -1530,6 +1706,13 @@ struct HorizontalLayout::Impl {
         curJustify = false;
     }
 
+    // Bilingual pair: source in the left column, translation in the right.
+    // Both are wrapped separately; line i of each side sits on the same row
+    // (row height = the taller of the two), so the pair starts on one line
+    // and a page break cuts both sides at the same row. Pagination follows
+    // emitParagraphLines (keep-with-next for headings, no single first or
+    // last row) on rows. Text layer order: left lines, then right lines of
+    // each page part.
     void layoutPair(const Block& src, const Block& dst) {
         const float gutter = (float)(opts.fontSize * 1.2);
         const float half = std::max(1.0f, ((float)geo.contentWidth() - gutter) * 0.5f);
@@ -1546,7 +1729,7 @@ struct HorizontalLayout::Impl {
         BuiltBlock L, R;
         useColumn(0);
         const bool hasL = buildBlock(src, &L);
-        const float yText = penY;
+        const float yText = penY;   // after the spacing before the block
         penY = y0;
         useColumn(1);
         skipHeadingAnchor = true;
@@ -1649,6 +1832,9 @@ struct HorizontalLayout::Impl {
         finishBlock(src);
     }
 
+    // Bilingual table: the translated table (Block::rowsDst) goes below the
+    // source table; it starts on the next page when fewer than three body
+    // lines are left.
     bool layoutTableTranslation(const Block& b) {
         Block t;
         t.kind = BlockKind::Table;
@@ -1692,6 +1878,9 @@ LayoutResult HorizontalLayout::run(const Document& doc) {
             || b.kind == BlockKind::CodeBlock || b.kind == BlockKind::Table
             || b.kind == BlockKind::Heading;
     };
+    // The page a block starts on: if laying it out pushed the current page
+    // without adding anything to it (the block moved to the next page), the
+    // block belongs to the following page.
     size_t pendingIndex = (size_t)-1;
     size_t pendingGlyphs = 0, pendingImages = 0, pendingRects = 0;
     auto settlePending = [&]() {
@@ -1707,6 +1896,7 @@ LayoutResult HorizontalLayout::run(const Document& doc) {
     };
     size_t polled = 0;
     for (size_t bi = 0; bi < doc.blocks.size(); ++bi) {
+        // Cancelled job: stop here, the pipeline discards the partial result.
         if ((polled++ & 31) == 0 && currentJobCancelled()) break;
         const Block& b = doc.blocks[bi];
         impl_->result.blockPageIndex.push_back((int)impl_->result.pages.size());
@@ -1728,9 +1918,12 @@ LayoutResult HorizontalLayout::run(const Document& doc) {
             continue;
         }
         if (b.kind == BlockKind::ThematicBreak) {
+            // A rule needs its own room: near the page bottom it moves to the
+            // next page instead of running into the footer.
             const float bottom = (float)(impl_->geo.height - impl_->geo.marginBottom);
             if (impl_->penY + (float)(impl_->opts.fontSize * 1.5) > bottom)
                 impl_->newPage();
+            // Draw a thin horizontal rule.
             PageGlyphs::HRule hr;
             hr.y = impl_->penY + (float)(impl_->opts.fontSize * 0.5);
             hr.xStart = (float)impl_->opts.marginLeft;
@@ -1759,6 +1952,9 @@ LayoutResult HorizontalLayout::run(const Document& doc) {
             if (!impl_->layoutTable(b)) return {};
             continue;
         }
+        // Bilingual pair (source, translation): one layout step, both blocks
+        // start on the same page. Stacked arrangement: the two blocks follow
+        // each other through the normal path below.
         if (impl_->opts.bilingual && impl_->opts.bilingualSideBySide() && b.pairSide == 0 && bi + 1 < doc.blocks.size()
                 && doc.blocks[bi + 1].pairSide == 1 && doc.blocks[bi + 1].pairId == b.pairId) {
             impl_->nextBlockIsText = bi + 2 < doc.blocks.size() && isTextBlock(doc.blocks[bi + 2]);
@@ -1768,6 +1964,8 @@ LayoutResult HorizontalLayout::run(const Document& doc) {
             ++bi;
             continue;
         }
+        // In tagged sources a small icon splits one paragraph into several
+        // blocks. Rejoin only fragments explicitly associated by the parser.
         auto icon = [&](const Block& image) {
             return image.kind == BlockKind::Image && image.imageInline &&
                    image.imageIndex >= 0 && image.imageIndex < (int)doc.images.size() &&
@@ -1812,6 +2010,8 @@ LayoutResult HorizontalLayout::run(const Document& doc) {
             if (img.width > 0 && img.height > 0) {
                 float cw = (float)impl_->geo.contentWidth();
                 if (b.imageFullPage) {
+                    // Cover / full-page plate: own page, scaled to fill the
+                    // content box (upscaling allowed), aspect ratio kept.
                     float fh = (float)impl_->geo.contentHeight();
                     float s = std::min(cw / img.width, fh / img.height);
                     float w = img.width * s;
@@ -1826,6 +2026,10 @@ LayoutResult HorizontalLayout::run(const Document& doc) {
                     impl_->newPage();
                     continue;
                 }
+                // In-flow figure, reading-system style: intrinsic px × device
+                // scale, clamped to the content box (max-width/height 100%),
+                // kept whole (break-inside: avoid) — moved to the next page
+                // when it does not fit the remaining height.
                 const float ch = (float)impl_->geo.contentHeight();
                 const float scale = fitImageScale((float)img.width, (float)img.height,
                                                   cw, ch, imageDeviceScale(impl_->geo));
@@ -1835,11 +2039,14 @@ LayoutResult HorizontalLayout::run(const Document& doc) {
                 const float bottom = (float)(impl_->geo.height - impl_->geo.marginBottom);
                 const bool pageDirty = !impl_->currentPage.glyphs.empty()
                                     || !impl_->currentPage.images.empty();
+                // Breathing room above unless the figure opens the page.
                 const float gapAbove = pageDirty
                     ? (float)std::max(impl_->opts.paragraphSpacing, impl_->opts.fontSize * 0.5)
                     : 0.0f;
+                // A figure slightly too tall for the rest of the page shrinks
+                // into it rather than leaving the lower half of the page blank.
                 const float room = bottom - impl_->penY - gapAbove
-                    - (float)impl_->opts.fontSize;
+                    - (float)impl_->opts.fontSize;  // keep the trailing gap legal
                 if (pageDirty && h > room && room >= h * 0.6f && room >= ch * 0.35f) {
                     const float k = room / h;
                     w *= k;
@@ -1864,4 +2071,4 @@ LayoutResult HorizontalLayout::run(const Document& doc) {
     return std::move(impl_->result);
 }
 
-}
+}  // namespace docucraft

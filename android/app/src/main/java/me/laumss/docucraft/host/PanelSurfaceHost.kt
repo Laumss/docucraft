@@ -28,6 +28,7 @@ import me.laumss.docucraft.print.IppPrinterDiscovery
 import me.laumss.docucraft.print.PdfAnnotationExporter
 import me.laumss.docucraft.settings.AppSettings
 
+/** Implemented by the RN module. Keeps the View independent of concrete workflow classes. */
 interface SurfaceOwner {
     val panelHost: PanelSurfaceHost
 }
@@ -41,11 +42,15 @@ class PanelSurfaceHost(
 ) : PluginPermissions(reactApplicationContext), LifecycleEventListener {
     companion object {
         private const val TAG = "PrintLayout"
+        // Save generated files with no source location directly under EXPORT.
         const val OUT_DIR = "/storage/emulated/0/EXPORT"
         const val MYSTYLE_DIR = "/storage/emulated/0/MyStyle"
+        // Poll the host for the current file and page at this interval to preload grid thumbnails.
         private const val PAGE_GRID_WARM_MS = 3000L
         private const val OPEN_CURRENT_FILE_TIMEOUT_MS = 800L
+        // Allow more time for initial host detection when only the current file identifies the host.
         private const val OPEN_HOST_TIMEOUT_MS = 3000L
+        // Limit how long a Mosaic request can wait for the print panel to take it.
         private const val EXTERNAL_PRINT_TTL_MS = 10_000L
 
     }
@@ -61,14 +66,23 @@ class PanelSurfaceHost(
     private data class PanelKey(val host: PanelHost, val workflow: PanelWorkflow)
     private val panels = mutableMapOf<PanelKey, Panel>()
     private var activeWorkflow = PanelWorkflow.CONVERSION
+    /**
+     * Section to restore when the surface comes back without a button event.
+     * Only kept while a panel was waiting on host UI or running a job at
+     * unmount; a panel the user simply left must not hijack the next entry.
+     */
     private var resumeEntrySection: Int? = null
     private var activePanel: Panel? = null
     @Volatile private var conversionPanel: Panel? = null
     private val resultDelivery = ResultDelivery()
     private var activeHost: PanelHost? = null
+    /** Track the current host file so a file switch can close the active panel. */
     private var hostDocument: String? = null
+    /** Last recognized Note/Document host; retained through the brief PluginHost/transition state. */
     private var lastKnownHost: PanelHost? = null
+    /** Avoid overlapping host IPC while checking the document identity binding. */
     private val documentBindingCheckInFlight = AtomicBoolean(false)
+    // Coalesce concurrent showPanel calls from RN attachment and sidebar taps during permission prompts.
     private var panelOpening = false
     private var surface: HardcopySurfaceView? = null
     private var surfaceGeneration = 0
@@ -76,14 +90,18 @@ class PanelSurfaceHost(
     private var panelClosing = false
     private var hostResumed = true
     private var requestedEntrySection: Int? = null
+    /** The print panel consumes the pending Mosaic request via [takeExternalPrint]. */
     private var externalPrint: MosaicLink.PrintRequest? = null
+    /** Clear the associated entry on expiry only if it still belongs to [externalPrint]. */
     private var externalEntry: Int? = null
+    /** Notify Mosaic before closing a panel with an active print request. */
     private var activeExternalPrintId: String? = null
     private val pendingPanelPromises = mutableListOf<Promise>()
     private val handler = Handler(Looper.getMainLooper())
     private var lifecycleRegistered = false
     private var screenReceiverRegistered = false
     private val screenParkedHosts = mutableSetOf<PanelKey>()
+    /** The host was asked to hide the plugin on sleep. Clear this state when the UI returns. */
     private var viewClosedForSleep = false
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -96,9 +114,12 @@ class PanelSurfaceHost(
     }
 
     init {
+        // Keep intermediate files in private host storage until the plugin directory becomes available.
         Dirs.attach(reactApplicationContext)
         Dirs.publicWriteAccessRef.set(authorizeWrite)
+        // Keep page images in the host's private plugin directory.
         PageImages.rootDir(reactApplicationContext)
+        // Connect grid requests for annotation pages, layers and highlighted page renders to the host.
         PageGridCache.host = object : PageGridCache.Host {
             override val cacheDir: File get() = Dirs.cacheRoot(reactApplicationContext)
             override fun markPages(path: String, done: (Set<Int>?) -> Unit) =
@@ -116,6 +137,7 @@ class PanelSurfaceHost(
             override fun totalPages(path: String, done: (Int?) -> Unit) =
                 sdkBridge.getCurrentTotalPagesQuiet(path, done)
         }
+        // Release native panels and the pen guard when Catalyst shuts down.
         try {
             reactApplicationContext.addLifecycleEventListener(this)
             lifecycleRegistered = true
@@ -144,6 +166,7 @@ class PanelSurfaceHost(
         screenReceiverRegistered = false
     }
 
+    /** Release the interactive panel on sleep and restore it on the current Surface after wake. */
     private fun parkPanelsForSleep() {
         screenParkedHosts.clear()
         panels.forEach { (host, panel) ->
@@ -210,6 +233,7 @@ class PanelSurfaceHost(
 
     }
 
+    /** Shows a native host Ratta confirmation dialog; invokes [onResult] with true when confirmed. */
     fun showConfirmDialog(
         message: String,
         cancelLabel: String,
@@ -219,11 +243,13 @@ class PanelSurfaceHost(
 
     fun showPanel(promise: Promise) = openPanel(0, promise)
     fun showDocumentConversion(promise: Promise) = openPanel(1, promise)
+    /** Open the current document's page grid from the reader sidebar. */
     fun showPageGrid(promise: Promise) {
         handler.post { viewClosedForSleep = false }
         openPanel(PanelRoute.PAGE_GRID_SECTION, promise)
     }
 
+    /** Open SettingsPanel from the gear in the host plugin manager. */
     fun showSettings(promise: Promise) {
         handler.post {
             viewClosedForSleep = false
@@ -242,6 +268,7 @@ class PanelSurfaceHost(
         }
     }
 
+    /** Route [MosaicLink] print requests according to the active host. */
     internal fun openExternalPrint(request: MosaicLink.PrintRequest) {
         handler.post {
             if (destroyed) return@post
@@ -280,6 +307,7 @@ class PanelSurfaceHost(
         activeExternalPrintId = it?.id; externalPrint = null; externalEntry = null
     }
 
+    /** Notify JS when the setting for saving page images changes so it can update the sidebar. */
     fun onPageImagesSettingChanged(enabled: Boolean) {
         handler.post {
             pageImagesEnabled = enabled
@@ -290,6 +318,7 @@ class PanelSurfaceHost(
         }
     }
 
+    /** Recheck the current document immediately after deleting saved page images. */
     fun onPageImagesDeleted() {
         handler.post {
             lastPageGridWarm = null
@@ -304,7 +333,10 @@ class PanelSurfaceHost(
         }
     }
 
+    // Registration state of the Pages button. Null while startup detection is pending.
     private var pageGridButtonShown: Boolean? = null
+
+    /** Notify JS only when the sidebar button's registration must change. */
 
     private fun setPageGridButtonVisible(enabled: Boolean, reason: String) {
         if (pageGridButtonShown == enabled) return
@@ -318,6 +350,7 @@ class PanelSurfaceHost(
     }
 
     private var warmToken = 0L
+    // Background grid preloading
     private var pageImagesEnabled = false
     private var documentPrintShown: Boolean? = null
     private var pageGridWarmRunning = false
@@ -327,11 +360,13 @@ class PanelSurfaceHost(
     private val pageGridWarmRunnable = Runnable { pageGridWarmTick() }
 
     init {
+        // Initialize preload state first. Module construction may happen off the main thread.
         handler.post { startPageGridWarmup() }
     }
 
     private fun startPageGridWarmup() {
         if (destroyed || pageGridWarmRunning) return
+        // PDF printing shares the current-file lookup even when page caching is disabled.
         pageImagesEnabled = AppSettings.load(reactApplicationContext).general.pageImages
         pageGridWarmRunning = true
         handler.removeCallbacks(pageGridWarmRunnable)
@@ -347,6 +382,7 @@ class PanelSurfaceHost(
 
     private fun pageGridWarmTick() {
         if (!pageGridWarmRunning) return
+        // Schedule the next poll before requesting data so a missing callback cannot stall the loop.
         handler.removeCallbacks(pageGridWarmRunnable)
         handler.postDelayed(pageGridWarmRunnable, PAGE_GRID_WARM_MS)
         val now = SystemClock.elapsedRealtime()
@@ -381,6 +417,7 @@ class PanelSurfaceHost(
                 }
                 PageGridCache.doc(path, PageGridCache.PRIORITY_WARM) { doc ->
                     if (!valid()) return@doc
+                    // Show the Pages button only for documents that the grid can display.
                     setPageGridButtonVisible(doc != null, File(path).name)
                     if (doc == null) {
                         finish()
@@ -449,6 +486,7 @@ class PanelSurfaceHost(
         }
     }
 
+    /** Reassert the active panel's guard at each host plugin lifecycle edge. */
     fun onPluginLifeState(state: Int) {
         handler.post {
             AppLog.i(TAG, "plugin life state=$state")
@@ -464,6 +502,7 @@ class PanelSurfaceHost(
         }
     }
 
+    /** A cold host launch mounts the UI even when the button event preceded JS startup. */
     fun mountSurface(view: HardcopySurfaceView) {
         if (destroyed || surface === view) return
         surface?.let { unmountSurface(it) }
@@ -475,6 +514,8 @@ class PanelSurfaceHost(
         hostResumed = true
         viewClosedForSleep = false
         AppLog.i(TAG, "mount surface ${view.width}x${view.height}")
+        // Mounting selects no entry because the host window and button events may arrive in either
+        // order.
         AppLog.i(TAG, "mount surface requested=$requestedEntrySection resume=$resumeEntrySection")
         openPanel(null, PromiseImpl(null, null))
     }
@@ -486,6 +527,7 @@ class PanelSurfaceHost(
             ?.takeIf { it.isShowing && (it.isHostUiSuspended || it.hasActiveJob) }
             ?.entrySection
         AppLog.i(TAG, "unmount surface resume=$resumeEntrySection")
+        // Check whether settings are open before detaching the panel below.
         val keepBlock = settingsHoldsPen()
         invalidateDocumentFilePermissions()
         hostDocument = null
@@ -494,6 +536,7 @@ class PanelSurfaceHost(
         panelOpening = false
         pendingPanelPromises.forEach { it.resolve(false) }
         pendingPanelPromises.clear()
+        // Detaching during startup makes openFresh return before normal cleanup.
         dropExternalPrint("surface unmounted")
         activeExternalPrintId = null
         panels.values.toList().forEach { it.hide(notifyHost = false, preserveDocumentSource = true) }
@@ -510,15 +553,18 @@ class PanelSurfaceHost(
                 return@post
             }
             if (entrySection != null) viewClosedForSleep = false
+            // Only mountSurface passes a null entrySection. Preserve any explicit entry.
             requestedEntrySection = entrySection ?: requestedEntrySection ?: resumeEntrySection
             AppLog.i(TAG, "open panel entry=$entrySection requested=$requestedEntrySection opening=$panelOpening")
             pendingPanelPromises.add(promise)
             if (panelOpening || panelSurface() == null) return@post
             panelOpening = true
+            // Keep the plugin window guarded while permissions, file lookup and UI construction are pending.
             updatePenGuard()
             val generation = surfaceGeneration
             val live = liveHost()
             if (live != null) {
+                // Reuse the host, directory and current file when switching between visible panels.
                 requestFileAccess({ generation == surfaceGeneration && panelSurface() != null }) { denied ->
                     if (denied != null) finishPanelOpen(false, denied)
                     else showRoutedPanel(live, hostDocument)
@@ -531,6 +577,7 @@ class PanelSurfaceHost(
 
     private fun openFresh(generation: Int) {
         fun current() = generation == surfaceGeneration && panelSurface() != null && !destroyed
+        // Output PDFs also use shared storage. Obtain both read and write access first.
         requestFileAccess({ current() }) { denied ->
             if (denied != null) return@requestFileAccess finishPanelOpen(false, denied)
             fun withDir() {
@@ -548,6 +595,7 @@ class PanelSurfaceHost(
                     showRoutedPanel(host, path)
                 }
             }
+            // The plugin directory is stable after installation. Query it once per process.
             if (pluginDir != null) withDir()
             else sdkBridge.getPluginDirPath { dir, dirError ->
                 if (!current()) return@getPluginDirPath
@@ -559,6 +607,7 @@ class PanelSurfaceHost(
         }
     }
 
+    /** Identify the active host as Notes or Documents. */
     private fun hostForEntry(section: Int?): PanelHost? = when (section) {
         0 -> PanelHost.NOTE
         2, PanelRoute.DOCUMENT_PRINT_SECTION, PanelRoute.PAGE_GRID_SECTION -> PanelHost.DOCUMENT
@@ -569,6 +618,7 @@ class PanelSurfaceHost(
     private fun hostForFile(path: String): PanelHost =
         if (path.endsWith(".note", ignoreCase = true)) PanelHost.NOTE else PanelHost.DOCUMENT
 
+    /** Fetch the current file before building the UI so the panel can identify its host and input. */
     private fun currentFileForOpen(callback: (String?) -> Unit) {
         val wait = if ((activeHost ?: lastKnownHost) != null) OPEN_CURRENT_FILE_TIMEOUT_MS else OPEN_HOST_TIMEOUT_MS
         val started = SystemClock.elapsedRealtime()
@@ -583,6 +633,7 @@ class PanelSurfaceHost(
         sdkBridge.getCurrentFilePath { path, error ->
             handler.removeCallbacks(timeout)
             if (settled) {
+                // A late response can correct the host selected from cached state after a timeout.
                 AppLog.w(TAG, "open: current file arrived late after ${SystemClock.elapsedRealtime() - started}ms " +
                     "path=$path host=${path?.let { hostForFile(it) }} opened=$activeHost")
                 return@getCurrentFilePath
@@ -602,6 +653,7 @@ class PanelSurfaceHost(
             if (route.workflow == PanelWorkflow.CONVERSION) {
                 panels.entries.removeAll { it.key != key && it.value === conversionPanel }
             }
+            // The newly mounted conversion frame is transparent until the preview or an error arrives.
             val export = activePanel?.takeIf {
                 host == PanelHost.DOCUMENT && route.workflow == PanelWorkflow.CONVERSION &&
                     it.host == host && it.workflow == PanelWorkflow.PRINTING && it.isShowing && !it.isSuspended
@@ -640,6 +692,7 @@ class PanelSurfaceHost(
         }
     }
 
+    /** Reuse the visible foreground panel's host when opening another panel. */
     private fun liveHost(): PanelHost? {
         val panel = activePanel ?: return null
         if (!panel.isShowing || panel.isSuspended || !panel.isForegroundActive) return null
@@ -657,6 +710,7 @@ class PanelSurfaceHost(
         updatePenGuard()
     }
 
+    /** Recheck the document binding when returning from the host UI. */
     private fun checkDocumentBinding(reason: String) {
         val panel = activePanel ?: return
         if (!panel.isShowing || panel.isSuspended || !panel.isForegroundActive) return
@@ -665,6 +719,7 @@ class PanelSurfaceHost(
         sdkBridge.getCurrentFilePath { currentPath, error ->
             handler.post {
                 documentBindingCheckInFlight.set(false)
+                // Discard results if the panel closed or was suspended while the request was pending.
                 if (activePanel !== panel || !panel.isShowing || panel.isSuspended || !panel.isForegroundActive) {
                     return@post
                 }
@@ -690,20 +745,25 @@ class PanelSurfaceHost(
         return canonical(first) == canonical(second)
     }
 
+    /** A panel's [Panel.interceptsTopPull] changed. */
     internal fun refreshTopPull() = updatePenGuard()
 
+    /** Keep drawAPP's global pen block aligned with the actually interactive panel. */
     private fun updatePenGuard() {
         val live = !destroyed && !viewClosedForSleep && !panelClosing && hostResumed && panelSurface() != null
         val interactive = live && (panelOpening || panels.values.any {
             it.isShowing && it.isForegroundActive && !it.isSuspended
         })
+        // Keep pen input disabled while the result dialog covers the open plugin window.
         val guarded = interactive || (live && panels.values.any {
             it.isShowing && it.isForegroundActive && it.isUnderHostDialog
         })
+        // Only a panel that asks for it takes the pull; everything else keeps the launcher's own pull-down.
         surface?.setLauncherPullEnabled(interactive && panels.values.any {
             it.isShowing && it.isForegroundActive && it.interceptsTopPull
         })
         if (guarded) {
+            // Panel switches and host lifecycle events can recreate the drawing surface.
             if (PenGuard.isActive()) {
                 PenGuard.reassert()
             } else {
@@ -714,10 +774,12 @@ class PanelSurfaceHost(
         }
     }
 
+    /** Stop the settings guard without prematurely restoring pen input. */
     private fun settingsHoldsPen(): Boolean =
         activeWorkflow == PanelWorkflow.SETTINGS &&
             panels.any { it.key.workflow == PanelWorkflow.SETTINGS && it.value.isShowing }
 
+    /** Settings opened from the host plugin manager return there on exit. */
     private fun releasePenGuard(keepBlock: Boolean, onReleased: (() -> Unit)? = null) {
         if (keepBlock) {
             if (PenGuard.isActive()) AppLog.i(TAG, "pen guard handoff: settings closing, keep global block")
@@ -729,6 +791,7 @@ class PanelSurfaceHost(
 
     private fun finishPanelOpen(success: Boolean, message: String? = null, error: Throwable? = null) {
         panelOpening = false
+        // Handle Mosaic requests that the print panel failed to consume during opening.
         dropExternalPrint("not taken by a print panel")
         val promises = pendingPanelPromises.toList()
         pendingPanelPromises.clear()
@@ -738,11 +801,14 @@ class PanelSurfaceHost(
         }
         if (!success) {
             AppLog.w(TAG, "finishPanelOpen failed: $message — closing plugin view")
+            // Release the pen guard acquired by openPanel if no panel can be displayed.
             updatePenGuard()
             sdkBridge.closePluginView()
         }
         if (success) requestConversionResult()
     }
+
+    // Panel lifecycle and Supernote SDK
 
     fun onPanelShown(owner: Panel) {
         AppLog.i(TAG, "panel shown: host=${owner.host} showing=${owner.isShowing} fg=${owner.isForegroundActive}")
@@ -755,11 +821,14 @@ class PanelSurfaceHost(
         updatePenGuard()
     }
 
+    /** Called when a panel changes between visible and host-UI-suspended states. */
     fun onPanelVisibilityChanged(owner: Panel) {
         updatePenGuard()
+        // Opening and switching already use a freshly fetched file. Recheck only on return.
         if (owner === activePanel && !owner.isSuspended && !panelOpening) checkDocumentBinding("panel resumed")
     }
 
+    /** Close the shared host even when the other Note/Document panel is cached. */
     fun requestPanelClose(onClosed: () -> Unit) {
         if (panelClosing) return
         panelClosing = true
@@ -785,6 +854,7 @@ class PanelSurfaceHost(
                         }
                         onClosed()
                         if (closingSurface != null && surface === closingSurface) {
+                            // Retire the surface after the host accepts the close.
                             closingSurface.visibility = android.view.View.GONE
                             unmountSurface(closingSurface)
                         }
@@ -865,6 +935,7 @@ class PanelSurfaceHost(
 
     private var pageImagesTrimmed = false
 
+    /** Automatic image cleanup requires FILE:DELETE permission. */
     private fun trimPageImagesIfAllowed() {
         if (pageImagesTrimmed) return
         hasDeletePermission { granted ->

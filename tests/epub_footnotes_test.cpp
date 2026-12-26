@@ -1,3 +1,8 @@
+// parser/epub_footnotes.cpp: note placement, numbering, target matching, and
+// that the serialized path leaves everything else as written.
+// g++ -std=c++17 -I core -I third_party/pugixml/src
+//     tests/epub_footnotes_test.cpp core/parser/epub_footnotes.cpp
+//     third_party/pugixml/src/pugixml.cpp -o /tmp/t && /tmp/t
 #include "parser/epub_footnotes.h"
 
 #include <cstdio>
@@ -40,6 +45,7 @@ std::string run(const std::string& xhtml, EpubFootnoteStats* stats, bool* change
     return ok ? out : xhtml;
 }
 
+// Tags and attributes stripped: the order a reader meets the text in.
 std::string text(const std::string& xhtml) {
     const size_t start = xhtml.find("<body>") + 6;
     const size_t end = xhtml.find("</body>");
@@ -76,6 +82,7 @@ void numbersInOrderOfReference() {
            squeeze(text(out)));
 }
 
+// Seen in the wild: the aside has no id and the link repeats another note's id.
 void pictureCopyBeatsWrongTarget() {
     EpubFootnoteStats stats;
     const std::string out = run(page("<p>one" + iconRef("n1", "note one") + "</p>" + aside("n1", "note one")
@@ -180,7 +187,7 @@ void rejectsBrokenXml() {
     expect(!rewriteEpubFootnotes(broken.data(), broken.size(), &out, &stats), "broken file left alone");
 }
 
-}
+}  // namespace
 
 int main() {
     movesNoteAfterItsParagraph();

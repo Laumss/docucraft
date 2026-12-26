@@ -25,6 +25,7 @@ import me.laumss.docucraft.ui.widgets.HcInkScrollView
 import me.laumss.docucraft.ui.widgets.HcPanelBar
 import me.laumss.docucraft.ui.widgets.HcWidgets
 
+/** Full-screen file picker with custom breadcrumbs and grid. */
 class HcFilePickerDialog(
     private val ctx: Context,
     private val parent: FrameLayout,
@@ -32,6 +33,7 @@ class HcFilePickerDialog(
     companion object {
         const val ROOT = "/storage/emulated/0"
         private const val LIMIT_HINT_MS = 2500L
+        /** Supernote top-level folders shown as cards on the home page. */
         val HOME_FOLDERS = listOf("Document", "Export", "MyStyle", "Note", "SCREENSHOT", "INBOX")
 
         fun pathForChip(key: String): String = when (key) {
@@ -42,15 +44,20 @@ class HcFilePickerDialog(
         fun chipForPath(path: String): String? =
             HOME_FOLDERS.firstOrNull { pathForChip(it) == path }
 
+        /** Bound thumbnail decoding concurrency instead of starting a thread per card. */
         private val thumbnailExecutor = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
             Thread(r, "HcPickerThumb").apply { isDaemon = true }
         }
 
+        /** Serialize note cover requests because the host renders a full page for each. */
         private val noteCoverExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "HcPickerNote").apply { isDaemon = true }
         }
 
+        /** Build offscreen rows in small batches, yielding between batches. */
         private const val LATER_ROWS_PER_BATCH = 4
+
+        // Process-wide directory listing cache
 
         private class CachedListing(val items: List<Item>, val directories: Set<String>,
                                     val scannedAt: Long = SystemClock.elapsedRealtime())
@@ -65,6 +72,7 @@ class HcFilePickerDialog(
 
         private fun cachedListing(key: String): CachedListing? = synchronized(listingCache) { listingCache[key] }
 
+        // Share one background scan across prewarming, navigation and live updates.
         private fun scan(path: String, filter: ListingFilter, done: ((CachedListing) -> Unit)?) {
             val key = cacheKey(path, filter)
             synchronized(inflight) {
@@ -96,15 +104,18 @@ class HcFilePickerDialog(
             }, "HcPickerDirectory").apply { isDaemon = true }.start()
         }
 
+        /** Preload the initial listing in the background with the same extension filter as [show]. */
         fun prewarm(imageExtensions: Set<String>, docExtensions: Set<String>) {
             val images = imageExtensions.map { it.lowercase() }.toSet()
             val types = images + docExtensions.map { it.lowercase() }
             val filter = ListingFilter(images, PickerFormats.scanTypes(types, true, emptySet()))
+            // Avoid rescanning on every foreground transition.
             val cached = cachedListing(cacheKey(ROOT, filter))
             if (cached != null && SystemClock.elapsedRealtime() - cached.scannedAt < 30_000L) return
             scan(ROOT, filter, null)
         }
 
+        /** Home folder cards need only a name, so skip listing their children. */
         private fun homeFolders(): List<Item> =
             HOME_FOLDERS.mapNotNull { key ->
                 val folder = File(pathForChip(key))
@@ -120,6 +131,7 @@ class HcFilePickerDialog(
                 )
             }
 
+        /** Scan top-level folders concurrently for home screen files. */
         private fun collectHomeFiles(filter: ListingFilter, directories: MutableSet<String>): List<Item> {
             val roots = HOME_FOLDERS.map { File(pathForChip(it)) }.filter { it.isDirectory }
             val parts = arrayOfNulls<List<File>>(roots.size)
@@ -148,6 +160,7 @@ class HcFilePickerDialog(
             }
             workers.forEach { it.join() }
             val seen = HashSet<String>()
+            // Reuse the modification time recorded by fileItem when sorting.
             return parts.asSequence().filterNotNull().flatten()
                 .filter { seen.add(it.absolutePath) }
                 .map { fileItem(it, filter) }
@@ -215,6 +228,7 @@ class HcFilePickerDialog(
             PickerFormats.matches(name, filter.allowedTypes)
     }
 
+    /** Keep card dimensions stable as additional rows arrive. */
     private class CellMetrics(val colW: Int, val coverW: Int, val coverH: Int, val gap: Int)
 
     private data class Item(
@@ -228,6 +242,7 @@ class HcFilePickerDialog(
         val modifiedAt: Long = 0L,
     )
 
+    /** Each background directory scan uses the filters from its own navigation. */
     private data class ListingFilter(
         val imageTypes: Set<String>,
         val allowedTypes: Set<String>,
@@ -240,6 +255,7 @@ class HcFilePickerDialog(
     private var gridContainer: LinearLayout? = null
     private var gridScroll: HcInkScrollView? = null
     private var bottomTray: HcPanelBar.BottomTrayHandle? = null
+    /** Briefly show a message above the tray when the selection limit is reached. */
     private var limitHint: TextView? = null
     private val hideLimitHint = Runnable { limitHint?.visibility = View.GONE }
 
@@ -248,6 +264,7 @@ class HcFilePickerDialog(
     private var filterExtensions: Set<String> = emptySet()
     private var filterChipKeys: List<String> = emptyList()
     private var allowImageMulti = false
+    /** In multi-select mode, tapping a document toggles its selection in the tray. */
     private var allowDocMulti = false
     private var keepOpenAfterPick = false
     private var pickOnTap = false
@@ -265,12 +282,16 @@ class HcFilePickerDialog(
     private var gridRevision = 0
     private var listingPending = false
     private var nestedSuspended = false
+    /** Show folders immediately while files are still being listed. */
     private var homeFilesPending = false
+    /** Register thumbnails during card construction and defer decoding until after drawing. */
     private class PendingThumb(val view: View, val task: Runnable)
     private val pendingThumbs = ArrayList<PendingThumb>()
     private var thumbFlushScheduled = false
+    /** Keep folder and file rows together for screen-by-screen paging. */
     private val gridRows = ArrayList<View>()
 
+    /** Retain the most recent unfiltered listing to change format filters in memory. */
     private class Listing(val path: String, val imageTypes: Set<String>, val allowedTypes: Set<String>,
                           val items: List<Item>)
     private var listing: Listing? = null
@@ -304,7 +325,7 @@ class HcFilePickerDialog(
         watches.clear()
     }
 
-    @Suppress("DEPRECATION")
+    @Suppress("DEPRECATION") // The plugin also supports Android 8.
     private fun watch(directories: Set<String>) {
         if (!foreground || nestedSuspended) return
         for (dir in watches.keys - directories) watches.remove(dir)?.stopWatching()
@@ -326,6 +347,7 @@ class HcFilePickerDialog(
                 observer.startWatching()
                 watches[dir] = observer
             } catch (error: Exception) {
+                // The directory can disappear between listing and registration.
                 AppLog.w("HcFilePicker", "Cannot watch directory", error)
             }
         }
@@ -378,6 +400,9 @@ class HcFilePickerDialog(
         onCancel: (() -> Unit)? = null,
         onPicked: (List<String>) -> Unit,
     ) {
+        // The same picker instance serves the regular file flows and the
+        // Add-note/document flow. Rebuild its shell so the top tabs/actions
+        // always match the active entry mode.
         if (overlay != null) destroy()
         nestedSuspended = false
         this.keepOpenAfterPick = keepOpenAfterPick
@@ -491,6 +516,7 @@ class HcFilePickerDialog(
         }
         body.addView(topHost)
 
+        // Page by screen using the controls on the right.
         val scroll = HcInkScrollView(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -523,6 +549,7 @@ class HcFilePickerDialog(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
         ).apply { bottomMargin = trayMargin })
+        // Match the tray's white background and three-unit black border.
         val hint = TextView(ctx).apply {
             textSize = HcScale.sp(ctx, 14f)
             setTextColor(Color.BLACK)
@@ -541,6 +568,7 @@ class HcFilePickerDialog(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
         ).apply { bottomMargin = trayMargin + dp(72) })
+        // Let the tray float above a full-height grid and reserve space at the end of the content.
         bottomTray!!.view.addOnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if (bottom - top == oldBottom - oldTop) return@addOnLayoutChangeListener
             val content = scroll.content
@@ -563,6 +591,7 @@ class HcFilePickerDialog(
         parent.addView(page)
     }
 
+    /** Replace the optional source tabs/carousel shown above the file manager. */
     fun setTopContent(content: View?) {
         val host = topHost ?: return
         host.removeAllViews()
@@ -630,6 +659,7 @@ class HcFilePickerDialog(
         rebuildGrid(resetScroll)
     }
 
+    /** Always show folders. Show all files until a format is selected. */
     private fun filteredItems(path: String, all: List<Item>): List<Item> {
         val keys = selectedFilters.toSet()
         val imageChosen = PickerFormats.hasImages(imageExtensions, keys)
@@ -641,6 +671,7 @@ class HcFilePickerDialog(
         }
     }
 
+    /** Refilter the current directory in memory if it has already been listed. */
     private fun applyFilterChange() {
         val cached = listing?.takeIf {
             it.path == currentPath && !listingPending && !homeFilesPending &&
@@ -721,6 +752,7 @@ class HcFilePickerDialog(
             gridItems.isNotEmpty() -> {
                 val m = cellMetrics(container, columns)
                 val rows = gridItems.chunked(columns)
+                // Display the first screen immediately and defer subsequent rows.
                 firstRows = firstScreenRows(m).coerceAtMost(rows.size)
                 rows.take(firstRows).forEach {
                     val row = buildGridRow(it, m, nextCards)
@@ -734,6 +766,8 @@ class HcFilePickerDialog(
             items.isEmpty() -> nextGrid.addView(hintView(emptyHint.ifBlank { Strings.t("pick_empty_folder") }))
         }
         if (gen != generation || revision != gridRevision) return
+        // Swap the first screen in one step. Breadcrumb, list and scroll
+        // position are committed in this same main-thread callback.
         container.removeAllViews()
         container.addView(nextGrid, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -763,6 +797,7 @@ class HcFilePickerDialog(
         if (m != null && laterRows.isNotEmpty()) appendRowsLater(nextGrid, laterRows, m, gen, revision)
     }
 
+    /** Build offscreen rows in a detached container. */
     private fun appendRowsLater(grid: LinearLayout, rows: List<List<Item>>, m: CellMetrics,
                                 gen: Int, revision: Int) {
         val tail = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -826,6 +861,7 @@ class HcFilePickerDialog(
         return CellMetrics(colW, coverW, coverH, gap)
     }
 
+    /** Estimate the first batch from card height, including the text below the cover. */
     private fun firstScreenRows(m: CellMetrics): Int {
         val viewport = gridScroll?.viewportHeight?.takeIf { it > 0 } ?: parent.height
         return (viewport / (m.coverH + m.gap) + 2).coerceAtLeast(3)
@@ -859,6 +895,7 @@ class HcFilePickerDialog(
         return line
     }
 
+    /** Register cards now and wait until the batch has drawn before loading thumbnails. */
     private fun loadThumbnail(path: String, view: ImageView, reqW: Int, reqH: Int) {
         val gen = generation
         pendingThumbs.add(PendingThumb(view, Runnable { decodeThumbnail(path, view, reqW, reqH, gen) }))
@@ -869,6 +906,7 @@ class HcFilePickerDialog(
         if (thumbFlushScheduled || pendingThumbs.isEmpty()) return
         thumbFlushScheduled = true
         android.view.Choreographer.getInstance().postFrameCallback {
+            // Frame callbacks run before drawing. Post again to run after that draw.
             handler.post {
                 thumbFlushScheduled = false
                 flushVisibleThumbs()
@@ -876,6 +914,7 @@ class HcFilePickerDialog(
         }
     }
 
+    /** Decode only the current screen and the next one. */
     private fun flushVisibleThumbs() {
         val scroll = gridScroll ?: return
         val viewport = scroll.viewportHeight
@@ -895,6 +934,7 @@ class HcFilePickerDialog(
     }
 
     private fun decodeThumbnail(path: String, view: ImageView, reqW: Int, reqH: Int, gen: Int) {
+        // Discard queued work after navigation or dismissal.
         if (gen != generation) return
         PluginIdentity.claim()
         if (path.endsWith(".note", ignoreCase = true)) {
@@ -923,7 +963,9 @@ class HcFilePickerDialog(
         } catch (error: Exception) { AppLog.d("HcFilePicker", "Thumbnail unavailable", error) }
     }
 
+    /** See [PickerCovers] for document and font previews. Cached bitmaps may be shared. */
     private fun decodeDocumentCover(path: String, view: ImageView, reqW: Int, reqH: Int, gen: Int) {
+        // Restore the plugin identity before host file permission checks on this thread.
         PluginIdentity.claim()
         val bmp = try {
             PickerCovers.load(ctx, path, reqW, reqH)

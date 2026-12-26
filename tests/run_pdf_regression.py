@@ -10,6 +10,7 @@ import pymupdf
 
 from verify_pdf_reflow_seams import verify
 
+
 def check_seams(cli, directory):
     source = directory / 'source.pdf'
     output = directory / 'reflow.pdf'
@@ -30,6 +31,7 @@ def check_seams(cli, directory):
     result = verify(source, output, log)
     assert result['source_pages'] == 2
     assert result['checked_page_seams'] >= 2
+
 
 def check_regions(runner, directory):
     source = directory / 'source.pdf'
@@ -63,6 +65,7 @@ def check_regions(runner, directory):
             print(f'page {index + 1} maximum difference {delta}')
             assert delta <= 1, (index + 1, delta)
 
+
 def check_encode_failure(runner, directory):
     comic = sys.argv[1] == "comic"
     source = directory / ("source.cbz" if comic else "source.pdf")
@@ -85,6 +88,7 @@ def check_encode_failure(runner, directory):
         assert output.read_bytes() == b"previous"
         assert set(directory.iterdir()) == {source, output}
 
+
 def ink_box(page, x0, x1):
     """Rows and columns with ink between columns x0 and x1 of a rendered page."""
     pixmap = page.get_pixmap(colorspace=pymupdf.csGRAY)
@@ -98,11 +102,15 @@ def ink_box(page, x0, x1):
             cols += [x0 + dark[0], x0 + dark[-1]]
     return min(rows), max(rows), min(cols), max(cols)
 
+
 def check_two_up(cli, directory):
+    # Raster spreads accept explicit margins below the text preset floor.
     for horizontal, vertical in [(0, 0), (20, 30), (50, 50)]:
         check_spread_margins(cli, directory, horizontal, vertical)
 
+
 def check_spread_margins(cli, directory, horizontal, vertical):
+    # Unequal source aspect ratios and a single final leaf.
     source = directory / f'source-{horizontal}.pdf'
     output = directory / f'two-up-{horizontal}.pdf'
     with pymupdf.open() as doc:
@@ -138,12 +146,14 @@ def check_spread_margins(cli, directory, horizontal, vertical):
             assert abs(left-horizontal) <= 2 and abs(width-1-right-horizontal) <= 2, (left, right, width)
             assert abs(top-vertical) <= 5 and abs(799-bottom-vertical) <= 5, (top,bottom)
 
+
 def check_writer(writer, directory):
     jpeg = directory / 'gray.jpg'
     bitmap = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 1920, 2560), False)
     bitmap.clear_with(255)
     bitmap.save(jpeg)
     subprocess.run([writer, jpeg, directory / 'writer.pdf'], check=True)
+
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:

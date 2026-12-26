@@ -1,3 +1,9 @@
+// PP-OCRv5 mobile models embedded in the library. DOCUCRAFT_PPOCR_DIR is set
+// by CMake to third_party/ppocr. Each .param gets a terminating NUL for
+// ncnn::Net::load_param_mem; each .bin stays 16-byte aligned for load_model.
+// The plugin host extracts native libraries into a noexec directory and
+// offers no asset path to the core, so the models travel inside the .so.
+
 #if defined(_WIN32)
 #define HC_RODATA ".section .rdata,\"dr\"\n"
 #define HC_HIDDEN(sym) ""
@@ -6,6 +12,7 @@
 #define HC_HIDDEN(sym) ".private_extern " #sym "\n"
 #else
 #define HC_RODATA ".section .rodata\n"
+// Keep the symbols out of libdocucraft_jni.so's dynamic symbol table.
 #define HC_HIDDEN(sym) ".hidden " #sym "\n"
 #endif
 

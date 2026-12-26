@@ -12,10 +12,18 @@ import java.io.File
 import java.io.OutputStream
 import me.laumss.docucraft.common.AppLog
 
+/**
+ * Encodes Android Bitmaps into driverless IPP raster streams:
+ * - PWG Raster (`image/pwg-raster`, PWG 5102.4-2012): `sgray_8`, `srgb_8`, and `black_1` fallback.
+ * - Apple Raster / URF (`image/urf`, UNIRAST): `W8` (8-bit sGray) and `SRGB24` (24-bit sRGB).
+ *
+ * Both formats share the exact same per-row line-repeat + PackBits RLE payload,
+ * differing only in their stream magic and per-page header layout.
+ */
 object PwgRasterEncoder {
 
     private const val TAG = "PwgRasterEncoder"
-    private const val PWG_SYNC_WORD = 0x52615332
+    private const val PWG_SYNC_WORD = 0x52615332 // "RaS2"
     private const val PWG_HEADER_SIZE = 1796
     private const val URF_PAGE_HEADER_SIZE = 32
     private val URF_MAGIC = byteArrayOf(
@@ -23,6 +31,11 @@ object PwgRasterEncoder {
         'A'.code.toByte(), 'S'.code.toByte(), 'T'.code.toByte(), 0,
     )
 
+    /**
+     * Rows per raster strip. A 600 DPI A4 strip of 1024 rows is a 20 MB
+     * ARGB_8888 bitmap; PdfRenderer re-walks the whole page content for every
+     * strip, so taller strips mean fewer passes over a page full of strokes.
+     */
     const val DEFAULT_STRIP_ROWS = 1024
 
     enum class RasterFormat(val mimeType: String, val ext: String) {
@@ -31,11 +44,15 @@ object PwgRasterEncoder {
     }
 
     enum class PixelMode {
+        /** 8-bit calibrated grayscale (`sgray_8` in PWG, `W8` in URF). */
         SGRAY_8,
+        /** 24-bit chunky sRGB (`srgb_8` in PWG, `SRGB24` in URF). */
         SRGB_8,
+        /** 1-bit bi-level black (`black_1` in PWG, for legacy mono laser printers). */
         BLACK_1,
     }
 
+    /** Back-side coordinate requirement for duplex raster printers (PWG 5102.4 / URF DM1-4). */
     enum class SheetBack {
         NORMAL,
         FLIPPED,
@@ -52,6 +69,8 @@ object PwgRasterEncoder {
         val feedTransform: Int get() = if (flipY) -1 else 1
     }
 
+    // libdocucraft_jni carries the line encoder (cpp/hardcopy/print/pwg.cpp,
+    // byte-identical output); the Kotlin loop further down is the fallback.
     private val nativeReady: Boolean by lazy {
         try {
             System.loadLibrary("docucraft_jni")
@@ -84,6 +103,7 @@ object PwgRasterEncoder {
         val isTumble: Boolean
             get() = sides == "two-sided-short-edge"
 
+        /** Back-side transform for 0-based [sheetIndex] according to PWG 5102.4 Table 4 / URF DM1-4. */
         fun backTransformForSheet(sheetIndex: Int): BackTransform {
             if (!isDuplex || sheetIndex % 2 == 0) return BackTransform()
             return when (sheetBack) {
@@ -124,6 +144,7 @@ object PwgRasterEncoder {
         }
     }
 
+    /** Keep the sheet dimensions in portrait order and rotate the content for landscape printing. */
     fun paperToSetup(
         paper: String,
         dpi: Int = 300,
@@ -156,6 +177,7 @@ object PwgRasterEncoder {
             "B5J" -> "jis_b5_182x257mm"
             else -> ""
         }
+        // URF does not support 1-bit K; coerce BLACK_1 to 8-bit W8 if URF is selected.
         val resolvedMode = when {
             pixelMode == PixelMode.BLACK_1 && format == RasterFormat.URF -> PixelMode.SGRAY_8
             pixelMode != null -> pixelMode
@@ -178,6 +200,10 @@ object PwgRasterEncoder {
         )
     }
 
+    /**
+     * Flip [bitmap] in place horizontally and/or vertically for duplex back-side strips.
+     * Doing this at the pixel buffer level avoids negative-determinant matrices in PdfRenderer.
+     */
     fun applyBackTransformInPlace(bitmap: Bitmap, transform: BackTransform) {
         if (transform.isIdentity) return
         val w = bitmap.width
@@ -227,6 +253,13 @@ object PwgRasterEncoder {
         }
     }
 
+    // ── Fast color content detection ───────────────────────
+
+    /**
+     * Checks whether [bitmap] contains actual chromatic (colored) pixels rather than
+     * pure neutral black/gray/white. Near-white background and transparent pixels are
+     * skipped, and a small minimum count guards against isolated compression artifacts.
+     */
     fun bitmapHasColor(
         bitmap: Bitmap,
         chromaThreshold: Int = 22,
@@ -262,6 +295,7 @@ object PwgRasterEncoder {
         return false
     }
 
+    /** Inspects exported page PNGs (downsampled 2x) and stops as soon as any page has color. */
     fun pngFilesHaveColor(paths: List<String>): Boolean {
         val opts = BitmapFactory.Options().apply {
             inSampleSize = 2
@@ -278,6 +312,7 @@ object PwgRasterEncoder {
         return false
     }
 
+    /** Renders a low-resolution preview of each PDF page and stops as soon as color is found. */
     fun pdfFileHasColor(pdfPath: String, previewWidth: Int = 420): Boolean {
         return runCatching {
             ParcelFileDescriptor.open(File(pdfPath), ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
@@ -308,6 +343,9 @@ object PwgRasterEncoder {
         }.getOrDefault(false)
     }
 
+    /**
+     * Render a source bitmap into a page-sized bitmap, centered and scaled to fit within margins.
+     */
     fun renderPage(source: Bitmap, setup: PageSetup, marginPx: Int = 0): Bitmap {
         val page = Bitmap.createBitmap(setup.widthPx, setup.heightPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(page)
@@ -329,6 +367,10 @@ object PwgRasterEncoder {
         return RectF(left, top, left + dw, top + dh)
     }
 
+    /**
+     * Streaming raster writer: writes the format header once (`RaS2` or `UNIRAST\0` + pageCount),
+     * then emits each page as page header + compressed strips.
+     */
     class StreamWriter(
         out: OutputStream,
         val setup: PageSetup,
@@ -348,10 +390,13 @@ object PwgRasterEncoder {
             }
         }
 
+        /** Count all written bytes including the header. The final count is the raster file size. */
         val bytesWritten: Long get() = counter.count
 
+        /** The first page ends where the second page header begins, or at EOF for a single page. */
         val firstPageEnd: Long get() = starts.getOrNull(1) ?: counter.count
 
+        /** Emit one page header; follow with [writeRows] strips covering the page. */
         fun beginPage() {
             val currentIndex = pageIndex++
             starts.add(counter.count)
@@ -362,6 +407,7 @@ object PwgRasterEncoder {
             }
         }
 
+        /** Encode every row of [bitmap] (width must match the page width). */
         fun writeRows(bitmap: Bitmap) {
             require(bitmap.width == setup.widthPx) {
                 "Row strip ${bitmap.width}x${bitmap.height} != page width ${setup.widthPx}"
@@ -369,6 +415,7 @@ object PwgRasterEncoder {
             encodeRows(out, bitmap, setup.pixelMode)
         }
 
+        /** Encode a complete page-sized bitmap (header + rows). */
         fun writePage(page: Bitmap) {
             require(page.width == setup.widthPx && page.height == setup.heightPx) {
                 "Page bitmap ${page.width}x${page.height} != setup ${setup.widthPx}x${setup.heightPx}"
@@ -399,11 +446,17 @@ object PwgRasterEncoder {
         }
 
         override fun write(b: ByteArray, off: Int, len: Int) {
+            // Write the buffer directly because FilterOutputStream forwards bytes individually.
             out.write(b, off, len)
             count += len
         }
     }
 
+    /**
+     * Scale/center [source] into the page (same math as [renderPage]) and stream
+     * it through [writer] in horizontal strips, keeping peak memory at one strip
+     * plus the source bitmap.
+     */
     fun writeScaledPage(
         writer: StreamWriter,
         source: Bitmap,
@@ -434,8 +487,13 @@ object PwgRasterEncoder {
         }
     }
 
+    /** Timing of one composed sheet, for the print log. */
     data class SheetStats(val composeMs: Long, val encodeMs: Long)
 
+    /**
+     * Compose one paper sheet directly from decoded page bitmaps and stream it
+     * through [writer] in strips.
+     */
     fun writeComposedSheet(
         writer: StreamWriter,
         sheet: PrintSheetLayout.Sheet,
@@ -511,6 +569,10 @@ object PwgRasterEncoder {
         return SheetStats(composeMs, encodeMs)
     }
 
+    /**
+     * Write a complete PWG/URF Raster stream for one or more pages.
+     * Each page bitmap is consumed (recycled) after encoding.
+     */
     fun encode(pages: List<Bitmap>, setup: PageSetup, out: OutputStream) {
         val effectiveSetup = if (setup.totalPages > 0) setup else setup.copy(totalPages = pages.size)
         val writer = StreamWriter(out, effectiveSetup)
@@ -520,68 +582,95 @@ object PwgRasterEncoder {
         }
     }
 
+    /**
+     * Encode directly to a byte array (convenience for IPP / tests).
+     */
     fun encodeToBytes(pages: List<Bitmap>, setup: PageSetup): ByteArray {
         val bos = ByteArrayOutputStream()
         encode(pages, setup, bos)
         return bos.toByteArray()
     }
 
+    // ── Page headers (PWG 1796B & Apple URF 32B) ───────────
+
     private fun writePwgPageHeader(out: OutputStream, s: PageSetup, backTransform: BackTransform) {
         val hdr = ByteArray(PWG_HEADER_SIZE)
 
+        // Offset 0: PwgRaster (64-byte CString)
         writeCString(hdr, 0, "PwgRaster")
 
+        // Offset 268: CutMedia = 0 (Never)
+        // Offset 272: Duplex = 1 (true) / 0 (false)
         writeIntAt(hdr, 272, if (s.isDuplex) 1 else 0)
 
+        // Offset 276: HWResolution[0] (cross-feed DPI)
         writeIntAt(hdr, 276, s.dpi)
+        // Offset 280: HWResolution[1] (feed DPI)
         writeIntAt(hdr, 280, s.dpi)
 
+        // Offset 308: LeadingEdge = 0 (ShortEdgeFirst)
+        // Offset 324: MediaPosition = 0 (Auto)
+        // Offset 340: NumCopies = 1
         writeIntAt(hdr, 340, 1)
+        // Offset 344: Orientation = 0 (Portrait)
 
+        // Offset 352: PageSize[0] (width in points)
         writeIntAt(hdr, 352, s.pageSizePtsW)
+        // Offset 356: PageSize[1] (height in points)
         writeIntAt(hdr, 356, s.pageSizePtsH)
 
+        // Offset 368: Tumble = 1 (short-edge) / 0 (long-edge or simplex)
         writeIntAt(hdr, 368, if (s.isTumble) 1 else 0)
 
+        // Offset 372: Width (pixels)
         writeIntAt(hdr, 372, s.widthPx)
+        // Offset 376: Height (pixels)
         writeIntAt(hdr, 376, s.heightPx)
 
         when (s.pixelMode) {
             PixelMode.SRGB_8 -> {
-                writeIntAt(hdr, 384, 8)
-                writeIntAt(hdr, 388, 24)
-                writeIntAt(hdr, 392, s.widthPx * 3)
-                writeIntAt(hdr, 400, 19)
-                writeIntAt(hdr, 420, 3)
+                writeIntAt(hdr, 384, 8)              // BitsPerColor
+                writeIntAt(hdr, 388, 24)             // BitsPerPixel
+                writeIntAt(hdr, 392, s.widthPx * 3)  // BytesPerLine
+                writeIntAt(hdr, 400, 19)             // ColorSpace = Srgb
+                writeIntAt(hdr, 420, 3)              // NumColors
             }
             PixelMode.SGRAY_8 -> {
-                writeIntAt(hdr, 384, 8)
-                writeIntAt(hdr, 388, 8)
-                writeIntAt(hdr, 392, s.widthPx)
-                writeIntAt(hdr, 400, 18)
-                writeIntAt(hdr, 420, 1)
+                writeIntAt(hdr, 384, 8)              // BitsPerColor
+                writeIntAt(hdr, 388, 8)              // BitsPerPixel
+                writeIntAt(hdr, 392, s.widthPx)      // BytesPerLine
+                writeIntAt(hdr, 400, 18)             // ColorSpace = Sgray
+                writeIntAt(hdr, 420, 1)              // NumColors
             }
             PixelMode.BLACK_1 -> {
-                writeIntAt(hdr, 384, 1)
-                writeIntAt(hdr, 388, 1)
-                writeIntAt(hdr, 392, (s.widthPx + 7) / 8)
-                writeIntAt(hdr, 400, 3)
-                writeIntAt(hdr, 420, 1)
+                writeIntAt(hdr, 384, 1)                     // BitsPerColor
+                writeIntAt(hdr, 388, 1)                     // BitsPerPixel
+                writeIntAt(hdr, 392, (s.widthPx + 7) / 8)   // BytesPerLine
+                writeIntAt(hdr, 400, 3)                     // ColorSpace = Black (K)
+                writeIntAt(hdr, 420, 1)                     // NumColors
             }
         }
+        // Offset 396: ColorOrder = 0 (Chunky)
 
+        // Offset 452: TotalPageCount (0 = unknown)
         writeIntAt(hdr, 452, s.totalPages.coerceAtLeast(0))
+        // Offset 456: CrossFeedTransform (1 or -1)
         writeIntAt(hdr, 456, backTransform.crossFeedTransform)
+        // Offset 460: FeedTransform (1 or -1)
         writeIntAt(hdr, 460, backTransform.feedTransform)
 
-        writeIntAt(hdr, 464, 0)
-        writeIntAt(hdr, 468, 0)
-        writeIntAt(hdr, 472, s.widthPx)
-        writeIntAt(hdr, 476, s.heightPx)
+        // Offset 464-479: ImageBox (full page)
+        writeIntAt(hdr, 464, 0)          // Left
+        writeIntAt(hdr, 468, 0)          // Top
+        writeIntAt(hdr, 472, s.widthPx)  // Right
+        writeIntAt(hdr, 476, s.heightPx) // Bottom
 
+        // Offset 480: AlternatePrimary = 0x00FFFFFF (white)
         writeIntAt(hdr, 480, 0x00FFFFFF)
+        // Offset 484: PrintQuality = 4 (Normal)
         writeIntAt(hdr, 484, 4)
 
+        // Offset 1732: PageSizeName (64-byte CString)
         if (s.pageSizeName.isNotEmpty()) {
             writeCString(hdr, 1732, s.pageSizeName)
         }
@@ -589,23 +678,38 @@ object PwgRasterEncoder {
         out.write(hdr)
     }
 
+    /**
+     * Apple Raster (`UNIRAST` / `image/urf`) 32-byte per-page header, matching
+     * OpenPrinting CUPS `_cupsRasterWriteHeader(CUPS_RASTER_WRITE_APPLE)`.
+     */
     private fun writeUrfPageHeader(out: OutputStream, s: PageSetup) {
         val hdr = ByteArray(URF_PAGE_HEADER_SIZE)
         val isColor = s.pixelMode == PixelMode.SRGB_8
+        // Byte 0: BitsPerPixel (8 for W8/sGray, 24 for SRGB24)
         hdr[0] = (if (isColor) 24 else 8).toByte()
+        // Byte 1: ColorSpace (0 = sGray / W8, 1 = sRGB / SRGB24)
         hdr[1] = (if (isColor) 1 else 0).toByte()
+        // Byte 2: Duplex (1 = NoDuplex, 2 = DuplexTumble / short-edge, 3 = DuplexNoTumble / long-edge)
         hdr[2] = when {
             !s.isDuplex -> 1
             s.isTumble -> 2
             else -> 3
         }.toByte()
+        // Byte 3: PrintQuality (4 = Normal)
         hdr[3] = 4
+        // Byte 4: MediaType (0 = auto), Byte 5: MediaPosition (0 = auto)
+        // Bytes 12..15: Width (pixels, big-endian)
         writeIntAt(hdr, 12, s.widthPx)
+        // Bytes 16..19: Height (pixels, big-endian)
         writeIntAt(hdr, 16, s.heightPx)
+        // Bytes 20..23: Resolution in DPI (big-endian)
         writeIntAt(hdr, 20, s.dpi)
         out.write(hdr)
     }
 
+    // ── Bitmap encoding (PackBits compression) ─────────────
+
+    /** Encode every row of [bitmap] as PackBits with line repeats. */
     private fun encodeRows(out: OutputStream, bitmap: Bitmap, pixelMode: PixelMode) {
         if (pixelMode != PixelMode.BLACK_1 && nativeReady && bitmap.config == Bitmap.Config.ARGB_8888) {
             val encoded = try {
@@ -622,6 +726,7 @@ object PwgRasterEncoder {
         encodeRowsKotlin(out, bitmap, pixelMode)
     }
 
+    /** Pure-Kotlin line encoder: one row at a time through getPixels. */
     private fun encodeRowsKotlin(out: OutputStream, bitmap: Bitmap, pixelMode: PixelMode) {
         val w = bitmap.width
         val h = bitmap.height
@@ -647,8 +752,10 @@ object PwgRasterEncoder {
                 repeatCount++
             }
 
+            // Emit line repeat count
             out.write(repeatCount - 1)
 
+            // PackBits encode the line
             packBitsEncodeLine(out, currentCopy, widthUnits, unit)
 
             y += repeatCount
@@ -669,10 +776,12 @@ object PwgRasterEncoder {
             val r = (argb shr 16) and 0xFF
             val g = (argb shr 8) and 0xFF
             val b = argb and 0xFF
+            // sRGB luminance
             grayRow[x] = ((r * 77 + g * 150 + b * 29) shr 8).toByte()
         }
     }
 
+    /** Interleaved RGB uses three bytes per pixel in R, G, B order. */
     private fun rgbRowFromArgb(pixelRow: IntArray, rgbRow: ByteArray, w: Int) {
         for (x in 0 until w) {
             val argb = pixelRow[x]
@@ -682,6 +791,11 @@ object PwgRasterEncoder {
         }
     }
 
+    /**
+     * PWG `black_1` (ColorSpace=3, Black): MSB-first 8 pixels per byte,
+     * bit 1 = black ink, bit 0 = white paper. Uses luminance threshold with
+     * 4x4 Bayer ordered dithering on mid-tones so gray strokes/templates remain legible!
+     */
     private val BAYER_4X4 = intArrayOf(
         15, 135, 45, 165,
         195, 75, 225, 105,
@@ -714,6 +828,7 @@ object PwgRasterEncoder {
         return true
     }
 
+    /** Encode one raster row with PackBits-style runs. [widthUnits] counts pixel units. */
     private fun packBitsEncodeLine(out: OutputStream, line: ByteArray, widthUnits: Int, unit: Int) {
         var pos = 0
         while (pos < widthUnits) {
@@ -724,7 +839,7 @@ object PwgRasterEncoder {
             }
 
             if (runLen >= 2) {
-                out.write(runLen - 1)
+                out.write(runLen - 1) // 0x00..0x7F
                 out.write(line, pos * unit, unit)
                 pos += runLen
             } else {
@@ -736,11 +851,13 @@ object PwgRasterEncoder {
                     litLen++
                     pos++
                 }
-                out.write(257 - litLen)
+                out.write(257 - litLen) // 0xFF..0x82
                 out.write(line, start * unit, litLen * unit)
             }
         }
     }
+
+    // ── Helpers ─────────────────────────────────────────────
 
     private fun writeIntAt(buf: ByteArray, offset: Int, value: Int) {
         buf[offset] = ((value shr 24) and 0xFF).toByte()

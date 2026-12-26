@@ -25,7 +25,9 @@ object DocConverter {
     external fun nativePreviewText(optionsJson: String, locale: String, bitmap: Bitmap): Int
     external fun nativePreviewPdfTone(optionsJson: String, bitmap: Bitmap): Int
     external fun nativePreviewComic(optionsJson: String, pageIndex: Int, bitmap: Bitmap): Int
+    /** The document preview's locator units as JSON, or {"error":code}. */
     external fun nativePreviewOutline(input: String, options: String, job: String): String
+    /** Renders page [page] of [unit] into [bitmap]: the unit's page count, or -status. */
     external fun nativePreviewPage(input: String, options: String, job: String, unit: Int, page: Int, bitmap: Bitmap, fitted: IntArray): Int
     external fun nativePreviewRelease()
 
@@ -49,6 +51,7 @@ object DocConverter {
         return mode == 1
     }
 
+    /** Only retry inaccessible public inputs. Keep the source identity for OCR across staging paths. */
     private fun process(input: File, target: File, options: JSONObject, ticket: ConversionSession.Ticket,
                         extracting: Boolean, sink: Progress?) {
         val json = JSONObject(options.toString()).put("sourceIdentity", sourceIdentity(input)).toString()
@@ -70,6 +73,7 @@ object DocConverter {
         process(input, stage, scoped, ticket, false, sink)
     }
 
+    /** The core finishes its page dump before the cancellable copy to shared storage. */
     internal fun publish(
         dest: File, options: JSONObject, cancelled: () -> Boolean,
         render: (File, JSONObject) -> Unit,
@@ -90,6 +94,7 @@ object DocConverter {
             null
         }
         if (stage == null) {
+            // Page images are optional. Never let the core write to the original, unstaged path.
             val scoped = JSONObject(options.toString()).apply { remove("pageImageDir") }
             Dirs.publish(dest, cancelled) { render(it, scoped) }
             return
@@ -97,6 +102,7 @@ object DocConverter {
         try {
             val scoped = JSONObject(options.toString()).put("pageImageDir", stage.absolutePath)
             Dirs.publish(dest, cancelled) { render(it, scoped) }
+            // The PDF is delivered. An optional cache failure must not mark it as failed or delete it.
             for (folder in stage.listFiles().orEmpty()) {
                 val manifest = File(folder, "manifest.json")
                 if (!manifest.isFile) continue

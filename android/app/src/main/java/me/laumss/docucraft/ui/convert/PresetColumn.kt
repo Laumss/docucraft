@@ -15,6 +15,7 @@ import me.laumss.docucraft.convert.Mode
 import me.laumss.docucraft.host.HcScale
 import me.laumss.docucraft.settings.*
 
+/** Two columns of illustrated built-in presets plus saved custom styles and a save button below. */
 internal object PresetColumn {
     fun activeLabel(mode: Mode, prefs: AppSettings): String {
         fun t(key: String) = Strings.t(key)

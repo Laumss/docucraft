@@ -20,9 +20,18 @@ import java.io.File
 import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.host.Element
 
+/**
+ * Draws the host's native Element list into either a print-resolution bitmap or
+ * a PdfDocument canvas. The PDF path keeps stroke contours and geometry as
+ * native drawing operations until the printer performs its final raster pass.
+ * Coordinates from contours, geometry, text boxes, picture rects and five-star
+ * records use actual note-page pixels supplied by sn-plugin-lib 0.2.3.
+ */
 object VectorPageRenderer {
 
     private const val PEN_TYPE_MARKER = 11
+    // Geometry.penWidth uses the host's hundredths-of-a-page-pixel fixed-point
+    // unit, matching the note app's EditLineView conversion before Paint.
     private const val GEOMETRY_PEN_WIDTH_SCALE = 100f
     private const val FIVE_STAR_THICKNESS_SCALE = 100f
     private const val TITLE_DARK_GRAY = 0x9D
@@ -54,6 +63,7 @@ object VectorPageRenderer {
         contourScale: PageContourFrame.Scale = PageContourFrame.Scale.IDENTITY,
     ): Bitmap {
         require(pageW > 0 && pageH > 0) { "invalid page size: ${pageW}x$pageH" }
+        // Preserve RGB if any gray level maps to a color.
         val effectiveColorMode = colorMode || InkColorRemap.isActive(inkMap)
         val scale = targetW.toFloat() / pageW
         val targetH = Math.round(pageH * scale).coerceAtLeast(1)
@@ -70,6 +80,11 @@ object VectorPageRenderer {
         }
     }
 
+    /**
+     * Draw one page in its original Android page coordinate system. The caller
+     * supplies the page-to-sheet transform on [canvas], allowing PdfDocument to
+     * retain handwriting contours, geometry and text as vector page content.
+     */
     fun drawVectorPage(
         canvas: Canvas,
         elements: List<Element>,
@@ -97,6 +112,7 @@ object VectorPageRenderer {
         else -> false
     }
 
+    // Input is already ordered from bottom to top within each content type.
     private fun drawPage(
         canvas: Canvas,
         elements: List<Element>,
@@ -129,6 +145,8 @@ object VectorPageRenderer {
         val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         try {
             if (document && base != null && markers.isNotEmpty()) {
+                // Composite only the PDF base. One opaque marker plane avoids cumulative
+                // darkening and keeps expensive blend operations out of PdfDocument.
                 val paper = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
                 try {
                     paper.eraseColor(Color.WHITE)
@@ -152,6 +170,7 @@ object VectorPageRenderer {
             base?.recycle()
         }
 
+        // Only one layer preview needs to be decoded at a time.
         val pictures = content.filter { it.type == Element.TRAIL_TYPE_PICTURE }
         for ((layer, group) in pictures.groupBy { if (document) 0 else it.layerNum }) {
             val loadPreview = lazy {
@@ -416,6 +435,7 @@ object VectorPageRenderer {
         canvas.restore()
     }
 
+    /** Host TEXT_DIGEST_CREATE appearance: brackets around an underlined label. */
     private fun drawDigestCreateMarker(
         canvas: Canvas,
         rect: RectF,
@@ -481,6 +501,7 @@ object VectorPageRenderer {
         }
     }
 
+    /** Apply the separate link color to frames, underlines, link text and chain icons. */
     private fun drawLink(
         canvas: Canvas,
         element: Element,
@@ -605,6 +626,8 @@ object VectorPageRenderer {
     ) {
         val picture = element.picture ?: return
         val rect = picture.rect ?: return
+        // picture.rect is already in Android page coordinates; map directly by
+        // the page-to-output scale.
         val left = minOf(rect.left, rect.right).toFloat()
         val top = minOf(rect.top, rect.bottom).toFloat()
         val right = maxOf(rect.left, rect.right).toFloat()
@@ -622,6 +645,7 @@ object VectorPageRenderer {
 
         val path = picture.picturePath.orEmpty()
         if (path.isNotEmpty() && File(path).exists()) {
+            // Use the original image directly when older firmware writes it to an accessible location.
             val bitmap = decodeSampledBitmap(
                 path,
                 destination.width().toInt().coerceAtLeast(1),
@@ -643,6 +667,7 @@ object VectorPageRenderer {
             AppLog.i(TAG, "picture path unreadable ($path), using layer preview crop")
         }
 
+        // Host previews include strokes on the same layer. Crop to the image bounds.
         val preview = layerPreview.value ?: return
         val px = preview.width.toFloat() / pageW
         val py = preview.height.toFloat() / pageH

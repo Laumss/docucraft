@@ -60,6 +60,7 @@ class DocumentPreviewTest {
         }
     }
 
+    /** Collects posted callbacks so a test decides when, and whether, they run. */
     private class Posts {
         val list = CopyOnWriteArrayList<() -> Unit>()
         private val count = Semaphore(0)
@@ -122,6 +123,7 @@ class DocumentPreviewTest {
         assertEquals(PreviewPosition(1,0), PreviewDefaults.position(p(5), Mode.COMIC, null))
         assertEquals(PreviewPosition(165,0), PreviewDefaults.position(p(166), Mode.COMIC, 165))
         assertEquals(PreviewPosition(0,0), PreviewDefaults.position(p(1), Mode.COMIC, null))
+        // Book-spread sheets hold two source pages: host page 12 (0-based) is on sheet 6.
         val sheets = PreviewOutline(true, List(25) { PreviewUnit("",1,0) }, pagesPerUnit = 2, sourcePages = 50)
         assertEquals(PreviewPosition(6,0), PreviewDefaults.position(sheets, Mode.PDF_RASTER, 12))
         assertEquals(PreviewPosition(24,0), PreviewDefaults.position(sheets, Mode.PDF_RASTER, 49))
@@ -419,6 +421,7 @@ class DocumentPreviewTest {
             val outline = outlineResult!!.getOrThrow()
             assertTrue(outline.landscape)
 
+            // PDF_RASTER with sourceLandscape=true renders exact landscape dimensions (2560x1920) for each requested page.
             preview.render(rasterItem, AppSettings(), PreviewPosition(0, 0),
                 twoPages = true, unitCount = 2, sourceLandscape = outline.landscape) { rasterResult = it }
             posts.await(1); posts.run()
@@ -432,6 +435,7 @@ class DocumentPreviewTest {
             assertFalse(options.getBoolean("pdfAutoOrientation"))
             assertEquals(2560, options.getInt("pageWidth"))
 
+            // Mode.REFLOW on the same landscape PDF still reflows into portrait pages and pairs 2 pages in landscape.
             val reflowItem = ConversionItem(listOf(pdf.path), Mode.REFLOW)
             preview.render(reflowItem, AppSettings(), PreviewPosition(0, 0),
                 twoPages = true, unitCount = 2, sourceLandscape = outline.landscape) { reflowResult = it }

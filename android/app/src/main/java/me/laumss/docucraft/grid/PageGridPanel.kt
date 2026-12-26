@@ -31,6 +31,13 @@ import me.laumss.docucraft.host.PanelWorkflow
 import me.laumss.docucraft.host.SideSlider
 import me.laumss.docucraft.host.jumpToDocumentPage
 
+/**
+ * Show the current document as a grid of saved PDF images or archive entries. Tap to navigate and
+ * close, long-press to enlarge, or swipe to change screens. Keep the previous screen until all
+ * incoming thumbnails arrive. Pinch around a page to change layouts. A6 devices start at 2×2 and
+ * other devices at 3×3. Portrait documents in landscape stay at 4×2. Side-slider scrubbing snaps to
+ * the current page and previous jump origins. Use A2 only while the panel is in the foreground.
+ */
 class PageGridPanel(
     ctx: ReactApplicationContext,
     module: PanelSurfaceHost,
@@ -40,25 +47,36 @@ class PageGridPanel(
     override val workflow = PanelWorkflow.PAGE_GRID
     override val entrySection: Int get() = PanelRoute.PAGE_GRID_SECTION
 
+    // Use the device's layouts and initial grid (2×2 on A6, 3×3 elsewhere).
     private val layouts = PageGridCache.layouts(ctx)
     private val defaultLevel = layouts.indexOf(PageGridCache.defaultLayout(ctx)).coerceAtLeast(0)
+    // Index into layouts. Reset to defaultLevel on each entry.
     private var level = defaultLevel
+    // Hide the pager to let thumbnails fill the screen. Swipe horizontally to navigate.
     private val showPager = false
 
     private var slider: SideSlider? = null
     private val main = Handler(Looper.getMainLooper())
 
     private companion object {
+        // Commit the current screen if scrubbing does not resume within this interval.
         const val SCRUB_CONTINUE_MS = 1500L
+        // Hide the indicator after lift-off. Show it again if scrubbing resumes.
         const val SCRUB_HIDE_MS = 300L
+        // Clamp slider travel per screen so short documents need less travel and long documents
+        // remain controllable.
         const val SCRUB_MIN_UNITS = 4f
         const val SCRUB_MAX_UNITS = 24f
+        // Snap to the starting screen and previous jump origins within this distance, bounded to
+        // 0.5–0.9 screens.
         const val SCRUB_SNAP_UNITS = 8f
         const val A2_OWNER = "page-grid"
     }
 
+    // This panel switched the plugin container to A2.
     private var a2Held = false
 
+    // Scrubbing includes the grace period after the finger lifts.
     private var scrubbing = false
     private var scrubRefPos = 0
     private var scrubRefScreen = 0
@@ -72,6 +90,7 @@ class PageGridPanel(
         }
     }
     private var scrubBar: PageGridScrubBar? = null
+    // Snap to prior grid jump origins, newest first.
     private var history: List<Int> = emptyList()
 
     private val sliderListener = object : SideSlider.Listener {
@@ -83,12 +102,15 @@ class PageGridPanel(
         override fun onScrubEnd() = scrubEnd()
     }
 
+    // Advance on document change or close so pending reads and decodes cannot update the panel.
     private var generation = 0
     private var doc: PageGridCache.Doc? = null
     private var spec: PageGridCache.Spec? = null
     private var currentPage: Int? = null
+    // Track the visible screen (-1 before first display) and the pending replacement.
     private var shownScreen = -1
     private var shownPages = IntRange.EMPTY
+    // Keep the first requested page as the anchor when the layout or viewport changes.
     private var anchorPage: Int? = null
     private var targetScreen: Int? = null
     private var screenToken = 0
@@ -98,6 +120,7 @@ class PageGridPanel(
     private var viewport: HcPagePickerViewport? = null
     private var pager: HcPagePickerPager? = null
     private var messageLabel: TextView? = null
+    // Long-press for a full-screen preview on white with a 2 px black frame. Tap anywhere to close.
     private var zoomOverlay: FrameLayout? = null
     private var zoomImage: ImageView? = null
     private var zoomTag = 0
@@ -109,6 +132,7 @@ class PageGridPanel(
                     if (zoomOverlay?.visibility == View.VISIBLE) hideZoom() else hide()
                     return true
                 }
+                // Consume slider keys while the plugin has focus. SideSlider handles navigation.
                 if (SideSlider.isSliderKey(event.keyCode)) {
                     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                         AppLog.i(TAG, "slider key ${event.keyCode} consumed")
@@ -177,8 +201,13 @@ class PageGridPanel(
         showMessage(msg)
     }
 
+    /**
+     * Request document metadata and the reader position in parallel. Wait for both before loading
+     * the current screen.
+     */
     private fun load(path: String) {
         val gen = ++generation
+        // checkDocumentBinding uses this path to close the panel when the reader switches files.
         boundDocumentPath = path
         finishScrub(land = false)
         history = emptyList()
@@ -233,6 +262,10 @@ class PageGridPanel(
         return w > 0 && h > 0 && PageGridCache.isFixedLandscapeGrid(w, h, d)
     }
 
+    /**
+     * Size cells from the measured area and zoom level. Use 4×2 for portrait documents in landscape
+     * and remember the dimensions for preloading.
+     */
     private fun currentSpec(): PageGridCache.Spec? {
         val vp = viewport ?: return null
         val d = doc ?: return null
@@ -251,6 +284,7 @@ class PageGridPanel(
         showPage(anchorPage ?: currentPage ?: 0, force = true)
     }
 
+    /** Show the screen containing [page]. Defer until layout if the grid is still unmeasured. */
     private fun showPage(page: Int, force: Boolean = false) {
         val d = doc ?: return
         anchorPage = page
@@ -258,9 +292,10 @@ class PageGridPanel(
         showScreen(d.screenOf(page, sp.perScreen), force)
     }
 
+    /** Keep the old screen visible until all pages of [screen] are ready. */
     private fun showScreen(screen: Int, force: Boolean = false) {
         val d = doc ?: return
-        val sp = currentSpec() ?: return
+        val sp = currentSpec() ?: return  // Retry in the layout callback once the grid has dimensions.
         val s = screen.coerceIn(0, d.screenCount(sp.perScreen) - 1)
         anchorPage = s * sp.perScreen
         if (!force && s == shownScreen && targetScreen == null) return
@@ -269,6 +304,7 @@ class PageGridPanel(
         val gen = generation
         PageGridCache.ensureScreen(
             d, sp, s, PageGridCache.PRIORITY_SCREEN,
+            // Use the old thumbnail while annotations render, then update just that cell.
             onFresh = { page, bmp ->
                 if (gen == generation && doc === d && spec == sp && shownScreen == s) {
                     (cells[page]?.tag as? ImageView)?.setImageBitmap(bmp)
@@ -289,6 +325,7 @@ class PageGridPanel(
         if (next != base) showScreen(next)
     }
 
+    /** Spread (+1) for fewer columns or pinch (-1) for more. Spreading from 2×2 closes the grid. */
     private fun zoom(step: Int, x: Float, y: Float) {
         if (doc == null || scrubbing || zoomOverlay?.visibility == View.VISIBLE) return
         if (isFixedLandscapeGrid()) {
@@ -302,6 +339,7 @@ class PageGridPanel(
             return
         }
         if (next < 0) {
+            // The smallest thumbnails use three columns on A6 devices and four on other devices.
             AppLog.i(TAG, "pinch at ${layouts[level]}: no smaller layout")
             return
         }
@@ -324,6 +362,7 @@ class PageGridPanel(
         showPage(anchor, force = true)
     }
 
+    /** Find the page under viewport coordinates ([x], [y]). */
     private fun pageAt(x: Float, y: Float): Int? {
         val g = grid ?: return null
         for ((page, cell) in cells) {
@@ -335,6 +374,10 @@ class PageGridPanel(
         return null
     }
 
+    /**
+     * Ignore taps and long presses within 800 ms of a side-slider gesture to prevent accidental edge
+     * touches.
+     */
     private fun sliderBlocksTap(kind: String, page: Int): Boolean {
         if (slider?.blocksTap() != true) return false
         AppLog.i(TAG, "$kind p${page + 1} ignored: side slider")
@@ -350,6 +393,7 @@ class PageGridPanel(
     private fun scrubUnits(d: PageGridCache.Doc, sp: PageGridCache.Spec): Float =
         (SideSlider.LENGTH.toFloat() / d.screenCount(sp.perScreen)).coerceIn(SCRUB_MIN_UNITS, SCRUB_MAX_UNITS)
 
+    /** Anchor [pos] to the current screen when a drag begins or resumes. */
     private fun scrubStart(pos: Int) {
         val d = doc ?: return
         val sp = spec ?: return
@@ -378,7 +422,9 @@ class PageGridPanel(
         val sp = spec ?: return
         val count = d.screenCount(sp.perScreen)
         val unit = scrubUnits(d, sp)
+        // Decreasing positions move forward, matching a quick forward swipe (down on Manta).
         var exact = scrubRefScreen - (pos - scrubRefPos) / unit
+        // Reanchor at the boundary so reversing direction takes effect immediately.
         if (exact < 0f || exact > count - 1f) {
             exact = exact.coerceIn(0f, count - 1f)
             scrubRefScreen = exact.roundToInt()
@@ -402,6 +448,10 @@ class PageGridPanel(
         main.postDelayed(landScrub, SCRUB_CONTINUE_MS)
     }
 
+    /**
+     * End scrubbing. When [land] is set, finish loading the target or preload its neighbors if
+     * already visible.
+     */
     private fun finishScrub(land: Boolean) {
         main.removeCallbacks(landScrub)
         main.removeCallbacks(hideScrubBar)
@@ -420,9 +470,11 @@ class PageGridPanel(
                 showScreen(scrubScreen, force = true)
             }
         }
+        // Request the final screen before cancelling scrub-only work so its pages survive cancellation.
         PageGridCache.dropScrubRequests()
     }
 
+    /** Swap in [screen] once complete. New scrub requests supersede pending screens before decoding. */
     private fun showScrubScreen(d: PageGridCache.Doc, sp: PageGridCache.Spec, screen: Int) {
         targetScreen = screen
         anchorPage = screen * sp.perScreen
@@ -452,6 +504,7 @@ class PageGridPanel(
         bar.invalidate()
     }
 
+    /** Switch the plugin container to A2 while the grid is visible. */
     private fun holdA2() {
         if (a2Held) return
         a2Held = EinkRefresh.apply(ctx, rootView, EinkRefresh.MODE_A2, A2_OWNER)
@@ -465,6 +518,7 @@ class PageGridPanel(
         AppLog.i(TAG, "A2 off")
     }
 
+    /** Start decoding the destination on drag start so it is ready by release. */
     private fun prepareTurn(delta: Int) {
         val d = doc ?: return
         val sp = spec ?: return
@@ -490,6 +544,7 @@ class PageGridPanel(
         module.panelSurface()?.layoutContentNow()
     }
 
+    /** Present [bitmaps] together. Preload the adjacent screens outside scrub mode. */
     private fun build(
         d: PageGridCache.Doc,
         sp: PageGridCache.Spec,
@@ -530,6 +585,7 @@ class PageGridPanel(
         shownPages = pages
         targetScreen = null
         pager?.update(screen, d.screenCount(sp.perScreen))
+        // The host defers native layout, so measure and position the grid during this event.
         val visibleRows = (pages.count() + columns - 1) / columns
         val contentH = (0 until visibleRows).sumOf { sp.rowHeight(it) }
         g.layoutParams = FrameLayout.LayoutParams(sp.innerW, contentH, Gravity.TOP)
@@ -547,6 +603,10 @@ class PageGridPanel(
         PageGridCache.ensureScreen(d, sp, screen - 1, PageGridCache.PRIORITY_NEIGHBOR)
     }
 
+    /**
+     * Center each thumbnail horizontally, leaving room for the bottom rule. Overlay its page number
+     * at the lower left.
+     */
     private fun makeCell(
         page: Int,
         width: Int,
@@ -557,6 +617,7 @@ class PageGridPanel(
         lineBottom: Boolean,
     ): View {
         val current = page == currentPage
+        // Inset the page number by the current page's border width to keep the frame clear of the text.
         val frame = HcScale.px(ctx, 6).coerceAtLeast(3)
         val availH = height - if (lineBottom) spec.lineWidth else 0
         val imageLeft = (width - spec.boxW) / 2
@@ -629,6 +690,7 @@ class PageGridPanel(
 
     private fun buildZoomOverlay(): View {
         val overlay = FrameLayout(ctx).apply {
+            // Use white because translucent black dithers to gray dots on e-ink.
             setBackgroundColor(Color.WHITE)
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(-1, -1)
@@ -687,6 +749,7 @@ class PageGridPanel(
         }
     }
 
+    /** Measure and position the overlay now because the host defers native layout. */
     private fun layoutOverlay(overlay: View) {
         val parent = overlay.parent as? View ?: return
         if (parent.width <= 0 || parent.height <= 0) return
@@ -728,6 +791,8 @@ class PageGridPanel(
     }
 
     override fun clearContent(preserveDocumentSource: Boolean) {
+        // Restore the host refresh mode immediately on close or jump. Keep thumbnails in
+        // PageGridCache for the next visit.
         finishScrub(land = false)
         releaseA2Now()
         PageGridCache.dropScrubRequests()
@@ -757,6 +822,7 @@ class PageGridPanel(
 
 }
 
+/** Draw a thin rule between cells, omitting the outer right and bottom edges. */
 private class PageGridCell(
     ctx: Context,
     private val lineRight: Boolean,

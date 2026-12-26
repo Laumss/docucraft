@@ -15,6 +15,9 @@
 
 namespace docucraft {
 
+// Fixed-size thread pool. submit() returns a std::future for the task's
+// return value. Destructor signals shutdown and joins all workers — any
+// in-flight tasks complete first.
 class ThreadPool {
 public:
     explicit ThreadPool(int threads) : stop_(false) {
@@ -76,6 +79,6 @@ private:
     bool                              stop_;
 };
 
-}
+}  // namespace docucraft
 
 #endif

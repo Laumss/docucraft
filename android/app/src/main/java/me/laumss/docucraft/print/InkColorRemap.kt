@@ -5,8 +5,10 @@ import android.graphics.BitmapFactory
 import java.io.FileOutputStream
 import me.laumss.docucraft.common.Strings
 
+/** Map the three Supernote grayscale ink levels to user-selected colors. */
 object InkColorRemap {
 
+    /** Options are 0 original, 1 blue, 2 brown and 3 pale gray. */
     val OPTION_LABELS: List<String>
         get() = listOf(
             Strings.t("ink_original"),
@@ -15,6 +17,7 @@ object InkColorRemap {
             Strings.t("ink_gray"),
         )
 
+    /** Opaque target colors in [OPTION_LABELS] order. */
     val TARGET_COLORS = intArrayOf(
         0,
         0xFF2775A0.toInt(),
@@ -22,8 +25,10 @@ object InkColorRemap {
         0xFF88979B.toInt(),
     )
 
+    /** Source grayscale anchors for black, dark gray and light gray. */
     private val GRAY_ANCHORS = intArrayOf(0, 157, 201)
 
+    /** Map luminance to an ink bucket. Use -1 for near-white pixels, including white pen and paper. */
     fun bucketForGray(gray: Int): Int = when {
         gray >= 230 -> -1
         gray >= 179 -> 2
@@ -31,6 +36,7 @@ object InkColorRemap {
         else -> 0
     }
 
+    /** Map the penColor grayscale value through [map] for precise rendering. */
     fun mappedTarget(gray: Int, map: IntArray?): Int? {
         if (map == null) return null
         val bucket = bucketForGray(gray)
@@ -40,13 +46,16 @@ object InkColorRemap {
         return TARGET_COLORS[target]
     }
 
+    /** Check whether any entry requests a color change. */
     fun isActive(map: IntArray?): Boolean = map != null && map.any { it in 1..3 }
 
+    /** Recolor the PNG in place, restricting the fast path to near-neutral pixels. */
     fun remapFile(path: String, map: IntArray) {
         if (!isActive(map)) return
         editPng(path) { bitmap -> remapSplit(bitmap, emptyList(), map, null) }
     }
 
+    /** Apply document text colors only inside PDF text line boxes. */
     fun remapFileInBoxes(path: String, map: IntArray, boxes: FloatArray) {
         if (!isActive(map) || boxes.size < 4) return
         editPng(path) { bitmap ->
@@ -66,6 +75,7 @@ object InkColorRemap {
         }
     }
 
+    /** Use [areas] in full-page pixel coordinates for fast note rendering. */
     fun remapFileSplit(path: String, outside: IntArray?, inside: IntArray?, areas: List<android.graphics.RectF>) {
         val out = outside?.takeIf { isActive(it) }
         val inn = inside?.takeIf { isActive(it) }
@@ -86,6 +96,7 @@ object InkColorRemap {
         return rect.takeIf { it[2] > it[0] && it[3] > it[1] }
     }
 
+    /** Apply [inside] within the union of [rects] and [outside] elsewhere, one row at a time. */
     private fun remapSplit(bitmap: Bitmap, rects: List<IntArray>, outside: IntArray?, inside: IntArray?) {
         val w = bitmap.width
         val h = bitmap.height
@@ -135,12 +146,14 @@ object InkColorRemap {
         }
     }
 
+    /** Preserve colored, near-white and translucent pixels when applying [map]. */
     internal fun remapPixel(color: Int, map: IntArray): Int {
         val alpha = color ushr 24
         if (alpha < 0x20) return color
         val r = (color shr 16) and 0xFF
         val g = (color shr 8) and 0xFF
         val b = color and 0xFF
+        // Limit changes to near-neutral pixels so colored content keeps its original appearance.
         if (maxOf(r, g, b) - minOf(r, g, b) > 24) return color
         val lum = (r * 77 + g * 150 + b * 29) shr 8
         val bucket = bucketForGray(lum)
@@ -162,7 +175,9 @@ object InkColorRemap {
         return (alpha shl 24) or (nr shl 16) or (ng shl 8) or nb
     }
 
+    /** Decode a mutable bitmap, apply [edit] and save the PNG to the same path. */
     private inline fun editPng(path: String, edit: (Bitmap) -> Unit) {
+        // decodeFile returns an immutable bitmap. Calling setPixels on it throws IllegalStateException.
         val decoded = BitmapFactory.decodeFile(path)
             ?: throw IllegalStateException(Strings.t("ink_read_failed", path))
         val bitmap = decoded.copy(Bitmap.Config.ARGB_8888, true)

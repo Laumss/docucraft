@@ -17,6 +17,7 @@ import me.laumss.docucraft.host.HcScale
 
 internal data class StepperRefs(val value: TextView, val slider: SeekBar)
 
+/** Match the settings slider's active appearance while dragging. */
 private class HistorySeekBar(ctx: Context) : SeekBar(ctx) {
     private var changing = false
 
@@ -33,11 +34,13 @@ private class HistorySeekBar(ctx: Context) : SeekBar(ctx) {
         if (!isChanging) {
             setStroke(HcScale.px(context, 2).coerceAtLeast(1), Color.BLACK)
         }
+        // Keep the same 26dp diameter before, during, and after dragging.
         val size = HcScale.dp(context, 26)
         setSize(size, size)
     }
 }
 
+/** Draw the increment and decrement controls directly for consistent rendering. */
 internal class DrawnStepperButton(ctx: Context, private val plus: Boolean) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -66,6 +69,7 @@ internal fun buildTextStepper(
     onMinus: () -> Unit,
     onPlus: () -> Unit,
     onSliderProgress: ((Int) -> Unit)? = null,
+    /** True when a slider drag starts, false when it ends. */
     onTracking: ((Boolean) -> Unit)? = null,
     maxProgress: Int = 100,
 ): LinearLayout {
@@ -167,6 +171,8 @@ internal fun buildTextStepper(
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                 updateEndpointButtons(progress)
                 if (!fromUser) {
+                    // A model refresh updates this row's own baseline only.
+                    // Without this, the next drag replays a stale delta.
                     last = progress
                     return
                 }
@@ -179,6 +185,9 @@ internal fun buildTextStepper(
                         if (direction > 0) onPlus() else onMinus()
                     }
                 }
+                // The callback may round to a discrete model step and
+                // refresh this row synchronously. Keep the actual visual
+                // position as the next drag baseline.
                 last = seekBar.progress
             }
             override fun onStartTrackingTouch(seekBar: SeekBar) {

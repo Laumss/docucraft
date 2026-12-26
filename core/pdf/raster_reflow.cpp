@@ -46,22 +46,31 @@ struct PdfWriteError : std::runtime_error {
 };
 struct Line { std::string key; fz_rect box; };
 
-constexpr float kBaseFillMinSidePt = 8.0f;
-constexpr float kBaseFillCoverage = 0.6f;
-constexpr float kBaseStrokeMinPt = 8.0f;
+// Page layers for the two-layer tone (render/pdf_bitmap_processor.h). Ink is
+// what dark enhancement is for: text, stroked lines, thin filled rules,
+// stencil masks, 1-bit images and page scans. Base is pictures, shadings,
+// pattern fills and filled areas. The survey pass (no target) measures the
+// page; the filter pass forwards everything except ink drawing into a
+// display list. Clips, groups, soft-mask definitions and pattern cells are
+// always forwarded, so the base list replays with balanced state.
+constexpr float kBaseFillMinSidePt = 8.0f;  // thinner fills are rules
+constexpr float kBaseFillCoverage = 0.6f;   // one subpath covers its bbox
+constexpr float kBaseStrokeMinPt = 8.0f;    // highlighter-style strokes
 constexpr float kScanPageCoverage = 0.5f;
 constexpr int kScanMaxVisibleChars = 200;
 
 struct LayerDevice {
     fz_device super;
-    fz_device* target;
+    fz_device* target;         // nullptr during the survey pass
     fz_rect page;
-    int maskDepth;
-    int tileDepth;
+    int maskDepth;             // inside a soft-mask definition
+    int tileDepth;             // inside a pattern cell
+    // Survey results.
     int visibleChars;
-    float imageArea;
-    bool scanPage;
-    int baseItems;
+    float imageArea;           // picture area clipped to the page, pt²
+    // Filter pass.
+    bool scanPage;             // page-sized pictures are a scan: ink
+    int baseItems;             // forwarded drawing that is not plain white
     std::vector<fz_rect>* images;
 };
 
@@ -80,6 +89,7 @@ bool nearWhite(fz_context* ctx, fz_colorspace* cs, const float* color) {
     return ok && gray >= 0.98f;
 }
 
+// Largest subpath area (shoelace over the control polygon) in device space.
 struct AreaWalk {
     fz_matrix ctm;
     fz_point start{}, cur{};
@@ -110,6 +120,9 @@ void awClose(fz_context*, void* arg) {
     a->edge(a->start);
 }
 
+// A filled area (box, band, chart bar) rather than glyph outlines or a rule:
+// both sides at least kBaseFillMinSidePt and one subpath covering most of the
+// bounding box. Outlined text fails the coverage test; rules fail the size.
 bool isAreaFill(fz_context* ctx, const fz_path* path, fz_matrix ctm) {
     const fz_rect box = fz_bound_path(ctx, path, nullptr, ctm);
     const float w = box.x1 - box.x0, h = box.y1 - box.y0;
@@ -192,6 +205,8 @@ void lyFillImage(fz_context* ctx, fz_device* dev, fz_image* image, fz_matrix ctm
         return;
     }
     if (!passAll(d)) {
+        // Black-and-white images are line art or scanned text; a page-sized
+        // picture on a page without real text is a scan. Both are ink.
         if (image->bpc <= 1 || d->scanPage) return;
         if (alpha > 0) {
             ++d->baseItems;
@@ -291,8 +306,10 @@ struct Source {
     fz_document* doc = nullptr;
     fz_page* page = nullptr;
     fz_display_list* list = nullptr;
+    // Page without its ink (see LayerDevice); nullptr when nothing but ink
+    // and plain white fills was drawn.
     fz_display_list* baseList = nullptr;
-    std::vector<fz_rect> pictures;
+    std::vector<fz_rect> pictures;   // base-layer pictures, page space
     fz_stext_page* text = nullptr;
     fz_rect bounds{};
     explicit Source(fz_context* c) : ctx(c) {}
@@ -304,6 +321,11 @@ struct Source {
     }
     int pageIndex = -1;
     bool scanPage = false;
+    // ignoreText (Options::pdfIgnoreText): the embedded text is replaced by
+    // an empty page, so every text-based step falls back to pixels. `ocr`:
+    // recognized lines of this page (ocr/pdf_ocr.h), used when the page has
+    // no text of its own; seams, columns, line spacing and the text layer
+    // then work from them like from a native text layer.
     void open(fz_document* document, int index, bool ignoreText = false,
               const PdfOcrPage* ocr = nullptr) {
         doc = document;
@@ -325,6 +347,7 @@ struct Source {
         } fz_catch(ctx) {}
         if (!ok) throw std::runtime_error("PDF page load failed");
     }
+    // Survey the page, then record its base layer. Returns a log summary.
     std::string buildBase() {
         fz_device* dev = nullptr; fz_display_list* out = nullptr;
         int visible = 0, items = 0; float imageArea = 0; bool scan = false;
@@ -374,6 +397,7 @@ struct Source {
         bool ok = false; fz_var(pix); fz_var(dev); fz_var(ok);
         fz_try(ctx) {
             pix = fz_new_pixmap_with_data(ctx, fz_device_gray(ctx), width, height, nullptr, 0, stride, samples);
+            // Only clear the strip, preserving adjacent canvas margins.
             for (int y = 0; y < height; ++y)
                 std::fill_n(samples + (size_t)y * stride, width, uint8_t(255));
             dev = fz_new_draw_device(ctx, fz_identity, pix);
@@ -444,10 +468,15 @@ struct Source {
                 bool bottom = l->bbox.y0 > bounds.y1 - height * .15f;
                 if (!top && !bottom) continue;
                 std::string key = top ? "T:" : "B:";
+                // Include vertical position so a repeated body title at a
+                // different location does not become a running header.
                 key += std::to_string((int)std::lround((l->bbox.y0-bounds.y0)/height*100));
                 key += ':';
                 for (auto* ch=l->first_char; ch; ch=ch->next) {
                     if (ch->c <= 32) continue;
+                    // Running titles often vary by Arabic or Chinese volume
+                    // number. Collapse each numeral run; position remains part
+                    // of the signature so a chapter title stays distinct.
                     const bool numeral = (ch->c >= '0' && ch->c <= '9') ||
                         ch->c==0x4e00 || ch->c==0x4e8c || ch->c==0x4e09 ||
                         ch->c==0x56db || ch->c==0x4e94 || ch->c==0x516d ||
@@ -468,6 +497,7 @@ struct EdgeModel {
     Cuts rasterCuts;
     std::set<std::string> textKeys;
 };
+// At most eight header samples and 8 MiB of gray pixels per conversion.
 struct ProbeCache {
     std::map<int, Bitmap8> pages;
     size_t remaining = 8u << 20;
@@ -507,6 +537,9 @@ EdgeModel detectCuts(fz_context* ctx, fz_document* doc, int count, bool ignoreTe
             hit.cut=std::max(hit.cut, hit.top ?
                 (line.box.y1-src.bounds.y0+2)/h : (src.bounds.y1-line.box.y0+2)/h);
         }
+        // Scanned PDFs: matching edge-band bitmaps across pages provide the
+        // same repeated-header evidence as text. Only bands separated from
+        // the body by white rows qualify; a scan with changing content is kept.
         if (lines.empty()) {
             auto bm=probes.take(i);
             if (bm.pixels.empty()) bm=src.probe();
@@ -551,6 +584,8 @@ Cuts pageCuts(const Source& src, const Bitmap8& probe, const EdgeModel& model) {
         if(line.key[0]=='T') out.top=std::max(out.top,(line.box.y1-src.bounds.y0+2)/h);
         else out.bottom=std::max(out.bottom,(src.bounds.y1-line.box.y0+2)/h);
     }
+    // Include a rule immediately adjacent to a detected running header/footer.
+    // The short search is limited to that edge's detected text neighborhood.
     for(int edge=0;edge<2;++edge) {
         float& cut=edge ? out.bottom : out.top;
         if(cut<=0) continue;
@@ -566,6 +601,9 @@ Cuts pageCuts(const Source& src, const Bitmap8& probe, const EdgeModel& model) {
     return out;
 }
 
+// The low-resolution probe includes a guard column. Remove its residual
+// paper at output resolution after tone processing, retaining explicit margins.
+// Return the translation needed by the searchable text and link rectangles.
 int tightenSpreadLeaf(Bitmap8& page, int left, int right) {
     const int stride=page.width;
     int first=left, end=stride-right;
@@ -575,7 +613,7 @@ int tightenSpreadLeaf(Bitmap8& page, int left, int right) {
         return true;
     };
     while(first<end && paper(first)) ++first;
-    if(first==end) return 0;
+    if(first==end) return 0; // A blank leaf still occupies its place.
     while(end>first && paper(end-1)) --end;
     const int dx=first-left;
     page.width=end-first+left+right;
@@ -602,16 +640,24 @@ fz_rect cropBody(const Bitmap8& bm, fz_rect page, Cuts cuts, int* edgeRules) {
         std::min(page.y1,page.y0+y1*s)};
 }
 
+// Sorted legal cut positions in scaled source-strip coordinates, under three
+// rules from strict to loose. strict: raster gap outside every overlapping
+// text line box. tight: raster gap outside glyph ink bands. ink: raster gap.
 struct Breaks {
     std::vector<int> strict, tight, ink;
-    std::vector<PdfVerticalRule> rules;
+    std::vector<PdfVerticalRule> rules;  // output columns a seam may cross
 };
 
 Breaks safeBreaks(Source& src, fz_rect crop, float outputScale, int stripHeight) {
+    // Render the actual crop: full-page probe rows use a different origin and
+    // height. Mixing those coordinates can select a cut through a formula.
     const float s=720.f/(crop.x1-crop.x0);
     const int h=std::max(1,(int)std::ceil((crop.y1-crop.y0)*s));
     if(h>16384) throw std::runtime_error("PDF crop aspect ratio exceeds probe limit");
     const auto bm=src.render(720,h,fz_matrix{s,0,0,s,-crop.x0*s,-crop.y0*s});
+    // A page-long rule (say a web page's content border) has ink in every row
+    // and would leave no seam at all, so seams may cross it. Found with a paler
+    // threshold than ink: a hairline is lighter here than at the output scale.
     const auto rules=findPdfVerticalRules(bm.pixels.data(),bm.width,0,h,251);
     std::vector<bool> crossable(bm.width,false);
     for(const auto& rule:rules) for(int x=rule.x0;x<rule.x1;++x) crossable[x]=true;
@@ -625,6 +671,10 @@ Breaks safeBreaks(Source& src, fz_rect crop, float outputScale, int stripHeight)
         const int y1=std::clamp((int)std::ceil((bottom-crop.y0)*s)+1,0,h);
         for(int y=y0;y<y1;++y) rows[y]=true;
     };
+    // Protect overlapping text spans together, including superscripts and
+    // tall brackets. A bottom edge of one span may cross another span.
+    // The tight rule protects each glyph's ink band instead: font boxes of
+    // dense paper text (10pt on 12pt) nearly touch and leave no seam.
     for(auto* b=src.text->first_block;b;b=b->next) {
         if(b->type!=FZ_STEXT_BLOCK_TEXT) continue;
         for(auto* l=b->u.t.first_line;l;l=l->next) {
@@ -636,6 +686,11 @@ Breaks safeBreaks(Source& src, fz_rect crop, float outputScale, int stripHeight)
                     mark(tight,ch->origin.y-ch->size*0.72f,ch->origin.y+ch->size*0.22f);
         }
     }
+    // Require a continuous blank band around every seam. The midpoint keeps
+    // both neighboring lines away from the physical raster boundary.
+    // Every candidate uses the same union of raster ink and text geometry.
+    // In particular, a question number's baseline is not a legal boundary:
+    // its matrix or fraction can extend above it in separate PDF text blocks.
     constexpr int kBlankRows=3;
     auto cuts=[&](const std::vector<bool>& rows) {
         std::vector<int> out;
@@ -654,6 +709,7 @@ Breaks safeBreaks(Source& src, fz_rect crop, float outputScale, int stripHeight)
         }
         return out;
     };
+    // Two output columns of slack for rounding and antialiasing.
     std::vector<PdfVerticalRule> outputRules;
     const float toOutput=outputScale/s;
     for(const auto& rule:rules)
@@ -661,6 +717,11 @@ Breaks safeBreaks(Source& src, fz_rect crop, float outputScale, int stripHeight)
     return {cuts(occupied),cuts(tight),cuts(ink),std::move(outputRules)};
 }
 
+// Rows [y, y+rows) of a region rendered once at the output scale, or an empty
+// bitmap when there is no such region or the rows fall outside it. Each MuPDF
+// render of a scanned page decodes and color-converts the whole image again
+// (about 1.5 s on the device whatever the strip height), so strips and seam
+// checks read the region instead of rendering their own rows.
 Bitmap8 regionRows(const Bitmap8* region, int y, int rows) {
     Bitmap8 out;
     if(!region || region->pixels.empty() || y<0 || rows<=0 || y+rows>region->height) return out;
@@ -670,6 +731,8 @@ Bitmap8 regionRows(const Bitmap8* region, int y, int rows) {
     return out;
 }
 
+// Recheck the chosen boundary at the exact output scale and pixel origin.
+// Probe rounding must not turn a narrow whitespace band into a clipped stroke.
 bool clearSeam(Source& src, fz_rect crop, float scale, int width, int offset,
                const std::vector<PdfVerticalRule>& rules, const Bitmap8* region = nullptr) {
     constexpr int guard=2;
@@ -685,6 +748,9 @@ bool clearSeam(Source& src, fz_rect crop, float scale, int width, int offset,
         [](uint8_t pixel) { return pixel>=235; });
 }
 
+// Cut row for `rows` output rows from offset down, or -1: the last gap between
+// text lines (render/pdf_text_gaps.h), judged against the band's paper level so
+// that gray scans and specks do not hide it.
 int textGapCut(Source& src, fz_rect crop, float scale, int width, int offset, int rows,
                const std::vector<PdfVerticalRule>& rules, const Bitmap8* region = nullptr) {
     if(rows<=0) return -1;
@@ -707,6 +773,8 @@ int textGapCut(Source& src, fz_rect crop, float scale, int width, int offset, in
     return findPdfTextLineGap(rowInk,width);
 }
 
+// Share of the page covered by pictures. Below kFlateMaxPictureArea a page can
+// be stored as 4-bit Flate: small ornaments lose nothing the panel could show.
 constexpr double kFlateMaxPictureArea=0.02;
 double pictureAreaShare(const std::vector<ImageRect>& rects, int width, int height) {
     if(width<=0 || height<=0) return 0;
@@ -753,6 +821,7 @@ void addGlyphs(Source& src, fz_rect crop, float scale, int offset, int height,
             PlacedGlyph g{};
             g.x=left+(ch->origin.x-crop.x0)*scale;
             g.y=top+y-offset; g.fontPx=ch->size*scale;
+            // Source advance (quad spans origin → origin+advance along the line).
             g.advance=std::hypot(ch->quad.ur.x-ch->quad.ul.x,ch->quad.ur.y-ch->quad.ul.y)*scale;
             g.fontSlot=FontSlot::Regular;
             char utf[8]; int n=fz_runetochar(utf,ch->c); g.sourceUtf8.assign(utf,n);
@@ -762,6 +831,7 @@ void addGlyphs(Source& src, fz_rect crop, float scale, int offset, int height,
 }
 }
 
+// bitmaps: preview, keep the finished pages instead of writing `output`.
 static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
     const std::filesystem::path& output, const Options& opts,
     const char* jobId, ink_progress_cb progress, void* user, Logger* log,
@@ -800,18 +870,22 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
         auto checkCancel=[jobId] { if(jobCancelled(jobId)) throw JobCancelled(); };
         report(INK_STAGE_PARSE,0);
         checkCancel();
+        // Text recognition runs first, as its own progress stage, on every
+        // core; its results stand in for the missing text layer below.
         const bool autoCuts=(opts.pdfTrim || opts.pdfAutoCuts) && (opts.pdfHeaderCutPercent<0 || opts.pdfFooterCutPercent<0);
         ProbeCache probes;
         PdfOcrText ocrText;
         if(opts.pdfOcr) {
             PdfOcrRequest request;
-            request.compute=!bitmaps;
+            request.compute=!bitmaps;   // previews read cached results only
             request.ignoreText=opts.pdfIgnoreText;
             request.identity=pdfSourceIdentity(input,opts.sourceIdentity);
             request.cacheDir=pdfOcrCacheDir(opts.ocrCacheDir);
             const int hardware=std::max(1,(int)std::thread::hardware_concurrency());
             request.threads=opts.threadCount>0 ? opts.threadCount : std::min(4,hardware);
             request.jobId=jobId;
+            // Previews and page limits recognize only the pages they show
+            // (a source page fills at most a few output pages).
             if(opts.pdfPreviewSourcePage>=0)
                 request.pages.push_back(std::clamp(opts.pdfPreviewSourcePage,0,count-1));
             else if(opts.pdfMaxOutputPages>0)
@@ -820,6 +894,8 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
             request.progress=[&](int done,int total) {
                 report(INK_STAGE_OCR,total>0 ? 100*done/total : 100);
             };
+            // A probe depends only on pixels. Start it while OCR workers
+            // recognize the page. Header decisions still wait for OCR text.
             if (autoCuts && !bitmaps && count>1) request.onSubmitted=[&](int index) {
                 if (index>=8 || currentJobCancelled()) return;
                 Source src(ctx);
@@ -841,6 +917,8 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
         log->log(LogLevel::Info,"pdf-reflow",message);
         report(INK_STAGE_PARSE,100);
         checkCancel();
+        // Book spread (Options::splitLandscape): applyBookSpread already made
+        // the page one leaf; leaves pair up left then right on a landscape sheet.
         const bool spread=opts.splitLandscape;
         const bool landscape=opts.pdfLandscape && !spread;
         auto sheetOf=[spread](int leaf) { return spread ? leaf/2 : leaf; };
@@ -855,25 +933,39 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                 fz_lookup_metadata(ctx,doc,FZ_META_INFO_AUTHOR,author,sizeof(author));
             } fz_catch(ctx) {}
             writer->setMetadata(title,author);
+            // Test aid (Options::pageImageDir). Declared before the encode pool so
+            // the pool joins, and every queued save() ends, before its destructor.
             pageImages=PageImageDump::create(opts,output,input,log);
             if(pageImages) writer->setFileId(pageImages->id());
         }
         PageImageDump* const pageDump=pageImages.get();
         Bitmap8 canvas; canvas.width=opts.pageWidth; canvas.height=opts.pageHeight;
         canvas.pixels.assign((size_t)canvas.width*canvas.height,255);
+        // Base layer of the canvas (render/pdf_bitmap_processor.h), allocated
+        // when a strip with pictures or filled backgrounds lands on it.
         Bitmap8 baseCanvas;
         std::vector<ImageRect> canvasPictures;
         int used=0; std::vector<PlacedGlyph> glyphs;
         std::vector<PdfLink> pageLinks;
         std::vector<std::pair<int, std::vector<PdfLink>>> linkBatches;
         std::vector<int> pageMap(count,-1);
+        // Where every strip landed: source page, the page-space rectangle it
+        // shows and its output leaf. Bookmarks and link targets that carry a
+        // position resolve to the leaf showing that position, not to the leaf
+        // where their source page starts.
         struct Placed { int page; fz_rect src; int leaf; };
         std::vector<Placed> placed;
+        // Text line boxes of every converted page: a destination top sits a
+        // little above its line, and a seam may fall in that gap.
         std::vector<std::vector<fz_rect>> pageLines(count);
         auto leafAt=[&](int page,float x,float y)->int {
             if(page<0 || page>=count) return -1;
             if(!std::isnan(y)) {
                 const bool hasX=!std::isnan(x);
+                // Anchor on the first line below the destination top, in the
+                // destination's column. A destination x sits at or left of its
+                // line (column edge minus a gutter, or the page margin), so the
+                // column is the one whose lines start nearest to the right of x.
                 float py=y+2.f;
                 const fz_rect* line=nullptr;
                 auto near=[&](const fz_rect& l) { return l.y1>y+1.f && l.y0-y<=48.f; };
@@ -885,12 +977,16 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                 for(const auto& l:pageLines[page]) if(near(l)) column=std::min(column,dist(l));
                 for(const auto& l:pageLines[page])
                     if(near(l) && dist(l)<=column+36.f && (!line || l.y0<line->y0)) line=&l;
+                // The anchor line also tells the column; otherwise the
+                // destination x, which may sit in the gutter.
                 float px=x;
                 if(line) { py=(line->y0+line->y1)/2; px=(line->x0+line->x1)/2; }
                 const bool hasPx=!std::isnan(px);
                 auto gap=[&](const Placed& p) {
                     return hasPx ? std::max(0.f,std::max(p.src.x0-px,px-p.src.x1)) : 0.f;
                 };
+                // Strips showing that height; the horizontally nearest wins,
+                // emission order breaks ties (left column before right).
                 const Placed* best=nullptr;
                 for(const auto& p:placed)
                     if(p.page==page && py>=p.src.y0 && py<p.src.y1 && (!best || gap(p)<gap(*best)))
@@ -900,7 +996,10 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
             }
             return pageMap[page];
         };
+        // Output pages handed to flush(); a page may still be encoding.
         int emitted=0;
+        // Book spread keeps the outer margin on the left of even leaves and on
+        // the right of odd leaves, so the two inner margins meet symmetrically.
         auto rightLeaf=[&]() {
             const int leaf=opts.pdfPreviewSourcePage>=0 ? opts.pdfPreviewSourcePage : emitted;
             return spread && (leaf%2)!=0;
@@ -908,9 +1007,12 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
         auto leafMarginLeft=[&]() { return rightLeaf() ? opts.marginRight : opts.marginLeft; };
         auto full=[&] { return opts.pdfMaxOutputPages>0 && emitted>=opts.pdfMaxOutputPages*(spread?2:1); };
         const PdfBitmapOptions image = pdfBitmapOptions(opts);
+        // Filters and JPEG encoding of a finished page run on worker threads
+        // while the main thread composes the next one; the main thread alone
+        // touches MuPDF and the PDF writer, and writes pages in order.
         struct Encoded {
             int width=0, shift=0;
-            Bitmap8 bitmap;
+            Bitmap8 bitmap;   // preview: the finished page, not encoded
             std::vector<uint8_t> data;
             StreamingPdfWriter::ImageCodec codec=StreamingPdfWriter::ImageCodec::Jpeg;
             bool ok=false;
@@ -932,6 +1034,9 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
             Encoded out;
             BufferLogger buffered; buffered.lines=&out.logs;
             const auto t0=Clock::now();
+            // JPEG ringing lifts thin black strokes by up to about 30 levels, so
+            // forced black needs a lossless page. Same picture rule as the text
+            // path; pages with pictures stay JPEG so photos are not banded.
             const bool lossless=pdfForcesPureBlack(image.contrast) && pageCodec!=PageCodec::Jpeg &&
                 (pageCodec==PageCodec::Flate || pictureAreaShare(pictures,page.width,page.height)<kFlateMaxPictureArea);
             PdfBaseLayer layers;
@@ -971,6 +1076,9 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
             int page=0;
         };
         std::deque<Pending> pending;
+        // The owner opens and drops pages in order. Workers only replay
+        // recorded lists, each with its own context. Join the pool before
+        // destroying queued pages, including cancellation and error exits.
         struct InputPage {
             std::unique_ptr<fz_context, decltype(&fz_drop_context)> clone;
             Source src;
@@ -1007,6 +1115,7 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
             std::vector<PdfLink> links;
         };
         Leaf leftLeaf; bool haveLeft=false;
+        // One output page: a leaf, or a sheet with left and optional right leaf.
         auto writeSheet=[&](Leaf& left, Leaf* right) {
             int page=-1;
             if(!spread) {
@@ -1096,6 +1205,11 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
             p.result=done.get_future();
             writeOne(p);
         };
+        // Render one strip of a source page at (left, top) of the canvas, and
+        // its base layer at the same place when the page has one.
+        // `region`/`baseRegion`: the strip's region already rendered with the
+        // same matrix up to a shift of regionY rows; the strip is copied from
+        // row regionY instead of rendered.
         auto copyRows=[](const Bitmap8& from,int y,int w,int h,Bitmap8& to,int left,int top) {
             for(int r=0;r<h;++r)
                 std::copy_n(from.pixels.data()+(size_t)(y+r)*from.width,w,
@@ -1134,7 +1248,11 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
         std::snprintf(message,sizeof(message),"encode-workers=%d",encodeWorkers);
         log->log(LogLevel::Info,"pdf-reflow",message);
         report(INK_STAGE_LAYOUT,100);
+        // Two-column gutter of the most recent paper page, in points from the
+        // page's left edge; later pages check it before searching freely.
         bool haveGutter=false; float gutterPt0=0, gutterPt1=0;
+        // Limit speculative work to a few pages. Single-page previews and
+        // capped exports must never load pages beyond their requested range.
         const int window = bitmaps || opts.pdfMaxOutputPages>0 || opts.pdfPreviewSourcePage>=0
             ? 1 : std::min(3,encodeWorkers+1);
         int nextSource=0;
@@ -1160,10 +1278,13 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                 if(opts.pdfTrim) {
                     p->crop=cropBody(p->probe,src.bounds,p->cuts,&p->edgeRules);
                 } else {
+                    // Keep the full page (including blank scans) except for explicit edge cuts.
                     p->crop=src.bounds;
                     const float h=src.bounds.y1-src.bounds.y0;
                     p->crop.y0+=h*p->cuts.top;
                     p->crop.y1-=h*p->cuts.bottom;
+                    // In a variable-width spread the horizontal bounds always follow
+                    // the source ink. With trim off keep the full vertical extent.
                     if(spread) {
                         const auto body=cropBody(p->probe,src.bounds,p->cuts,&p->edgeRules);
                         if(!fz_is_empty_rect(body)) { p->crop.x0=body.x0; p->crop.x1=body.x1; }
@@ -1171,6 +1292,8 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                 }
                 if(opts.pdfColumns<=0) p->probe={};
                 p->probeMs=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
+                // Only a single trimmed region has a known transform before
+                // column detection and page fitting. Limit lookahead to 4 MiB per page.
                 if(window==1 || spread || !opts.pdfTrim || opts.pdfColumns>0 ||
                    fz_is_empty_rect(p->crop) || currentJobCancelled()) return;
                 const auto c=p->crop;
@@ -1199,6 +1322,7 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
             checkCancel();
             auto& src=prepared->src;
             const int index=src.pageIndex;
+            // -1 keeps the legacy whole-page curve. Negative slider values lift pictures.
             if(opts.pdfImageContrast > -1.0) {
                 const auto layersStart=Clock::now();
                 const std::string layers=src.buildBase();
@@ -1230,6 +1354,8 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                     if(ink) pageLines[index].push_back(l->bbox);
                 }
             }
+            // Source links inside `rect` (page space), drawn at (left, top)
+            // with scale `fit`.
             auto placeLinks=[&](fz_rect rect,float fit,int left,int top) {
                 for(const auto& sourceLink:sourceLinks) {
                     const float x0=std::max(sourceLink.x0,rect.x0), y0=std::max(sourceLink.y0,rect.y0);
@@ -1241,10 +1367,13 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                     pageLinks.push_back(std::move(link));
                 }
             };
+            // Height determines scale. Only the outer edge receives a margin;
+            // the gap between leaves is applied once when composing the sheet.
             if(spread) {
                 const bool single=!rightLeaf() && (opts.pdfPreviewSourcePage>=0 ? index : n)==count-1;
                 const int left=rightLeaf() ? 0 : opts.marginLeft;
                 const int right=rightLeaf() || single ? opts.marginLeft : 0;
+                // Bound extreme aspect ratios (e.g. a lone horizontal rule).
                 const int maxWidth=std::min(16384,32000000/opts.pageHeight)-left-right;
                 if(maxWidth<1) throw std::runtime_error("PDF spread exceeds bitmap limit");
                 const float fit=std::min(maxWidth/(crop.x1-crop.x0),height/(crop.y1-crop.y0));
@@ -1264,8 +1393,12 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                 report(INK_STAGE_RENDER,100*(n+1)/count);
                 continue;
             }
+            // Keep raster bounds authoritative: they include drawn formula
+            // strokes and images as well as text and respect the selected cuts.
             const bool majorTitleAtStart=startsMajorTitle(src,crop);
             if(majorTitleAtStart && used>0) flush();
+            // Paper mode splits the body into reading-order regions: full-width
+            // bands stay whole, two-column bands become left then right column.
             struct Region { fz_rect rect; float fit; const char* kind; };
             std::vector<Region> regions;
             if(opts.pdfColumns>0) {
@@ -1304,16 +1437,25 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                 checkCancel();
                 const fz_rect crop=regions[ri].rect;
                 float scale=width/regions[ri].fit;
+                // Page-for-page mode (no trim): a source page wider in aspect
+                // than the output but taller than one output page used to spill
+                // a sliver onto a page of its own. Shrink it to the content
+                // height and centre it instead.
+                // Landscape output exists to cut pages up, so it never shrinks.
                 bool fitted=false;
                 if(!opts.pdfTrim && !landscape && regions.size()==1 &&
                    (crop.y1-crop.y0)*scale>physicalHeight) {
                     scale=(height-0.5f)/(crop.y1-crop.y0); fitted=true;
                 }
+                // A column narrower than the fit width leaves the rest of the
+                // output row white instead of pulling in the other column.
                 const int regionWidth=std::clamp((int)std::ceil((crop.x1-crop.x0)*scale),1,width);
                 const double h=std::ceil((crop.y1-crop.y0)*scale);
                 if(h>10000000) throw std::runtime_error("PDF content aspect ratio exceeds strip limit");
                 const int scaledHeight=std::max(1,(int)h);
                 std::optional<Breaks> regionBreaks;
+                // Single-region pages keep the log format read by
+                // tests/verify_pdf_reflow_seams.py.
                 if(regions.size()==1)
                     std::snprintf(message,sizeof(message),
                         "page=%d sourcePt=%.2fx%.2f cropPt=%.2f,%.2f,%.2f,%.2f scale=%.6f strip=%dx%d",
@@ -1326,6 +1468,10 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                         src.bounds.x1-src.bounds.x0,src.bounds.y1-src.bounds.y0,
                         crop.x0,crop.y0,crop.x1,crop.y1,scale,regionWidth,scaledHeight);
                 log->log(LogLevel::Info,"pdf-reflow",message);
+                // The whole region at the output scale, rendered on first use
+                // and shared by line spacing, seam checks and every strip of
+                // the region. Above the cache budget (16 MB per layer by default) each
+                // strip renders its own rows as before.
                 const bool cacheRegion=(size_t)regionWidth*scaledHeight<=regionCachePixels;
                 const fz_matrix regionMatrix{scale,0,0,scale,-crop.x0*scale,-crop.y0*scale};
                 Bitmap8 regionInk=std::move(prepared->ink), regionBase;
@@ -1351,6 +1497,10 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                     }
                     return &regionBase;
                 };
+                // Reading preset in page-image mode: re-space the text lines.
+                // Each range is placed after its gap and sliced on its own, so
+                // a range taller than the page still splits at a verified seam.
+                // Without a preset the region is a single range.
                 struct Range { int y0, y1, gap; };
                 std::vector<Range> ranges;
                 int leadGap=0;
@@ -1395,6 +1545,8 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                 for(size_t pi=0;pi<ranges.size() && !full();++pi) {
                 const int rangeEnd=ranges[pi].y1;
                 if(spaced && used>0) {
+                    // A piece that does not fit after its gap starts the next
+                    // page; the gap is dropped at the top of a page.
                     const int gap=pi==0 ? leadGap : ranges[pi].gap;
                     const int pieceHeight=rangeEnd-ranges[pi].y0;
                     if(used+gap+pieceHeight<=physicalHeight) used+=gap;
@@ -1404,6 +1556,8 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                 const bool firstSlice=ri==0 && pi==0;
                 for(int offset=ranges[pi].y0;offset<rangeEnd && !full();) {
                     checkCancel();
+                    // Plan a complete safe slice before rendering. Release the
+                    // bottom margin only when that slice needs the extra height.
                     const int reservedRemaining=std::max(0,height-used);
                     const int sourceRemaining=rangeEnd-offset;
                     const int available=std::max(0,physicalHeight-used);
@@ -1422,6 +1576,7 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                             }
                         }
                         const auto& breaks=*regionBreaks;
+                        // Largest verified seam that improves on floorTake.
                         const auto seamStart=Clock::now();
                         int seamChecks=0;
                         auto pick=[&](const std::vector<int>& list,int floorTake) {
@@ -1435,10 +1590,23 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                             return floorTake;
                         };
                         take=pick(breaks.strict,0);
+                        // Looser seam rules for dense text (7-10pt papers and
+                        // reference lists). Paper mode uses them whenever the
+                        // strict rule fills less than 90% of the space; on six
+                        // two-column papers (ICML/PRL math included) they cut
+                        // only between lines or between separate equations.
+                        // The whole-page mode keeps its pagination and uses
+                        // them only on an empty page that would otherwise
+                        // shrink the whole remainder to fit, so loosely set
+                        // pages keep strict formula protection. Landscape output
+                        // cuts every page, so it fills pages like paper mode.
                         const int enough=opts.pdfColumns>0 || landscape ? hardTake*9/10 : (used==0 ? 1 : 0);
                         const char* rule="strict";
                         if(take<enough) { const int t=pick(breaks.tight,take); if(t>take) { take=t; rule="tight"; } }
                         if(take<enough) { const int t=pick(breaks.ink,take); if(t>take) { take=t; rule="ink"; } }
+                        // Landscape output: small print and scans leave no blank
+                        // row the probe can see, and shrinking the page to fit
+                        // would undo the enlargement. Cut between text lines.
                         if(landscape && take<hardTake/2) {
                             const int from=offset+hardTake/2;
                             const int cut=textGapCut(src,crop,scale,regionWidth,from,hardTake-hardTake/2,breaks.rules,regionFor());
@@ -1449,6 +1617,10 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                         log->log(LogLevel::Info,"pdf-reflow",message);
                         if(take<=0) {
                             if(used>0) { flush(); continue; }
+                            // A figure taller than a complete target page remains
+                            // intact, scaled to fit that page with side padding.
+                            // Landscape output shrinks only as far as the next seam,
+                            // the rest of the source page keeps its size.
                             int restEnd=rangeEnd;
                             if(landscape)
                                 for(const int boundary:breaks.ink)
@@ -1511,6 +1683,9 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
                         pageLinks.push_back(std::move(link));
                     }
                     used+=take; offset+=take;
+                    // The slice was chosen against the full physical capacity.
+                    // A partial source ends at a verified seam; source remainders
+                    // that fit stay on the canvas for the following source page.
                     if(used>=physicalHeight || !sourceRemainderFits) flush();
                 }
                 }
@@ -1586,6 +1761,12 @@ static ink_status_t runPdfRasterReflowSized(const std::filesystem::path& input,
     return status;
 }
 
+// Output orientation follows the source: when most source pages are
+// landscape (slides, landscape datasheets) and the target is portrait, or
+// the other way round, width and height swap. With pdfTrim off every source
+// page becomes one output page, so a landscape page on a portrait sheet
+// left ~40% of it blank. Margins keep their sides. Book spread already
+// builds landscape sheets from portrait leaves and is left alone.
 bool pdfSourceMostlyLandscape(const std::filesystem::path& input, Logger* log) {
     fz_context* ctx=fz_new_context(nullptr,nullptr,16*1024*1024);
     if(!ctx) return false;
@@ -1595,6 +1776,7 @@ bool pdfSourceMostlyLandscape(const std::filesystem::path& input, Logger* log) {
         fz_register_document_handlers(ctx);
         doc=fz_open_document(ctx,input.u8string().c_str());
         const int count=fz_count_pages(ctx,doc);
+        // Up to 40 pages spread over the document.
         const int samples=std::min(count,40);
         for(int i=0;i<samples;++i) {
             const int index=samples<count ? (int)((int64_t)i*count/samples) : i;

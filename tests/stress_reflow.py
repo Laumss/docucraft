@@ -8,8 +8,10 @@ import time
 
 import pymupdf
 
+
 def link(index):
     return f"https://example.org/read/{index}/" + "a" * 480
+
 
 def check(cli, font, count, linked=False):
     with TemporaryDirectory() as work:
@@ -34,6 +36,8 @@ def check(cli, font, count, linked=False):
                 if not indices:
                     raise ValueError(f"Page {page.number + 1} has no numbered entries")
                 if linked:
+                    # Match each destination to its own printed label, even when
+                    # two links on the same page have been interchanged.
                     links = page.get_links()
                     boxes = {item.get("uri"): item["from"] for item in links}
                     labels = [word for word in page.get_text("words")
@@ -54,6 +58,7 @@ def check(cli, font, count, linked=False):
             print(f"{found} entries in order, {len(doc)} pages, {elapsed:.2f}s conversion")
         if list(root.glob(".docucraft-*")):
             raise ValueError("Staging files left behind")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

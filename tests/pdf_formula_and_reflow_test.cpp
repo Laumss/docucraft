@@ -1,3 +1,4 @@
+// Exercise the PDF interpreter, structure tree and actual rendered crops.
 #include "parser/pdf_parser.h"
 
 #include <algorithm>
@@ -232,7 +233,7 @@ void outline() {
           doc.blocks[1].kind == BlockKind::Heading && doc.blocks[1].sourceSpineIndex == 0 &&
           text(doc.blocks[1]) == "Point 004", "body-sized outline entry stays separate");
 }
-}
+}  // namespace
 
 int main() {
     displays();

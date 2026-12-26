@@ -7,6 +7,7 @@ import me.laumss.docucraft.common.HostBroadcast
 import me.laumss.docucraft.common.status
 import java.io.File
 
+/** Mosaic asks DocuCraft to print one PDF; the answer goes to Mosaic's status receiver. */
 internal object MosaicLink {
     private const val STATUS = "me.laumss.docucraft.MOSAIC_STATUS"
     private val requests = HostBroadcast("me.laumss.mosaic.DOCUCRAFT_REQUEST")
@@ -46,6 +47,7 @@ internal object MosaicLink {
         }
     }
 
+    /** Null when the file is a readable PDF, otherwise the reason sent back. */
     private fun check(path: String): String? {
         val file = File(path)
         if (!file.isFile || !file.canRead()) return "file unreadable"

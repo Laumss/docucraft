@@ -18,6 +18,7 @@ import org.robolectric.annotation.Config
 class PrinterPreflightTest {
     private val ctx = RuntimeEnvironment.getApplication()
     private val endpoint = PrinterConfig("127.0.0.1")
+    // Real printer reported this combination while still accepting a URF Validate-Job.
     private val empty = PrinterCaps(
         endpoint = endpoint,
         documentFormats = listOf("application/octet-stream","image/urf","application/PCLm"),

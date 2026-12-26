@@ -8,6 +8,8 @@ namespace docucraft {
 
 namespace {
 
+// Bayer 8x8 threshold matrix (values 0..63)
+// clang-format off
 static const int kBayer8[8][8] = {
     {  0, 32,  8, 40,  2, 34, 10, 42 },
     { 48, 16, 56, 24, 50, 18, 58, 26 },
@@ -18,21 +20,26 @@ static const int kBayer8[8][8] = {
     { 15, 47,  7, 39, 13, 45,  5, 37 },
     { 63, 31, 55, 23, 61, 29, 53, 21 },
 };
+// clang-format on
 
+// Build the palette: `levels` evenly spaced values in [0, 255].
+// For levels=16: {0, 17, 34, 51, ..., 238, 255}
 void buildPalette(int levels, std::vector<uint8_t>& pal) {
     pal.resize(levels);
     for (int i = 0; i < levels; ++i)
         pal[i] = (uint8_t)std::round(255.0 * i / (levels - 1));
 }
 
+// Find the nearest palette entry for a given value.
 inline uint8_t nearestLevel(int val, const std::vector<uint8_t>& pal) {
+    // Fast path for 16-level evenly spaced palette
     int n = (int)pal.size();
     int idx = (val * (n - 1) + 127) / 255;
     idx = std::clamp(idx, 0, n - 1);
     return pal[idx];
 }
 
-}
+}  // namespace
 
 void ditherBayer(Bitmap8* bm, int levels) {
     if (!bm || levels < 2) return;
@@ -49,9 +56,11 @@ void ditherBayer(Bitmap8* bm, int levels) {
             int idx = y * w + x;
             double old_val = bm->pixels[idx];
 
+            // Threshold offset: map Bayer value (0..63) to (-0.5..+0.5) * step
             double threshold = (kBayer8[y & 7][x & 7] / 64.0 - 0.5) * step;
             double biased = old_val + threshold;
 
+            // Quantize to nearest palette level
             int level = (int)std::round(biased / step);
             level = std::clamp(level, 0, levels - 1);
             bm->pixels[idx] = pal[level];
@@ -68,6 +77,7 @@ void ditherFloydSteinberg(Bitmap8* bm, int levels) {
     const int w = bm->width;
     const int h = bm->height;
 
+    // Work in int16 to handle error accumulation without overflow
     std::vector<int16_t> buf(bm->pixels.begin(), bm->pixels.end());
 
     for (int y = 0; y < h; ++y) {
@@ -78,6 +88,7 @@ void ditherFloydSteinberg(Bitmap8* bm, int levels) {
             buf[idx] = new_val;
             int err = old_val - (int)new_val;
 
+            // Distribute error (Floyd-Steinberg weights: 7/16, 3/16, 5/16, 1/16)
             if (x + 1 < w)
                 buf[idx + 1]     += err * 7 / 16;
             if (y + 1 < h) {
@@ -94,4 +105,4 @@ void ditherFloydSteinberg(Bitmap8* bm, int levels) {
         bm->pixels[i] = (uint8_t)std::clamp((int)buf[i], 0, 255);
 }
 
-}
+}  // namespace docucraft

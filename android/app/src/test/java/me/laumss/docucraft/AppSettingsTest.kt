@@ -139,12 +139,16 @@ class AppSettingsTest {
         val manta = 1920 to 2560
         val spread = AppSettings(convert = ConvertPrefs(resolution = 1, split = true))
         assertTrue(spread.usesBookSpread(Mode.REFLOW))
+        // A spread previews the whole 3840x2560 sheet as a landscape reader shows it: 1920 high.
         assertEquals(2880 to 1920, spread.previewPageSize(Mode.REFLOW, manta))
+        // Vertical reflow ignores splitLandscape -> full portrait size.
         val vertical = AppSettings(convert = ConvertPrefs(resolution = 1, vertical = true, split = true))
         assertFalse(vertical.usesBookSpread(Mode.REFLOW))
         assertEquals(1920 to 2560, vertical.previewPageSize(Mode.REFLOW, manta))
+        // PDF raster split previews the same sheet.
         val pdfSpread = AppSettings(pdf = PdfPrefs(split = true))
         assertEquals(2880 to 1920, pdfSpread.previewPageSize(Mode.PDF_RASTER, manta))
+        // Saved fontSize below 28 clamps up to 28.
         val tiny = AppSettings.decode("""{"convert":{"fontSize":20}}""")
         assertEquals(28, tiny.convert.fontSize)
     }

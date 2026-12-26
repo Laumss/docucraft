@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import me.laumss.docucraft.host.HcScale
 
+/** One row of tab cards in a black frame: the selected card is black with white text, the others white with black text. */
 internal fun tabCards(ctx: Context, labels: List<String>, selected: Int, onSelect: (Int) -> Unit): LinearLayout {
     val line = maxOf(1, HcScale.dp(ctx, 2))
     val row = LinearLayout(ctx).apply {

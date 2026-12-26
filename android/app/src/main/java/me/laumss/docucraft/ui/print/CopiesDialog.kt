@@ -13,6 +13,7 @@ import me.laumss.docucraft.common.Strings
 import me.laumss.docucraft.host.HcScale
 import me.laumss.docucraft.ui.widgets.HcWidgets
 
+/** Use a transparent backdrop and the paper style dialog's frame for per-page copies. */
 class CopiesDialog(
     private val ctx: Context,
     private val parent: FrameLayout,
@@ -21,6 +22,7 @@ class CopiesDialog(
     private var rowsContainer: LinearLayout? = null
     private var titleView: TextView? = null
 
+    // Selected pages and callbacks for reading and writing copy counts.
     private val draft = mutableMapOf<Int, Int>()
     private var pages: List<Int> = emptyList()
     private var copiesOf: (Int) -> Int = { 1 }
@@ -93,6 +95,7 @@ class CopiesDialog(
         card.addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            // textLink reserves px(10) of bottom padding for the underline.
             setPadding(dp(28), dp(12) + HcScale.px(ctx, 10), dp(28), dp(12))
             addView(HcWidgets.textLink(ctx, Strings.t("cancel")) { dismiss() })
             addView(HcWidgets.textLink(ctx, Strings.t("done")) {
@@ -108,6 +111,12 @@ class CopiesDialog(
 
     val isShowing: Boolean get() = overlay?.visibility == View.VISIBLE
 
+    /**
+     * @param title Document name appended to the dialog title.
+     * @param pages Selected page indices, zero-based and sorted.
+     * @param copiesOf Current copy count for a page.
+     * @param onCopiesChanged Receives (page, newCopies) after an edit.
+     */
     fun show(
         title: String,
         pages: List<Int>,
@@ -175,6 +184,7 @@ class CopiesDialog(
             layoutParams = LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
+        // Reuse the circular buttons from the conversion slider for increment and decrement.
         val minus = HcWidgets.stepperButton(ctx, plus = false) { change(page, -1) }
         row.addView(minus, LinearLayout.LayoutParams(dp(26), dp(26)))
         val current = copiesOf(page)
@@ -185,6 +195,7 @@ class CopiesDialog(
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
             setPadding(dp(12), 0, dp(12), 0)
+            // Reserve space for the widest count label, including the English plural.
             val widest = listOf(1, 88, 99).maxOf { paint.measureText(Strings.t("copies_n", it)) }
             minWidth = maxOf(dp(76), kotlin.math.ceil(widest).toInt() + paddingLeft + paddingRight)
         }
@@ -203,6 +214,7 @@ class CopiesDialog(
         val next = (current + delta).coerceIn(1, 99)
         if (next == current) return
         draft[page] = next
+        // Refresh only this row's count and button states.
         rowsContainer?.let { container ->
             val index = pages.indexOf(page)
             val row = container.getChildAt(index)

@@ -19,6 +19,7 @@ import me.laumss.docucraft.MainActivity
 import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.Strings
 
+/** Panel: shared native surface lifecycle and host integration. */
 abstract class Panel(
     protected val ctx: ReactApplicationContext,
     protected val module: PanelSurfaceHost,
@@ -56,8 +57,10 @@ abstract class Panel(
 
     val isSuspended: Boolean get() = suspended
 
+    /** Waiting on a host dialog/reader the panel itself opened. */
     val isHostUiSuspended: Boolean get() = hostUiSuspended
 
+    /** The host result dialog sits over the still-open plugin window. */
     val isUnderHostDialog: Boolean get() = hostUiSuspended && hostUiReason == HostUiReason.READER
 
     val isForegroundActive: Boolean get() = foregroundActive
@@ -83,6 +86,7 @@ abstract class Panel(
 
     protected val screenW get() = rootView?.width?.takeIf { it > 0 } ?: ctx.resources.displayMetrics.widthPixels
 
+    /** [currentFile] is available before the panel builds its UI. */
     fun show(entrySection: Int? = null, currentFile: String? = null) {
         runOnMain {
             prepareEntry(entrySection)
@@ -116,6 +120,7 @@ abstract class Panel(
                 surface.layoutContentNow()
                 registerConfigCallback()
                 onContentMounted()
+                // Pass the known host file in the same message when switching panels.
                 if (!primed) {
                     if (currentFile != null) onCurrentFilePath(++currentFileRequestId, currentFile)
                     else requestCurrentFile()
@@ -185,6 +190,7 @@ abstract class Panel(
     protected fun suspendForHostUi(reason: HostUiReason) {
         runOnMain {
             if (rootView == null) return@runOnMain
+            // Preserve the native selector's specific failure reason through the JS fallback.
             if (hostUiReason == HostUiReason.NONE || reason != HostUiReason.GENERIC) {
                 hostUiReason = reason
             }
@@ -303,6 +309,7 @@ abstract class Panel(
         dismissPopups()
         root.requestLayout()
         refreshActiveScrollThumb()
+        // Orientation changes may cause the host to overwrite pen exclusion areas after our last update.
         PenGuard.reassert()
     }
 
@@ -365,6 +372,7 @@ abstract class Panel(
         val directory = source.parentFile ?: File(PanelSurfaceHost.OUT_DIR)
         directory.mkdirs()
         val date = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        // Strip an existing date prefix before naming output from a previously converted file.
         val cleanStem = stem.replace(Regex("^(?:\\d{8}_)+"), "")
             .ifBlank { "document" }
         val prefix = "${date}_${cleanStem}"
@@ -377,6 +385,7 @@ abstract class Panel(
         return candidate
     }
 
+    /** Use <stem>.<extension> under EXPORT without a date prefix and handle filename collisions. */
     protected fun nextExportOutput(stem: String, extension: String): File {
         val directory = File(PanelSurfaceHost.OUT_DIR)
         var candidate = File(directory, "$stem.$extension")
@@ -402,11 +411,17 @@ abstract class Panel(
     protected open fun onContentMounted() {}
     protected open fun onForegroundChanged(active: Boolean) {}
     abstract fun onCurrentFilePath(requestId: Int, path: String)
+    /**
+     * Apply the current file before [buildContent]. Returning false defers normal handling until
+     * attachment.
+     */
     protected open fun primeCurrentFile(path: String): Boolean = false
     abstract fun onCurrentFileError(requestId: Int, msg: String, fromPicker: Boolean = false)
 
     protected val TAG: String get() = javaClass.simpleName
 
+    /** True while this panel takes the launcher's top pull for itself ([onTopPull]); otherwise the launcher
+     *  handles it as usual. */
     open val interceptsTopPull: Boolean get() = false
 
     open fun onTopPull() = hide()

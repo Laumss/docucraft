@@ -78,6 +78,7 @@ class PrintLayoutTest {
                 val top = bounds("header_layout").bottom
                 val height = label.top - top
                 assertTrue(height > 180)
+                // Include the left edge where the two-up cards show their page numbers.
                 val width = 184
                 return IntArray(height * width).also {
                     bitmap.getPixels(it, 0, width, label.centerX() - width / 2, top, width, height)

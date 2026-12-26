@@ -68,6 +68,8 @@ int atxLevel(const std::string& line) {
     return n;
 }
 
+// Heading text after the '#' run: trims spaces and an optional closing
+// sequence of '#' (which must be preceded by a space: "# C#" keeps its '#').
 std::string atxTitle(const std::string& line, int level) {
     std::string title = (size_t)level < line.size() ? line.substr(level) : std::string();
     title = trimCopy(title);
@@ -79,6 +81,7 @@ std::string atxTitle(const std::string& line, int level) {
     return title;
 }
 
+// Column width of leading whitespace, tabs to the next multiple of 4.
 int leadingColumns(const std::string& s) {
     int col = 0;
     for (char c : s) {
@@ -95,6 +98,8 @@ bool isSetextUnderline(const std::string& trimmed, char ch) {
     return ch == '=' || trimmed.size() >= 2;
 }
 
+// Fence opener: up to 3 spaces, then >= 3 backticks or tildes. Returns the
+// fence run (e.g. "````"), or empty.
 std::string fenceRun(const std::string& line) {
     size_t i = 0;
     while (i < line.size() && i < 3 && line[i] == ' ') ++i;
@@ -103,6 +108,7 @@ std::string fenceRun(const std::string& line) {
     size_t e = i;
     while (e < line.size() && line[e] == ch) ++e;
     if (e - i < 3) return {};
+    // A backtick fence's info string may not contain backticks.
     if (ch == '`' && line.find('`', e) != std::string::npos) return {};
     return std::string(e - i, ch);
 }
@@ -118,18 +124,25 @@ bool isMdSpace(char c) {
     return c == ' ' || c == '\t';
 }
 
+// CommonMark "left-flanking delimiter run": can open emphasis. Requires the
+// character right after the run to be non-whitespace. Without this check,
+// "2 * 3 = 6, 4 * 5" turns the middle into emphasis.
 bool canOpenRun(const std::string& s, size_t runStart, size_t runEnd) {
-    if (runEnd >= s.size()) return false;
-    if (isMdSpace(s[runEnd])) return false;
+    if (runEnd >= s.size()) return false;          // nothing follows
+    if (isMdSpace(s[runEnd])) return false;        // followed by space
     (void)runStart;
     return true;
 }
 
+// "Right-flanking": can close emphasis. Requires the character right before
+// the run to be non-whitespace.
 bool canCloseRun(const std::string& s, size_t runStart) {
-    if (runStart == 0) return false;
+    if (runStart == 0) return false;               // nothing precedes
     return !isMdSpace(s[runStart - 1]);
 }
 
+// Find a closing delimiter run of exactly/at-least `len` '*' that is
+// right-flanking, starting the search at `from`. Returns npos if none.
 size_t findCloser(const std::string& s, size_t from, size_t len,
                   char delimiter) {
     size_t i = from;
@@ -150,11 +163,13 @@ bool isAsciiPunct(char c) {
         || (c >= '[' && c <= '`') || (c >= '{' && c <= '~');
 }
 
+// Matching ']' for the '[' at `open`, honouring nesting and escapes.
 size_t findBracketClose(const std::string& s, size_t open) {
     int depth = 0;
     for (size_t i = open; i < s.size(); ++i) {
         if (s[i] == '\\') { ++i; continue; }
         if (s[i] == '`') {
+            // Brackets inside a code span do not count.
             size_t e = s.find('`', i + 1);
             if (e == std::string::npos) return std::string::npos;
             i = e;
@@ -166,6 +181,7 @@ size_t findBracketClose(const std::string& s, size_t open) {
     return std::string::npos;
 }
 
+// Matching ')' for the '(' at `open` (link destinations may nest parens).
 size_t findParenClose(const std::string& s, size_t open) {
     int depth = 0;
     for (size_t i = open; i < s.size(); ++i) {
@@ -185,6 +201,7 @@ bool startsWithCi(const std::string& s, size_t at, const char* p) {
     return true;
 }
 
+// Inline HTML tag name at `<` (lowercase, without '/'), or empty.
 std::string htmlTagName(const std::string& s, size_t lt, bool* closing,
                         size_t* tagEnd) {
     size_t i = lt + 1;
@@ -198,6 +215,7 @@ std::string htmlTagName(const std::string& s, size_t lt, bool* closing,
         name.push_back((char)std::tolower((unsigned char)s[k]));
     const size_t gt = s.find('>', i);
     if (gt == std::string::npos) return {};
+    // Attributes may follow, but not a newline or another '<'.
     for (size_t k = i; k < gt; ++k)
         if (s[k] == '<' || s[k] == '\n') return {};
     if (i < gt && s[i] != ' ' && s[i] != '/' && s[i] != '\t') return {};
@@ -205,6 +223,8 @@ std::string htmlTagName(const std::string& s, size_t lt, bool* closing,
     return name;
 }
 
+// Emphasis inside strong (or strong inside emphasis) renders as strong: the
+// run model has one style per run and bold carries more weight.
 InlineKind nestKind(InlineKind outer, InlineKind inner) {
     if (outer == InlineKind::Strong || inner == InlineKind::Strong)
         return InlineKind::Strong;
@@ -228,6 +248,11 @@ void appendStyled(std::vector<InlineRun>& runs, InlineKind kind,
     }
 }
 
+// Returns the inline runs of `text`. Recognises *em*, **strong**, ***both***,
+// underscore variants, `code`, $math$, [links](url), ![images](src) (alt
+// text), ~~strike~~ (plain text), footnote references [^1] (superscript),
+// <autolinks>, a few inline HTML tags (<br>, <sup>, <sub>, emphasis tags;
+// other known tags are dropped, comments skipped) and '\n' as a hard break.
 void parseInlinesInto(const std::string& text, InlineKind base,
                       std::vector<InlineRun>& runs) {
     std::string buf;
@@ -260,12 +285,15 @@ void parseInlinesInto(const std::string& text, InlineKind base,
             }
         }
 
+        // Only ASCII punctuation can be escaped: "C:\Users" stays intact.
         if (c == '\\' && i + 1 < n && isAsciiPunct(text[i + 1])) {
             buf.push_back(text[i + 1]);
             i += 2;
             continue;
         }
 
+        // Code span: the opening and closing backtick runs must be the same
+        // length, so ``a ` b`` can hold a literal backtick.
         if (c == '`') {
             size_t openEnd = i;
             while (openEnd < n && text[openEnd] == '`') ++openEnd;
@@ -283,20 +311,25 @@ void parseInlinesInto(const std::string& text, InlineKind base,
                 flushText();
                 std::string code = text.substr(openEnd, closeStart - openEnd);
                 for (auto& ch : code) if (ch == '\n') ch = ' ';
+                // CommonMark strips one leading+trailing space from code spans.
                 if (code.size() >= 2 && code.front() == ' ' && code.back() == ' ')
                     code = code.substr(1, code.size() - 2);
                 runs.push_back(InlineRun{InlineKind::Code, std::move(code), (int32_t)i});
                 i = closeStart + tickLen;
                 continue;
             }
+            // Unmatched run: emit the backticks literally.
             buf.append(text, i, tickLen);
             i = openEnd;
             continue;
         }
 
+        // Images and links. Inline images cannot be placed inside a text
+        // line, so their alt text stands in. Links retain the destination.
         if (c == '[' || (c == '!' && i + 1 < n && text[i + 1] == '[')) {
             const bool image = c == '!';
             const size_t open = image ? i + 1 : i;
+            // Footnote reference [^id] → superscript id.
             if (!image && open + 1 < n && text[open + 1] == '^') {
                 const size_t close = text.find(']', open + 2);
                 if (close != std::string::npos && close > open + 2
@@ -343,10 +376,12 @@ void parseInlinesInto(const std::string& text, InlineKind base,
         }
 
         if (c == '<') {
+            // HTML comment: skipped.
             if (text.compare(i, 4, "<!--") == 0) {
                 const size_t e = text.find("-->", i + 4);
                 if (e != std::string::npos) { i = e + 3; continue; }
             }
+            // Autolink <https://...> / <mailto:...> / <a@b.c>.
             const size_t gt = text.find('>', i + 1);
             if (gt != std::string::npos) {
                 const std::string inner = text.substr(i + 1, gt - i - 1);
@@ -399,6 +434,7 @@ void parseInlinesInto(const std::string& text, InlineKind base,
                 if (tag == t) { dropped = true; break; }
             }
             if (dropped) {
+                // <img alt="..."> keeps its alt text.
                 if (tag == "img") {
                     const std::string attrs = text.substr(i, tagEnd - i);
                     const size_t a = attrs.find("alt=\"");
@@ -415,6 +451,7 @@ void parseInlinesInto(const std::string& text, InlineKind base,
             continue;
         }
 
+        // ~~strike~~: the run model has no strike style; keep the words.
         if (c == '~' && i + 1 < n && text[i + 1] == '~') {
             const size_t e = text.find("~~", i + 2);
             if (e != std::string::npos && e > i + 2) {
@@ -430,15 +467,18 @@ void parseInlinesInto(const std::string& text, InlineKind base,
             size_t runEnd = i;
             while (runEnd < n && text[runEnd] == delimiter) ++runEnd;
             size_t runLen = runEnd - i;
+            // Intraword underscores are identifiers, not emphasis delimiters.
             const bool intrawordUnderscore = delimiter == '_'
                 && i > 0 && runEnd < n
                 && std::isalnum((unsigned char)text[i - 1])
                 && std::isalnum((unsigned char)text[runEnd]);
             if (!intrawordUnderscore && canOpenRun(text, i, runEnd)) {
+                // ***x*** first, then **x**, then *x*.
                 for (size_t want = std::min<size_t>(runLen, 3); want >= 1; --want) {
                     size_t closeStart = findCloser(text, i + want, want, delimiter);
                     if (closeStart == std::string::npos) continue;
                     flushText();
+                    // Delimiters beyond `want` in the opening run are literal.
                     InlineKind kind = want >= 2 ? InlineKind::Strong
                                                 : InlineKind::Emphasis;
                     parseInlinesInto(text.substr(i + want, closeStart - (i + want)),
@@ -447,6 +487,7 @@ void parseInlinesInto(const std::string& text, InlineKind base,
                     goto next_char;
                 }
             }
+            // Not a valid opener (or unclosed): literal delimiter run.
             buf.append(text, i, runLen);
             i = runEnd;
             continue;
@@ -462,6 +503,7 @@ void parseInlinesInto(const std::string& text, InlineKind base,
 std::vector<InlineRun> parseInlines(const std::string& text) {
     std::vector<InlineRun> runs;
     parseInlinesInto(text, InlineKind::Text, runs);
+    // Strip a trailing hard break (a "  " at the very end of a paragraph).
     while (!runs.empty() && runs.back().kind == InlineKind::LineBreak) runs.pop_back();
     return runs;
 }
@@ -486,6 +528,7 @@ void emitCodeBlock(Document* doc, std::string code) {
         std::string line = code.substr(start,
             end == std::string::npos ? std::string::npos : end - start);
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        // Tabs to 4-column stops: most fonts have no glyph for U+0009.
         if (line.find('\t') != std::string::npos) {
             std::string expanded;
             int col = 0;
@@ -499,7 +542,7 @@ void emitCodeBlock(Document* doc, std::string code) {
             }
             line = std::move(expanded);
         }
-        if (line.empty()) line = " ";
+        if (line.empty()) line = " ";  // preserve blank code lines in layout
         b.runs.push_back(InlineRun{InlineKind::Code, std::move(line), (int32_t)start});
         if (end == std::string::npos) break;
         b.runs.push_back(InlineRun{InlineKind::LineBreak, {}, (int32_t)end});
@@ -515,8 +558,10 @@ void emitMathBlock(Document* doc, const std::string& tex) {
     if (!b.runs.empty()) doc->blocks.push_back(std::move(b));
 }
 
+// GFM table helpers.
 std::vector<std::string> splitTableCells(const std::string& line) {
     std::vector<std::string> cells;
+    // Strip leading/trailing pipe if present.
     size_t start = 0, end = line.size();
     while (start < end && (line[start] == ' ' || line[start] == '\t')) ++start;
     if (start < end && line[start] == '|') ++start;
@@ -529,6 +574,7 @@ std::vector<std::string> splitTableCells(const std::string& line) {
             cell.push_back(line[i + 1]);
             ++i;
         } else if (line[i] == '|') {
+            // trim cell
             size_t a = 0, b = cell.size();
             while (a < b && cell[a] == ' ') ++a;
             while (b > a && cell[b - 1] == ' ') --b;
@@ -538,6 +584,7 @@ std::vector<std::string> splitTableCells(const std::string& line) {
             cell.push_back(line[i]);
         }
     }
+    // last cell
     {
         size_t a = 0, b = cell.size();
         while (a < b && cell[a] == ' ') ++a;
@@ -548,15 +595,20 @@ std::vector<std::string> splitTableCells(const std::string& line) {
 }
 
 bool isTableSeparator(const std::string& line) {
+    // A separator row must contain a pipe; otherwise a lone "---" (thematic
+    // break) would qualify and swallow the following lines as a table.
     if (line.find('|') == std::string::npos) return false;
     auto cells = splitTableCells(line);
     if (cells.empty()) return false;
     for (auto& c : cells) {
+        // Must match pattern: :?-+:?
         size_t i = 0, n = c.size();
         if (n == 0) return false;
         if (c[i] == ':') ++i;
         int dashes = 0;
         while (i < n && c[i] == '-') { ++i; ++dashes; }
+        // Bounds check must precede the read: for a plain "---" cell, i == n
+        // here and c[i] would be indexing one past the last character.
         if (i < n && c[i] == ':') ++i;
         if (dashes < 1 || i != n) return false;
     }
@@ -577,6 +629,8 @@ bool tryEmitImageBlock(const std::string& line,
         target = target.substr(1, target.size() - 2);
     if (target.empty() || target.find("://") != std::string::npos) return false;
 
+    // Markdown links use URL-style relative paths. Decode the common escapes
+    // before resolving them beside the generated Markdown file.
     std::string decoded;
     decoded.reserve(target.size());
     auto hex = [](char c) -> int {
@@ -642,7 +696,7 @@ bool tryListMarker(const std::string& line, int* outOrdered, int* outContentStar
     return false;
 }
 
-}
+}  // namespace
 
 static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
                               const std::filesystem::path& baseDir) {
@@ -667,6 +721,8 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
     std::string fenceBuf;
     size_t fenceIndent = 0;
 
+    // Blockquote paragraph being collected (consecutive "> " lines and lazy
+    // continuation lines join into one paragraph).
     std::string quoteBuf;
     int quoteDepth = 0;
     auto flushQuote = [&]() {
@@ -682,12 +738,15 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
         quoteBuf.clear();
     };
 
+    // List state: indentation column of each open nesting level, the item
+    // number per level, and the content column of the last item (lines
+    // indented to it continue the item, even after a blank line).
     std::vector<int> listIndents;
     std::vector<int> listNumbers;
     int itemContentCol = -1;
     bool lastWasBlank = false;
-    std::string itemBuf;
-    Block itemBlock;
+    std::string itemBuf;       // inline source of the open list item
+    Block itemBlock;           // its block (marker run already added)
     bool itemOpen = false;
     auto flushItem = [&]() {
         if (!itemOpen) return;
@@ -713,6 +772,9 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
         flushQuote();
         flushItem();
     };
+    // Appends one source line to an inline buffer. Two trailing spaces or a
+    // trailing backslash make a hard break ('\n', turned into a LineBreak run
+    // by parseInlines); otherwise the usual CJK-aware soft-wrap join.
     auto appendLine = [](std::string& buf, const std::string& rawLine) {
         const bool hard = (rawLine.size() >= 2
                            && rawLine.compare(rawLine.size() - 2, 2, "  ") == 0);
@@ -726,6 +788,7 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
     };
 
     size_t li = 0;
+    // YAML front matter: "---" on the first line up to the next "---"/"...".
     if (!lines.empty() && trimCopy(lines[0]) == "---") {
         for (size_t k = 1; k < lines.size() && k < 200; ++k) {
             const std::string t = trimCopy(lines[k]);
@@ -745,6 +808,7 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
                 inFence = false;
                 fenceMark.clear();
             } else {
+                // Content lines lose up to the fence's own indentation.
                 size_t strip = 0;
                 while (strip < fenceIndent && strip < line.size() && line[strip] == ' ')
                     ++strip;
@@ -757,6 +821,7 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
         const std::string trimmed = trimCopy(line);
         const bool blank = trimmed.empty();
 
+        // Multi-line HTML comment.
         if (startsWith(trimmed, "<!--") && trimmed.find("-->") == std::string::npos) {
             flushAll();
             while (li + 1 < lines.size() && lines[li].find("-->") == std::string::npos) ++li;
@@ -777,6 +842,8 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
 
         if (startsWith(trimmed, "$$") || startsWith(trimmed, "\\[")) {
             const std::string close = trimmed[0] == '$' ? "$$" : "\\]";
+            // Only take ownership of a display once a closing delimiter is
+            // found. An unfinished equation must not eat the rest of the book.
             bool emitted = false;
             size_t last = li;
             std::string part = trimmed.substr(2);
@@ -812,6 +879,7 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
         const bool afterBlank = lastWasBlank;
         lastWasBlank = false;
 
+        // Setext heading: a paragraph followed by === or ---.
         if (!paraBuf.empty() && (isSetextUnderline(trimmed, '=')
                                  || isSetextUnderline(trimmed, '-'))) {
             Block b;
@@ -829,8 +897,12 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
             continue;
         }
 
+        // MinerU emits extracted figures as standalone Markdown image blocks.
+        // Load local relative assets into Document::images so the normal layout
+        // pipeline preserves them instead of printing the Markdown syntax.
         if (startsWith(trimmed, "![")) {
             if (tryEmitImageBlock(trimmed, baseDir, out)) {
+                // emitted after flushing what came before
                 Block img = std::move(out->blocks.back());
                 out->blocks.pop_back();
                 flushAll();
@@ -849,6 +921,8 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
             continue;
         }
 
+        // GFM table: header row + separator row + data rows.
+        // Detect when current line has '|' and next line is a separator.
         if (line.find('|') != std::string::npos
                 && li + 1 < lines.size()
                 && isTableSeparator(lines[li + 1])) {
@@ -856,6 +930,7 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
             endList();
             Block b;
             b.kind = BlockKind::Table;
+            // Header row.
             auto hdrCells = splitTableCells(line);
             TableRow hdr;
             for (auto& ct : hdrCells) {
@@ -865,7 +940,8 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
                 hdr.cells.push_back(std::move(tc));
             }
             b.rows.push_back(std::move(hdr));
-            ++li;
+            ++li;  // skip separator line
+            // Data rows.
             while (li + 1 < lines.size()) {
                 const std::string& next = lines[li + 1];
                 if (trimCopy(next).empty() || next.find('|') == std::string::npos) break;
@@ -883,6 +959,7 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
             continue;
         }
 
+        // Blockquote: strip leading '>' markers, count depth
         {
             int qd = 0;
             std::string stripped = line;
@@ -904,7 +981,7 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
                 quoteDepth = qd;
                 const std::string inner = trimCopy(stripped);
                 if (inner.empty()) {
-                    flushQuote();
+                    flushQuote();  // "> " alone separates quote paragraphs
                     continue;
                 }
                 const int qh = atxLevel(inner);
@@ -938,6 +1015,7 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
                 appendLine(quoteBuf, stripped);
                 continue;
             }
+            // Lazy continuation of a quote paragraph.
             if (!quoteBuf.empty() && !afterBlank && atxLevel(trimmed) == 0) {
                 int o = 0, c = 0;
                 if (!tryListMarker(line, &o, &c)) {
@@ -966,6 +1044,7 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
             continue;
         }
 
+        // Footnote definition "[^id]: text" → paragraph led by a superscript.
         if (startsWith(trimmed, "[^")) {
             const size_t close = trimmed.find("]:");
             if (close != std::string::npos && close > 2) {
@@ -989,15 +1068,21 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
         if (tryListMarker(line, &ord, &cs)) {
             emitParagraph(out, paraBuf);
             flushItem();
+            // Nesting by indentation column: deeper than the current level
+            // opens a new level, otherwise close levels until one fits.
             while (!listIndents.empty() && indent < listIndents.back()) {
                 listIndents.pop_back();
                 listNumbers.pop_back();
             }
+            // Two or more columns deeper than the current level nests (users
+            // indent sublists by 2 or 4 regardless of the marker width).
             if (listIndents.empty() || indent >= listIndents.back() + 2) {
                 listIndents.push_back(indent);
                 listNumbers.push_back(0);
             }
             const int depth = std::max(0, (int)listIndents.size() - 1);
+            // Ordered numbering: the first item sets the start, later items
+            // count up ("1. 1. 1." renders 1, 2, 3).
             int number = ord;
             if (ord != -1) {
                 number = listNumbers.back() == 0 ? ord : listNumbers.back() + 1;
@@ -1005,12 +1090,13 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
             }
             std::string content = line.substr(cs);
             std::string marker = (ord == -1)
-                ? std::string("\xE2\x80\xA2 ")
+                ? std::string("\xE2\x80\xA2 ")  // U+2022 BULLET
                 : std::to_string(number) + ". ";
+            // Task list "[ ]" / "[x]" → ballot boxes.
             const std::string ct = trimCopy(content);
             if (ord == -1 && ct.size() >= 3 && ct[0] == '['
                     && (ct[1] == ' ' || ct[1] == 'x' || ct[1] == 'X') && ct[2] == ']') {
-                marker = ct[1] == ' ' ? "\xE2\x98\x90 " : "\xE2\x98\x91 ";
+                marker = ct[1] == ' ' ? "\xE2\x98\x90 " : "\xE2\x98\x91 ";  // ☐ ☑
                 content = ct.substr(3);
             }
             itemBlock = Block{};
@@ -1025,12 +1111,16 @@ static bool parseMarkdownImpl(const std::string& srcIn, Document* out,
             continue;
         }
 
+        // List item continuation: indented to the content column, or a lazy
+        // line directly under the item.
         if (itemOpen && (indent >= itemContentCol - 1 || !afterBlank)) {
             appendLine(itemBuf, line);
             continue;
         }
         if (itemOpen || !listIndents.empty()) endList();
 
+        // Soft-wrap continuation: only Latin seams take a space, CJK joins
+        // with no gap.
         appendLine(paraBuf, line);
     }
 
@@ -1054,4 +1144,4 @@ bool parseMarkdown(const std::filesystem::path& path, Document* out) {
     return parseMarkdownImpl(decodeTextToUtf8(buf.str()), out, path.parent_path());
 }
 
-}
+}  // namespace docucraft

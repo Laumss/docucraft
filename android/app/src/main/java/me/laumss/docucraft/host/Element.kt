@@ -2,6 +2,10 @@ package me.laumss.docucraft.host
 
 import java.util.concurrent.ConcurrentHashMap
 
+/**
+ * The host owns these classes and may expose either fields or bean getters.
+ * Cache accessors by runtime class, without retaining any individual host object.
+ */
 internal object HostProperties {
     private val access = ConcurrentHashMap<Class<*>, ConcurrentHashMap<String, (Any) -> Any?>>()
 
@@ -59,6 +63,7 @@ private fun Any?.floats(): FloatArray? = when (this) {
     else -> values()?.map { (it as Number).toFloat() }?.toFloatArray()
 }
 
+/** Read-only page view. Host arrays remain valid only until ElementCacheRelease. */
 class Element internal constructor(internal val raw: Any) {
     companion object {
         const val TRAIL_TYPE_STROKE = "TRAIL_TYPE_STROKE"

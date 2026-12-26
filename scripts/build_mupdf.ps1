@@ -1,3 +1,4 @@
+# Use a MinGW-w64 shell toolchain with GNU make, bash and coreutils on PATH.
 param([int]$Jobs = 4)
 $ErrorActionPreference = 'Stop'
 $thirdParty = Join-Path $PSScriptRoot '../third_party'

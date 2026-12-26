@@ -48,6 +48,8 @@ int main() {
     std::fstream(path, std::ios::binary | std::ios::in | std::ios::out).seekp(86) << number(1000000);
     assert(read() == INK_ERR_PARSE);
 
+    // Two one-bit codes, 1 -> A and 0 -> B. The table stores the highest
+    // code at this length in its upper 24 bits.
     record = header("ABBAABAB");
     put(record, 0, 17480, 2);
     put(record, 112, 2);
@@ -60,7 +62,7 @@ int main() {
     writeBook(path, {record, "\x9a", huff, cdic});
     assert(read() == INK_OK && text == "ABBAABAB");
     put(cdic, 20, 1, 2);
-    cdic[22] = 0;
+    cdic[22] = 0; // eight references to the second dictionary entry
     put(record,4,15);
     writeBook(path, {record, "\x80", huff, cdic});
     assert(read() == INK_OK && text == std::string(15, 'B'));

@@ -111,6 +111,7 @@ void testPdfTrailingWhitespaceAcrossRuns() {
     Document markdown;
     Block prose;
     prose.kind = BlockKind::Paragraph;
+    // ASCII marks convert next to CJK text only; Latin prose keeps them.
     prose.runs.push_back(InlineRun{InlineKind::Text, "\xE4\xB8\xAD\xE6\x96\x87? ", 0});
     prose.runs.push_back(InlineRun{InlineKind::Code, "code?!", 0});
     markdown.blocks.push_back(std::move(prose));
@@ -120,7 +121,7 @@ void testPdfTrailingWhitespaceAcrossRuns() {
            "Markdown inline code should retain authored punctuation");
 }
 
-}
+}  // namespace
 
 int main() {
     testPlainTextIndentBoundaries();

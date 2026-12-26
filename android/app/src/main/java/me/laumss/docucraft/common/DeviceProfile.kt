@@ -3,6 +3,7 @@ package me.laumss.docucraft.common
 import android.content.Context
 import kotlin.math.min
 
+/** Device ids documented by sn-plugin-lib's NativePluginManager. */
 enum class HcDeviceType(val sdkValue: Int) {
     A5(0),
     A6(1),
@@ -27,9 +28,14 @@ data class HcDeviceProfile(
     val titleScale: Float,
     val pickerGridColumns: Int,
     val supportsA5BookFeatures: Boolean,
+    /**
+     * A6, A6X and A6X2 (Nomad) start with a 2×2 grid and omit the four-column layout on their
+     * smaller screens.
+     */
     val a6Series: Boolean = false,
 )
 
+/** Pure profile policy shared by the Android detector and unit tests. */
 object HcDeviceProfiles {
     private const val DESIGN_WIDTH_PX = 1920f
     private const val FALLBACK_MIN_SCALE = 0.75f

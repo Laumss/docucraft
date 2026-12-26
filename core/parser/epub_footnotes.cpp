@@ -14,6 +14,8 @@ namespace docucraft {
 namespace {
 
 constexpr const char* kBoxClass = "hc-note";
+// Inline on purpose: MuPDF ranks a style attribute above every user !important
+// rule, and the legacy parser reads it too, so both engines set the same note.
 constexpr const char* kBoxStyle = "margin:0.2em 0 0.5em 1.5em;padding:0;text-indent:0";
 constexpr const char* kParaStyle = "font-size:0.85em;margin:0;text-indent:0";
 constexpr std::string_view kSpace = " \t\r\n";
@@ -76,6 +78,7 @@ bool isPhrasing(const pugi::xml_node& n) {
                       "rtc", "label", "bdi", "bdo", "wbr", "br", "tt", "nobr", "acronym"});
 }
 
+// Whitespace text, comments: nothing a reader would see.
 bool isBlank(const pugi::xml_node& n) {
     if (isElement(n)) return false;
     if (!isText(n)) return true;
@@ -104,6 +107,8 @@ std::string trimmedText(const pugi::xml_node& n) {
     return text.substr(start, text.find_last_not_of(kSpace) - start + 1);
 }
 
+// Compares note text with an alt attribute: whitespace and XML escaping differ
+// between the two, and the parser may or may not have decoded the entities.
 std::string noteKey(std::string_view text) {
     static constexpr std::pair<std::string_view, char> kEntities[] = {
         {"&quot;", '"'}, {"&apos;", '\''}, {"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'},
@@ -157,6 +162,8 @@ pugi::xml_node firstPicture(const pugi::xml_node& parent) {
     return {};
 }
 
+// The picture of an icon reference may hold a copy of the note, which beats
+// the link target: books do get the target wrong (two references to one id).
 Note* findNote(const pugi::xml_node& ref, std::vector<Note>* notes) {
     const std::string_view href = ref.attribute("href").as_string();
     const size_t hash = href.find('#');
@@ -189,11 +196,13 @@ bool isInside(pugi::xml_node n, const pugi::xml_node& ancestor) {
     return false;
 }
 
+// A new element after `anchor`; later notes of a paragraph follow earlier ones.
 pugi::xml_node boxAfter(pugi::xml_node anchor) {
     while (isBox(anchor.next_sibling())) anchor = anchor.next_sibling();
     return anchor.parent().insert_child_after(pugi::node_element, anchor);
 }
 
+// The empty element that will hold the note cited by `ref`.
 pugi::xml_node placeBox(const pugi::xml_node& ref) {
     pugi::xml_node top = ref;
     while (isPhrasing(top.parent())) top = top.parent();
@@ -208,6 +217,8 @@ pugi::xml_node placeBox(const pugi::xml_node& ref) {
     }
     if (!hasBlocks && !nameIs(block, "body")) return boxAfter(block);
 
+    // Set directly in a container, like a stray <sup> after the paragraph or
+    // heading it annotates: it joins that paragraph.
     pugi::xml_node prev = top.previous_sibling();
     while (prev && (isBlank(prev) || isNote(prev) || isBox(prev))) prev = prev.previous_sibling();
     if (isElement(prev) && nameIn(prev, {"p", "h1", "h2", "h3", "h4", "h5", "h6"})) {
@@ -234,6 +245,9 @@ pugi::xml_node newParagraph(pugi::xml_node box) {
     return p;
 }
 
+// Moves the note's content into `box` as paragraphs: list wrappers go away
+// (the common shape is <aside><ol><li>text</li></ol></aside>), loose inline
+// content gets a paragraph, tables and the like stay whole.
 void flattenInto(const pugi::xml_node& source, pugi::xml_node box, pugi::xml_node* open) {
     pugi::xml_node next;
     for (pugi::xml_node c = source.first_child(); c; c = next) {
@@ -258,6 +272,7 @@ void flattenInto(const pugi::xml_node& source, pugi::xml_node box, pugi::xml_nod
     }
 }
 
+// True when the note opens with its own mark ("1. …", "[1] …", "* …").
 bool opensWithLabel(std::string_view text, std::string_view label) {
     std::string core;
     for (char c : label) {
@@ -334,6 +349,8 @@ void removePictures(pugi::xml_node parent) {
     }
 }
 
+// The note sits right below, so the reference stops being a link: <a> becomes
+// a plain superscript, keeping only an id something may point at.
 void rewriteRef(pugi::xml_node ref, const std::string& number) {
     bool superscript = containsSup(ref);
     for (pugi::xml_node p = ref.parent(); isPhrasing(p); p = p.parent()) {
@@ -353,6 +370,8 @@ void rewriteRef(pugi::xml_node ref, const std::string& number) {
     ref.set_name(superscript ? "span" : "sup");
 }
 
+// Raw attribute values may hold a double quote from a single-quoted source;
+// the writer always uses double quotes.
 void escapeAttributeQuotes(const pugi::xml_node& parent) {
     for (auto c : parent.children()) {
         if (!isElement(c)) continue;
@@ -377,7 +396,7 @@ struct StringWriter : pugi::xml_writer {
     }
 };
 
-}
+}  // namespace
 
 void moveEpubFootnotes(pugi::xml_document& doc, EpubFootnoteStats* stats) {
     std::vector<Note> notes;
@@ -422,6 +441,9 @@ void moveEpubFootnotes(pugi::xml_document& doc, EpubFootnoteStats* stats) {
 bool rewriteEpubFootnotes(const char* xhtml, size_t len, std::string* out,
                           EpubFootnoteStats* stats) {
     pugi::xml_document doc;
+    // Keep everything as written: no entity decoding (&nbsp; has no XML meaning
+    // and would come back as &amp;nbsp;), whitespace between inline elements,
+    // doctype, comments.
     const unsigned flags = (pugi::parse_default & ~pugi::parse_escapes & ~pugi::parse_wconv_attribute)
                          | pugi::parse_ws_pcdata | pugi::parse_declaration | pugi::parse_doctype
                          | pugi::parse_comments | pugi::parse_pi;
@@ -444,4 +466,4 @@ bool rewriteEpubFootnotes(const char* xhtml, size_t len, std::string* out,
     return true;
 }
 
-}
+}  // namespace docucraft

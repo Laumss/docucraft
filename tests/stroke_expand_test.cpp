@@ -1,3 +1,12 @@
+// applyStrokeExpand regression test: the optimised separable/rolling-window
+// implementation in render/page_raster.cpp must match the straightforward
+// 3x3 formula byte for byte, including edge clamping, odd widths, the 8-byte
+// paper fast path tails, and the light-ink (night) variant.
+//
+// Build (requires the Linux core build):
+//   g++ -std=c++17 -O2 -I core tests/stroke_expand_test.cpp \
+//       -Wl,--start-group build_linux/libdocucraft_core.a <freetype/pugixml/minizip/mupdf .a> \
+//       -Wl,--end-group -Wl,--allow-multiple-definition -lpthread -o /tmp/stroke_test && /tmp/stroke_test
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -8,6 +17,8 @@
 
 namespace {
 
+// Direct definition: per pixel, the 3x3 extreme over in-image neighbours
+// blended toward the source by `amount`, rounded like the production table.
 void referenceStrokeExpand(docucraft::Bitmap8& bm, double strokeExpand, bool lightInk) {
     if (strokeExpand <= 0.0) return;
     const double amount = std::clamp(strokeExpand / 0.1, 0.0, 1.0);
@@ -29,7 +40,7 @@ void referenceStrokeExpand(docucraft::Bitmap8& bm, double strokeExpand, bool lig
         }
 }
 
-}
+}  // namespace
 
 int main() {
     std::mt19937 rng(20261023);
@@ -46,9 +57,9 @@ int main() {
                     a.pixels.resize((size_t)sz[0] * sz[1]);
                     const uint8_t paper = light ? 0 : 255;
                     for (auto& p : a.pixels) {
-                        if (mode == 0) p = (uint8_t)rng();
-                        else if (mode == 1) p = (rng() % 7 == 0) ? (uint8_t)rng() : paper;
-                        else p = (rng() % 50 == 0) ? (uint8_t)rng() : paper;
+                        if (mode == 0) p = (uint8_t)rng();                              // noise
+                        else if (mode == 1) p = (rng() % 7 == 0) ? (uint8_t)rng() : paper;  // sparse ink
+                        else p = (rng() % 50 == 0) ? (uint8_t)rng() : paper;            // mostly paper
                     }
                     docucraft::Bitmap8 b = a;
                     referenceStrokeExpand(a, s, light != 0);

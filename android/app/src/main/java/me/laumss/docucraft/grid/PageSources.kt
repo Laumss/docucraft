@@ -19,21 +19,32 @@ import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.ExifTransform
 import org.json.JSONObject
 
+/** [PageGridCache.Doc.source] reads saved PDF page images or image entries from CBZ and ZIP files. */
 interface PageSource {
+    /** Shared identifier for thumbnail keys, jump history and cached annotation layers. */
     val id: String
     val pageCount: Int
+    /** Only horizontally split pages use two side-by-side images. */
     val leavesPerSheet: Int get() = 1
+    /** Bookmarks are available only for saved page images. */
     val outline: List<PageImages.Chapter> get() = emptyList()
+    /** Thumbnail aspect ratio used to size grid cells. */
     val aspect: Float
+    /** False while conversion can still change the page count. Do not cache document metadata yet. */
     val complete: Boolean get() = true
+    /** Reverse the physical order for right-to-left comics and reversed vertical layouts. */
     val reversed: Boolean get() = false
+    /** Source name used in logs. */
     val kind: String
 
+    /** Return a [width]×[height] thumbnail for zero-based [page], or null on failure. */
     fun decode(page: Int, width: Int, height: Int): Thumb?
 }
 
+/** [content] gives the page bounds inside the cell for positioning annotation overlays. */
 class Thumb(val bitmap: Bitmap, val content: Rect?)
 
+/** Use the same [crop] for all saved images of a PDF. */
 class ImagesSource(
     val folder: PageImages.Folder,
     val crop: RectF?,
@@ -52,6 +63,7 @@ class ImagesSource(
         else PageImages.decodeSheet(folder, page, crop, width, height)?.let { Thumb(it, null) }
 }
 
+/** Keep archive [entries] in reader order. */
 class ArchiveSource private constructor(
     private val file: File,
     override val id: String,
@@ -75,16 +87,20 @@ class ArchiveSource private constructor(
     companion object {
         private const val TAG = "PageSources"
 
+        /** Match MuPDF 1.24's cbz_ext_list. WebP entries do not count as pages. */
         val ARCHIVE_PAGE_EXTS = setOf(
             "bmp", "gif", "hdp", "j2k", "jb2", "jbig2", "jp2", "jpeg", "jpg", "jpx", "jxr",
             "pam", "pbm", "pgm", "pkm", "png", "pnm", "ppm", "tif", "tiff", "wdp",
         )
 
+        // Preserve raw filename bytes for entries without a UTF-8 flag so sorting matches the reader.
         private val ZIP_NAMES = Charsets.ISO_8859_1
 
+        /** Number of pages sampled for aspect ratio. */
         private const val ASPECT_SAMPLES = 9
         private const val META_ENTRY = "docucraft.json"
 
+        /** Count image entries that qualify as pages without decoding them. */
         fun countPages(file: File): Int = ZipFile(file, ZIP_NAMES).use { zip ->
             var count = 0
             val all = zip.entries()
@@ -104,11 +120,13 @@ class ArchiveSource private constructor(
             }.getOrDefault(false)
         }
 
+        /** Call on a worker. Return null for unreadable archives or archives without pages. */
         fun open(file: File, stamp: String): ArchiveSource? = ZipFile(file, ZIP_NAMES).use { zip ->
             val pages = ArrayList<Pair<String, ByteArray>>()
             val all = zip.entries()
             while (all.hasMoreElements()) {
                 val name = all.nextElement().name
+                // Match MuPDF by checking the suffix after the last dot in the entire entry name.
                 val ext = name.substringAfterLast('.', "")
                 if (ext.isNotEmpty() && ext.lowercase(Locale.ROOT) in ARCHIVE_PAGE_EXTS) pages += name to nameBytes(name)
             }
@@ -118,9 +136,11 @@ class ArchiveSource private constructor(
             ArchiveSource(file, hashId("archive|${file.absolutePath}|$stamp"), sorted, sampleAspect(zip, sorted), reversed)
         }
 
+        /** Recover original bytes from ISO-8859-1 names and encode UTF-8 flagged names as UTF-8. */
         private fun nameBytes(name: String): ByteArray =
             if (name.all { it.code <= 0xFF }) name.toByteArray(Charsets.ISO_8859_1) else name.toByteArray(Charsets.UTF_8)
 
+        /** Match MuPDF cbz_strnatcmp by comparing digit runs numerically and folding only ASCII letters. */
         internal fun cbzStrnatcmp(a: ByteArray, b: ByteArray): Int {
             var i = 0
             var j = 0
@@ -145,6 +165,7 @@ class ArchiveSource private constructor(
             return 0
         }
 
+        /** Use the median aspect ratio from sampled image headers. */
         private fun sampleAspect(zip: ZipFile, names: List<String>): Float {
             val n = minOf(ASPECT_SAMPLES, names.size)
             val picks = (0 until n).map { if (n == 1) 0 else it * (names.size - 1) / (n - 1) }.distinct()
@@ -156,6 +177,7 @@ class ArchiveSource private constructor(
             return if (ratios.isEmpty()) 0.7f else ratios[ratios.size / 2]
         }
 
+        /** Return dimensions after correcting orientation, or null on failure. */
         private fun orientedSize(zip: ZipFile, entry: ZipEntry): Pair<Int, Int>? {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             zip.getInputStream(entry).use { BitmapFactory.decodeStream(BufferedInputStream(it), null, bounds) }
@@ -179,6 +201,7 @@ class ArchiveSource private constructor(
             }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
         }
 
+        /** Downsample by powers of two without undershooting the cell size, then apply EXIF orientation. */
         private fun decodeEntry(zip: ZipFile, entry: ZipEntry, boxW: Int, boxH: Int): Bitmap? {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             zip.getInputStream(entry).use { BitmapFactory.decodeStream(BufferedInputStream(it), null, bounds) }
@@ -211,6 +234,7 @@ class ArchiveSource private constructor(
     }
 }
 
+/** Center [image] on a white [boxW]×[boxH] background, preserving aspect ratio. Recycle [image]. */
 internal fun fitInBox(image: Bitmap, boxW: Int, boxH: Int): Thumb {
     val scale = minOf(boxW.toFloat() / image.width, boxH.toFloat() / image.height)
     val w = (image.width * scale).roundToInt().coerceIn(1, boxW)
@@ -226,6 +250,7 @@ internal fun fitInBox(image: Bitmap, boxW: Int, boxH: Int): Thumb {
     return Thumb(out, dst)
 }
 
+/** Above [limit], delete the oldest files by modification time until usage falls to 75%. */
 internal fun trimDir(dir: File, limit: Long) {
     val files = dir.listFiles()?.filter { it.isFile && !it.name.startsWith(".render-") } ?: return
     var total = files.sumOf { it.length() }
@@ -237,6 +262,7 @@ internal fun trimDir(dir: File, limit: Long) {
     }
 }
 
+/** Use the first 16 bytes of SHA-1 as a 32-digit hexadecimal identifier. */
 internal fun hashId(text: String): String =
     MessageDigest.getInstance("SHA-1").digest(text.toByteArray(Charsets.UTF_8))
         .take(16).joinToString("") { String.format(Locale.US, "%02x", it.toInt() and 0xFF) }

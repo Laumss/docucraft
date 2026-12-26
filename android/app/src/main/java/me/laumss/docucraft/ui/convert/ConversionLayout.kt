@@ -24,6 +24,10 @@ import kotlin.math.abs
 
 internal const val PANEL_GRAY = 0xffdbdbdb.toInt()
 
+/**
+ * Preserve the paper aspect ratio. Paired pages share a stable frame, while a
+ * single page uses its own bounds. The gray surround is outside the paper.
+ */
 internal class ExactPageView(ctx: Context) : ImageView(ctx) {
     private val borderPaint = Paint().apply {
         color = Color.BLACK
@@ -71,6 +75,7 @@ internal class ExactPageView(ctx: Context) : ImageView(ctx) {
     }
 }
 
+/** The primary view has a preset rail. Detail reserves two page slots in either orientation. */
 @SuppressLint("ClickableViewAccessibility")
 internal class ConversionLayout(
     private val ctx: Context,
@@ -80,12 +85,16 @@ internal class ConversionLayout(
 ) {
     private fun dp(v: Int) = HcScale.dp(ctx, v)
 
+    /** Primary rendered page. */
     val image = ExactPageView(ctx)
 
+    /** Companion page for landscape and detail previews. */
     val secondImage = ExactPageView(ctx).apply { visibility = View.GONE }
 
+    /** Split thumbnail + magnified crop view; the panel holds full-screen auto while it is dragged. */
     val loupe = PreviewLoupeView(ctx, onLoupeDrag).apply { visibility = View.GONE }
 
+    /** Bilingual plain-text preview. */
     val text = TextView(ctx).apply {
         setTextColor(Color.BLACK)
         textSize = HcScale.sp(ctx, 14f)
@@ -94,6 +103,7 @@ internal class ConversionLayout(
     }
     private val textScroll = ScrollView(ctx).apply { addView(text); visibility = View.GONE }
 
+    /** Overlay loading, recognition or error status on the page. */
     val status = TextView(ctx).apply {
         setTextColor(Color.BLACK)
         setBackgroundColor(Color.WHITE)
@@ -104,20 +114,24 @@ internal class ConversionLayout(
         visibility = View.GONE
     }
 
+    /** Mode tabs bar across top (hidden in Level 2). */
     val topChrome = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(Color.WHITE)
     }
 
+    /** Full-width source and actions row directly above the preview stage (hidden in Level 2). */
     val fileHeaderHost = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(Color.WHITE)
     }
 
+    /** Right-side narrow preset column beside preview in Level 1 (hidden in Level 2 and Image/TXT mode). */
     val presetHost = FrameLayout(ctx).apply {
         setBackgroundColor(Color.WHITE)
     }
 
+    /** Page locator and status notes share the toolbar with zoom and fullscreen. */
     val footer = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
@@ -193,6 +207,8 @@ internal class ConversionLayout(
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             if (secondImage.visibility != VISIBLE) return
+            // Weighted LinearLayout gives one child the rounding pixel on odd
+            // dimensions. Keep both frames identical, leaving that pixel outside.
             val w = minOf(image.measuredWidth, secondImage.measuredWidth)
             val h = minOf(image.measuredHeight, secondImage.measuredHeight)
             for (page in arrayOf(image, secondImage)) {
@@ -301,8 +317,13 @@ internal class ConversionLayout(
         addView(previewColumn, FrameLayout.LayoutParams(-1, -1))
     }
 
+    /** Bottom primary controls or the detail matrix. */
     val controls = HcScrollHost(ctx)
 
+    /**
+     * Bottom wrapper for [controls] that tightly wraps short control sets (giving maximum height to the
+     * preview above) while capping tall content so [controls] scrolls cleanly without crushing the preview.
+     */
     private val controlsDock = object : FrameLayout(ctx) {
         var maxHeightRatio = 0.45f
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -324,12 +345,15 @@ internal class ConversionLayout(
         }
     }
 
+    /** Fixed controls below the preview tools, separate from the scrolling presets. */
     val primaryTools = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
+    /** Full-width fine-tune entry or back/reset bar. */
     val bottomBarHost = FrameLayout(ctx).apply {
         setBackgroundColor(Color.WHITE)
     }
 
+    /** Pinned footer at the bottom of the right column in Landscape Level 2 (holds the shared Supernote slider). */
     val rightFooterHost = FrameLayout(ctx).apply {
         setBackgroundColor(Color.WHITE)
         visibility = View.GONE
@@ -345,22 +369,26 @@ internal class ConversionLayout(
     private var showingText = false
     private var showingLoupe = false
 
+    /** Shows either page bitmap(s), split loupe magnifier, or bilingual plain text. */
     fun showText(visible: Boolean) {
         showingText = visible
         syncStageVisibility()
     }
 
+    /** Switches between normal/double-page preview and split loupe magnifier. */
     fun showLoupe(visible: Boolean) {
         showingLoupe = visible
         syncStageVisibility()
     }
 
+    /** Updates the loupe icon state ('+' for normal, '−' for 2x zoom; icon only, no text). */
     fun setZoomMode(mode: PreviewZoomMode) {
         loupe.setZoom(mode.factor)
         loupeIcon.zoomOut = mode.isLoupe
         loupeButton.contentDescription = Strings.t(if (mode.isLoupe) "preview_zoom_out" else "preview_loupe")
     }
 
+    /** Updates swipe paging availability on the preview stage (no flanking side buttons). */
     fun setPageNav(visible: Boolean, canPrev: Boolean, canNext: Boolean) {
         navVisible = visible
         navCanPrev = canPrev
@@ -374,6 +402,7 @@ internal class ConversionLayout(
         loupeButton.visibility = if (showingText) View.GONE else View.VISIBLE
     }
 
+    /** A visible slot keeps the first page in place even while the companion bitmap is absent. */
     fun showSecondPage(
         visible: Boolean,
         stacked: Boolean = false,
@@ -393,6 +422,7 @@ internal class ConversionLayout(
         secondImage.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
+    /** Centered document name (or demo mode label) shown above the preview in detail mode. */
     fun setDetailTitle(title: String) {
         detailTitle.text = title
         detailTitle.visibility = if (isDetail && title.isNotEmpty()) View.VISIBLE else View.GONE

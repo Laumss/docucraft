@@ -61,6 +61,7 @@ void onLog(int level, const char* tag, const char* msg, void*) {
     std::fprintf(stderr, "  [%s/%s] %s\n", lvl, tag ? tag : "?", msg ? msg : "");
 }
 
+// ink_cancel takes a mutex. The signal handler can only set a lock-free flag.
 std::atomic<bool> interrupted{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
 void interrupt(int) { interrupted.store(true, std::memory_order_relaxed); }
@@ -135,6 +136,8 @@ ink_status_t preview(const Args& a, const fs::path& path) {
         bool rendered = false;
         int target = std::max(0, a.pageIndex);
         std::vector<uint8_t> scratch(static_cast<size_t>(width) * height);
+        // A raster sheet has one output page. Return the exact paper bounds
+        // rather than encoding the preview buffer's letterboxing in the PGM.
         if (rasterSheets && unitCount > 0) {
             int subCount = 0;
             rc = docucraft::previewPage(a.input.c_str(), options.c_str(), a.jobId.c_str(),
@@ -211,6 +214,8 @@ int printSheets(const Args& a, const fs::path& path) {
 #endif
 }
 
+// Conversion and source extraction stage their own files in core. These
+// separate entry points also publish only after success and the last check.
 int publish(const Args& a) {
     const fs::path target = fs::u8path(a.output);
     const auto name = target.filename();
@@ -233,6 +238,8 @@ int publish(const Args& a) {
     return 0;
 }
 
+// Companion uploads have a new path on each attempt. Never trust a device
+// path as an OCR cache key. Hash the bytes actually received on this PC.
 ink_status_t identifyUpload(Args& a) {
     std::ifstream input(fs::u8path(a.input), std::ios::binary);
     if (!input) return INK_ERR_OPEN_INPUT;
@@ -279,10 +286,11 @@ int execute(Args& a) {
     return ink_convert(a.input.c_str(), a.output.c_str(), opts.c_str(), id,
                        onProgress, nullptr, onLog, nullptr);
 }
-}
+}  // namespace
 
 int main(int argc, char** argv) try {
 #ifdef _WIN32
+    // The default MinGW argv conversion uses the system code page.
     auto wide = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!wide) return 2;
     std::vector<std::string> utf8;

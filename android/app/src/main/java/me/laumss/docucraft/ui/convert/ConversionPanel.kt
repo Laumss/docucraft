@@ -103,6 +103,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
         if (isShowing) redraw()
     }
 
+    // Other panels may have changed their settings while this task was in the background.
     private fun commit(value: AppSettings) {
         storedPrefs = PanelActions.persistParameters(AppSettings.load(ctx), value).also { it.save(ctx) }
     }
@@ -169,6 +170,8 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
 
     private val awaitingSource get() = loading || (takeCurrent && host == PanelHost.DOCUMENT && current == null)
 
+    // A pending frame consumes every tap. Limit that hold to the preview's
+    // loading-indicator delay, including while waiting for a host page number.
     private val releasePreviewHold = Runnable {
         if (frame?.holding == true) preview.discardPreviousSource()
         revealDocument()
@@ -239,6 +242,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
         }
     }
 
+    /** Hand the refresh back to the host; the next change renders the preview again. */
     private fun endDrag() {
         drag.set(false)
         layout?.loupe?.cancelDrag()
@@ -300,6 +304,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
         bar?.setAction(label, true, items.isNotEmpty() && !session.isBusy && !loading)
     }
 
+    /** A replacement owns the selection even if the host or format probe later fails. */
     private fun resetSource(bilingual: Boolean, useCurrent: Boolean) {
         currentFileRequestId++
         selection.invalidate()
@@ -317,6 +322,8 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
         detailMode = false
         zoomMode = PreviewZoomMode.NORMAL
         selectedFineItem = null
+        // A visible document still owns its header while its first page loads.
+        // Only a cold open should expose the host behind the panel.
         val keep = preview.hasContent() || (current != null && frame?.alpha == 1f)
         frame?.let { awaitPreview(it, keep) }
         preview.reset(keep)
@@ -640,6 +647,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
         return true
     }
 
+    /** Only a running conversion takes the launcher's top pull: it hides the panel and keeps converting. */
     override val interceptsTopPull get() = session.isBusy
 
     override fun onTopPull() {
@@ -663,6 +671,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
         val mode = item?.mode ?: preview.sampleMode
         val a5 = HcDevice.profile(ctx).supportsA5BookFeatures
 
+        // Top panel bar: hidden in Level 2, preserved identically in Level 1.
         val showDocTabs = host == PanelHost.DOCUMENT && Modes.ext(boundDocumentPath) == "pdf"
         bar?.apply {
             view.visibility = if (detailMode) View.GONE else View.VISIBLE
@@ -677,6 +686,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
         split.setMode(detail = detailMode, showPresets = showPresets)
         split.fontButton.visibility = if (FineTune.hasFonts(mode)) View.VISIBLE else View.GONE
 
+        // Mode tabs and file actions share the full width above the preview.
         split.topChrome.removeAllViews()
         split.fileHeaderHost.removeAllViews()
         if (!detailMode) {
@@ -698,6 +708,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
             onComicHandling = { commit(prefs.copy(comic = prefs.comic.withLayout(prefs.comic.rtl, it))); redraw(); preview.refresh() },
         )
 
+        // The preset rail scrolls independently of the file, page tools and primary controls.
         split.presetHost.removeAllViews()
         if (!detailMode && showPresets) {
             buildPresetView()?.let { split.presetHost.addView(it, FrameLayout.LayoutParams(-1, -1)) }
@@ -777,6 +788,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
             if (selected.paths.size == 1) selected.source.name
             else t("images_named", selected.paths.size, selected.source.name)
         }
+        // Give the filename only the space left after navigation and source actions.
         val fileBox = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(2), dp(10), dp(2))
@@ -885,6 +897,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
             zoomMode = PreviewZoomMode.NORMAL
             selectedFineItem = null
             redraw(false)
+            // Reparenting a populated pair or narrowing a wide pair to its first page keeps the same bitmap.
             if (!preview.hasContent() || (preview.wantsTwoPages() && !preview.isShowingTwoPages())) preview.refresh()
         }
         hostView.addView(if (detailMode)
@@ -907,6 +920,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
         preview.refresh()
     }
 
+    /** Reapply the selection when entering or leaving bilingual mode. */
     private fun selectTab(tab: Tab) {
         if (session.isBusy || loading) return
         val item = current

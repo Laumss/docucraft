@@ -15,6 +15,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CancellationException
 
+/** Recognition consent belongs to this selection only. New paths start with fresh flags. */
 internal class ConversionItem(
     paths: List<String>,
     val mode: Mode,
@@ -37,6 +38,10 @@ internal class ConversionItem(
     val localOnly get() = mode in listOf(Mode.BILINGUAL_PDF, Mode.BILINGUAL_TXT, Mode.IMAGE_PDF) ||
         Modes.ext(paths.first()) in Modes.images
 
+    /**
+     * [options] applies to this item. For right-to-left PDF comics, the core writes page labels so
+     * Super Document shows reading order. CBZ can only use physical page numbers.
+     */
     fun destination(export: File, options: org.json.JSONObject): File {
         val ext = when (mode) {
             Mode.COMIC -> if (options.optBoolean("reversePages", false)) "pdf" else "cbz"
@@ -114,6 +119,7 @@ internal object ConversionBatch {
                 if (e.wholeBatch) return Outcome(files,errors,true)
                 errors.add(e.message.orEmpty())
             } catch (e: Dirs.CleanupFailure) {
+                // A cancellation must not hide an undeletable partial transfer.
                 errors.add(e.message.orEmpty())
                 return Outcome(files, errors, ticket.cancelled())
             } catch (e: Exception) {
@@ -123,6 +129,7 @@ internal object ConversionBatch {
         return Outcome(files,errors,ticket.cancelled())
     }
 
+    /** Worker thread only. Progress and retry requests go back to the owning session. */
     fun run(ctx: Context, items: List<ConversionItem>, settings: AppSettings,
             ticket: ConversionSession.Ticket, remote: Boolean, device: Pair<Int,Int>, export: File,
             pages: File?, report: (Int,String,Int) -> Unit,

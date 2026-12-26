@@ -13,6 +13,7 @@ import me.laumss.docucraft.host.HcScale
 import java.io.File
 import java.util.concurrent.Executor
 
+/** A separate row stays above folder navigation, including when the storage grid is empty. */
 internal fun pinnedFonts(
     ctx: Context, current: String, files: List<String>, executor: Executor, select: (String) -> Unit,
 ): LinearLayout {
@@ -69,6 +70,7 @@ internal fun pinnedFonts(
     return row
 }
 
+/** Render the first face just like the converter. A failed load leaves the extension visible. */
 internal fun fontSpecimen(file: File, width: Int, height: Int): Bitmap? {
     val face = Typeface.Builder(file).build() ?: return null
     val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)

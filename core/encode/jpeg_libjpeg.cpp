@@ -1,3 +1,15 @@
+// Baseline grayscale JPEG through the libjpeg 9 bundled in libmupdf-third.
+//
+// PDFIN builds cannot also link libjpeg-turbo (same jpeg_* names, ABI 62 vs
+// MuPDF's 90). MuPDF's own writer (fz_new_buffer_from_pixmap_as_jpeg) emits
+// progressive JPEG with a slow DCT: measured on a 1920x2560 page it encodes
+// about 2.6x slower and decodes about 2x slower than baseline, and every
+// output page is decoded again by the device reader. This file drives the
+// same library directly with the settings the libjpeg-turbo path used:
+// baseline sequential, fast integer DCT.
+//
+// Kept apart from jpeg.cpp so jpeglib.h never meets fitz.h or Windows
+// headers in one translation unit (boolean / INT32 typedef clashes).
 #include "jpeg_libjpeg.h"
 
 #include <algorithm>
@@ -10,6 +22,9 @@
 extern "C" {
 #include <jpeglib.h>
 
+// Mirrors MuPDF source/fitz/jmemcust.h. libmupdf-third's libjpeg memory
+// manager routes every allocation through the jpeg_cust_mem_data stored in
+// cinfo->client_data (MuPDF normally points priv at an fz_context).
 typedef void* backing_store_ptr;
 typedef JMETHOD(long, j_custmem_init_ptr, (j_common_ptr cinfo));
 typedef JMETHOD(void, j_custmem_term_ptr, (j_common_ptr cinfo));
@@ -59,6 +74,7 @@ void errorExit(j_common_ptr cinfo) {
 }
 void outputMessage(j_common_ptr) {}
 
+// Destination that grows a caller-owned vector.
 struct VectorDestination {
     jpeg_destination_mgr pub;
     std::vector<uint8_t>* out;
@@ -79,6 +95,7 @@ boolean emptyOutputBuffer(j_compress_ptr cinfo) {
     } catch (...) {
         grown = false;
     }
+    // No C++ exception may unwind through libjpeg's C frames.
     if (!grown) cinfo->err->error_exit(reinterpret_cast<j_common_ptr>(cinfo));
     dest->pub.next_output_byte = dest->out->data() + used;
     dest->pub.free_in_buffer = dest->out->size() - used;
@@ -90,17 +107,20 @@ void termDestination(j_compress_ptr cinfo) {
     dest->out->resize(dest->out->size() - dest->pub.free_in_buffer);
 }
 
-}
+}  // namespace
 
 bool encodeGrayBaseline(const uint8_t* pixels, int width, int height, int stride,
                         int quality, std::vector<uint8_t>* out) {
     if (!pixels || !out || width <= 0 || height <= 0 || stride < width) return false;
+    // Start near the usual output size (~0.2 byte/pixel at q90) to limit regrowth.
     try {
         out->assign(std::max<size_t>(64 * 1024, (size_t)width * height / 4), 0);
     } catch (...) {
         return false;
     }
 
+    // Only trivially destructible locals live in this frame: errorExit
+    // longjmps back here.
     jpeg_compress_struct cinfo;
     ErrorManager err;
     jpeg_cust_mem_data mem;
@@ -132,7 +152,7 @@ bool encodeGrayBaseline(const uint8_t* pixels, int width, int height, int stride
     cinfo.in_color_space = JCS_GRAYSCALE;
     jpeg_set_defaults(&cinfo);
     jpeg_set_quality(&cinfo, std::max(1, std::min(quality, 100)), TRUE);
-    cinfo.dct_method = JDCT_IFAST;
+    cinfo.dct_method = JDCT_IFAST;  // same as the libjpeg-turbo TJFLAG_FASTDCT path
     jpeg_start_compress(&cinfo, TRUE);
     JSAMPROW rows[16];
     while (cinfo.next_scanline < cinfo.image_height) {
@@ -147,5 +167,5 @@ bool encodeGrayBaseline(const uint8_t* pixels, int width, int height, int stride
     return !out->empty();
 }
 
-}
-}
+}  // namespace detail
+}  // namespace docucraft

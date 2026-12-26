@@ -1,5 +1,6 @@
 package me.laumss.docucraft.convert
 
+/** Serializes completion UI with both halves of the asynchronous host close. */
 internal class ResultDelivery {
     enum class Action { NONE, WAIT, REVEAL, PRESENT }
     private var closing = false

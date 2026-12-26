@@ -4,6 +4,7 @@ import me.laumss.docucraft.BuildConfig
 import me.laumss.docucraft.common.AppLog
 import java.util.concurrent.CancellationException
 
+/** Keep document paths, chapter titles, translated text and raw exception messages out of logcat. */
 internal object PreviewLog {
     const val TAG = "DocuCraftPreview"
 

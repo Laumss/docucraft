@@ -17,6 +17,7 @@ internal fun PanelSurfaceHost.openGeneratedFile(
     onDismissed: () -> Unit = {},
 ) {
     val resultType = File(path).extension.uppercase().ifEmpty { Strings.t("file") }
+    // Open bilingual TXT output in the file manager because the document reader cannot open it.
     val inFileManager = File(path).extension.equals("txt", ignoreCase = true) || folderResults.remove(path)
     sdkBridge.showOpenResultDialog(
         resultType,
@@ -40,6 +41,7 @@ internal fun PanelSurfaceHost.openGeneratedFile(
     }
 }
 
+/** Open the folder containing [path]. On failure, return to the panel and report the error. */
 private fun PanelSurfaceHost.showResultInFileManager(path: String, currentPanel: Panel) {
     val folder = File(path).parent ?: path
     currentPanel.hide(notifyHost = false, preserveDocumentSource = true) {
@@ -78,6 +80,7 @@ internal fun PanelSurfaceHost.openResultFile(
     }
 }
 
+/** Dismiss the grid before asking the reader to jump to [page0]. */
 internal fun PanelSurfaceHost.jumpToDocumentPage(page0: Int, currentPanel: Panel) {
     currentPanel.hide(notifyHost = false, preserveDocumentSource = true) {
         sdkBridge.jumpToPage(

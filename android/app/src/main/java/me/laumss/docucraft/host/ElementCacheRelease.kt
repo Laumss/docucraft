@@ -3,6 +3,7 @@ package me.laumss.docucraft.host
 import me.laumss.docucraft.common.Strings
 
 object ElementFileResponse {
+    // The host file belongs to the binder callback. Decode before returning to RN.
     fun read(pluginApp: Any, result: Any?): List<Element> {
         if (result == "") return emptyList()
         val path = result as? String ?: error(Strings.t("element_path_empty"))
@@ -20,8 +21,10 @@ object ElementFileResponse {
 }
 
 object ElementCacheRelease {
+    /** Release UUID bookkeeping before recycling buffers, even for an already evicted page. */
     fun release(pluginApp: Any, elements: List<Element>) = releaseRaw(pluginApp, elements)
 
+    // A malformed record can fail during construction. The host still owns the entire list.
     internal fun releaseRaw(pluginApp: Any, elements: List<*>) {
         var failure: Throwable? = null
         fun attempt(action: () -> Unit) {
@@ -37,6 +40,7 @@ object ElementCacheRelease {
         for (value in elements) {
             val element = if (value is Element) value.raw else value ?: continue
             attempt {
+                // Host memory accounting needs the intact arrays. A recycled trail counts as nearly empty.
                 val remove = byElement.firstOrNull { it.parameterTypes[0].isInstance(element) }
                 if (remove != null) {
                     remove.invoke(pluginApp, element)

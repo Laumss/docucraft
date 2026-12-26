@@ -21,6 +21,7 @@ using Node = pugi::xml_node;
 using Nodes = std::vector<Node>;
 using std::string;
 
+// Producers can freely rename the w:, a: and r: namespace prefixes.
 std::string_view local(const char* full) {
     const auto* p = std::strchr(full, ':');
     return p ? p + 1 : full;
@@ -58,6 +59,7 @@ int heading(const string& name) {
     return 0;
 }
 
+// Relationship targets are package URIs. Only the ZIP is consulted.
 string mediaName(const string& uri) {
     string name;
     for (size_t i = 0; i < uri.size(); ++i) {
@@ -75,6 +77,7 @@ string mediaName(const string& uri) {
     return name.compare(0, 11, "word/media/") == 0 ? name : string{};
 }
 
+// Properties are searched in direct, style, base-style order.
 Node property(const Nodes& sources, const char* name) {
     for (auto n : sources)
         if (auto found = child(n, name)) return found;
@@ -124,6 +127,7 @@ class WordReader {
         }
     }
 
+    // Relationship IDs are local to the XML part containing the reference.
     const Relationship* relationship(Node node, const string& id) const {
         const auto& rels = node.root() == notes ? noteRels : mainRels;
         const auto it = rels.find(id);
@@ -271,6 +275,8 @@ class WordReader {
         return InlineKind::Text;
     }
 
+    // Traverse wrapper elements (content controls, field results, tracked
+    // insertions) iteratively. The visitor owns any subtree it consumes.
     template<class Visit>
     static void walk(Node root, Visit visit) {
         for (Node n = root.first_child(); n && n != root && !currentJobCancelled();) {
@@ -321,6 +327,8 @@ class WordReader {
         return {};
     }
 
+    // A paragraph can contain page breaks and drawings between two runs.
+    // Keep the fragments in document order without duplicating list markers.
     std::vector<Block> paragraph(Node p, std::vector<string>* references) {
         const Style s = style(child(p, "pPr"), true);
         std::vector<Block> result;
@@ -422,6 +430,8 @@ class WordReader {
     void table(Node tbl, std::vector<string>& refs) {
         Block grid;
         grid.kind = BlockKind::Table;
+        // OOXML has a continuation cell on every row of a vertical span.
+        // The layout engine expects only the origin cell, with a row count.
         using Origin = std::pair<size_t, size_t>;
         std::map<size_t, Origin> previous;
         std::vector<Block> pictures;
@@ -496,7 +506,7 @@ public:
         return !doc.blocks.empty();
     }
 };
-}
+}  // namespace
 
 ink_status_t parseDocx(const std::filesystem::path& path, Document* out, Logger* log) {
     if (!out) return INK_ERR_INVALID_OPTIONS;
@@ -505,7 +515,7 @@ ink_status_t parseDocx(const std::filesystem::path& path, Document* out, Logger*
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) return INK_ERR_OPEN_INPUT;
     Document parsed;
-    const bool ok = zip.open(path, false) && WordReader(zip, parsed).read();
+    const bool ok = zip.open(path, /*recover=*/false) && WordReader(zip, parsed).read();
     if (currentJobCancelled()) return INK_ERR_CANCELLED;
     if (!ok) {
         if (log) log->log(LogLevel::Error, "docx", "invalid DOCX package or document body");
@@ -514,4 +524,4 @@ ink_status_t parseDocx(const std::filesystem::path& path, Document* out, Logger*
     *out = std::move(parsed);
     return INK_OK;
 }
-}
+}  // namespace docucraft

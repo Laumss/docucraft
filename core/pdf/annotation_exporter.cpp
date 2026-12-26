@@ -284,6 +284,7 @@ fz_rect contourBounds(const MappedContours& contours) {
         !std::isfinite(bounds.x1) || !std::isfinite(bounds.y1)) {
         return fz_empty_rect;
     }
+    // PDF appearance matrices need a non-degenerate rectangle even for a dot.
     if (bounds.x1 - bounds.x0 < 0.01f) {
         bounds.x0 -= 0.5f;
         bounds.x1 += 0.5f;
@@ -367,6 +368,8 @@ void setContourAppearance(fz_context* ctx, pdf_page* page, pdf_annot* annot,
         fz_drop_device(ctx, device);
         device = nullptr;
 
+        // Ink annotation rectangles are derived properties in MuPDF's public
+        // API, so store the exact contour bounds in PDF page space directly.
         fz_matrix pageCtm;
         pdf_page_transform(ctx, page, nullptr, &pageCtm);
         const fz_rect pdfBounds = fz_transform_rect(bounds, fz_invert_matrix(pageCtm));
@@ -387,10 +390,10 @@ void setContourAppearance(fz_context* ctx, pdf_page* page, pdf_annot* annot,
 constexpr const char* kSupernoteIdPrefix = "hardcopy:sn:";
 
 constexpr uint32_t kInkTargetColors[4] = {
-    0x00000000u,
-    0x002775A0u,
-    0x004E3531u,
-    0x0088979Bu,
+    0x00000000u,  // original
+    0x002775A0u,  // blue
+    0x004E3531u,  // brown
+    0x0088979Bu,  // gray
 };
 
 int inkGrayBucket(uint32_t rgb) {
@@ -418,7 +421,7 @@ bool hasSupernoteIdPrefix(const char* value) {
     return std::strncmp(value, kSupernoteIdPrefix, std::strlen(kSupernoteIdPrefix)) == 0;
 }
 
-}
+}  // namespace
 
 ink_status_t exportPdfAnnotations(const std::filesystem::path& inputPdf,
                                   const std::filesystem::path& outputPdf,
@@ -455,6 +458,9 @@ ink_status_t exportPdfAnnotations(const std::filesystem::path& inputPdf,
         int centerlineFallback = 0;
         int removed = 0;
 
+        // Treat our stable /NM identifiers as a synchronized namespace. When a
+        // previously exported PDF is used as input again, strokes that vanished
+        // from Supernote are removed while matching UUIDs are updated in place.
         std::unordered_map<int, std::unordered_set<std::string>> currentIds;
         for (const PacketPage& srcPage : packetPages) {
             auto& ids = currentIds[srcPage.pageIndex];
@@ -553,6 +559,10 @@ ink_status_t exportPdfAnnotations(const std::filesystem::path& inputPdf,
                     pdf_drop_obj(ctx, nmKey);
                 }
                 if (!contours.empty()) {
+                    // Preserve the standard /InkList for selection/editing while
+                    // installing the host's pressure-aware filled outline as /AP.
+                    // Setting the appearance last clears MuPDF's resynthesis flag,
+                    // so save(appearance=yes) keeps this exact vector form.
                     setContourAppearance(ctx, page, annot, contours, color, opacity);
                     ++outlined;
                 } else {
@@ -610,7 +620,7 @@ ink_status_t exportPdfAnnotations(const std::filesystem::path& inputPdf,
     return saved ? INK_OK : INK_ERR_WRITE_OUTPUT;
 }
 
-}
+}  // namespace docucraft
 
 #else
 
@@ -623,6 +633,6 @@ ink_status_t exportPdfAnnotations(const std::filesystem::path&,
     if (log) log->log(LogLevel::Error, "pdf-annot", "PDF input support is disabled");
     return INK_ERR_INVALID_OPTIONS;
 }
-}
+}  // namespace docucraft
 
 #endif

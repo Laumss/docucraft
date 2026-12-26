@@ -10,6 +10,8 @@ import me.laumss.docucraft.settings.*
 import me.laumss.docucraft.ui.widgets.HcWidgets
 import kotlin.math.roundToInt
 
+/** Read the latest settings on each event to avoid a second slider silently undoing changes made by the first
+ * one. [tracking] hears slider drags start (true) and end (false). */
 internal class ParameterForm(
     val ctx: Context,
     val content: LinearLayout,
@@ -26,6 +28,7 @@ internal class ParameterForm(
         content.addView(HcWidgets.colHeader(ctx,t(key)))
     }
 
+    /** The same settings and callbacks, adding views to [container]. */
     fun into(container: LinearLayout) = ParameterForm(ctx,container,read,update,tracking)
 
     fun space(height: Int = 12) = content.addView(Space(ctx), LinearLayout.LayoutParams(-1,dp(height)))
@@ -35,6 +38,7 @@ internal class ParameterForm(
             HcWidgets.dismissAllSelectPopups()
             apply(selected)
         }
+        // Clip to the column on a narrow host, never stretch across the whole page.
         val box = object : FrameLayout(ctx) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val width = resolveSize(dp(230),widthMeasureSpec)

@@ -17,6 +17,7 @@ import me.laumss.docucraft.print.IppTransportKt;
 import me.laumss.docucraft.print.PwgRasterEncoder;
 import me.laumss.docucraft.print.PwgRasterEncoder.RasterFormat;
 
+/** Run only in a fresh ADB scratch directory using the DEX and JNI library of the package. */
 public final class DeviceCheck {
     private static final String A4 = "iso_a4_210x297mm";
 
@@ -33,6 +34,7 @@ public final class DeviceCheck {
         System.out.println("Printer formats=" + caps.getDocumentFormats() + " media=" + caps.getMedia()
             + " state=" + caps.getState() + " reasons=" + caps.getStateReasons()
             + " accepting=" + caps.getAcceptingJobs());
+        // Negotiation may send Validate-Job. No print payload, queue action or Print-Job.
         try {
             var plan = IppPrintClient.INSTANCE.negotiateJobPlan(endpoint, caps, null,
                 "DocuCraft preflight", A4, "one-sided", false, 300, false);

@@ -2,8 +2,10 @@ package me.laumss.docucraft.settings
 
 import me.laumss.docucraft.convert.Mode
 
+/** Line height, paragraph spacing (em), side and top/bottom margins of a reflow preset. */
 data class LayoutSeed(val line: Float, val paragraph: Float, val side: Float, val edge: Float)
 
+/** Reflow presets for compact, book, wide and note layouts. */
 val layoutPresets: Map<String, LayoutSeed> = linkedMapOf(
     "web" to LayoutSeed(1.4f, .5f, 11.4f, 4f),
     "publish" to LayoutSeed(1.8f, 1f, 10.2f, 4f),
@@ -11,6 +13,7 @@ val layoutPresets: Map<String, LayoutSeed> = linkedMapOf(
     "note" to LayoutSeed(1.55f, .4f, 10f, 7f),
 )
 
+/** Built-in reflow preset order shown in the right preset column. */
 val builtinReflowPresets = listOf("web", "publish", "fresh", "vertical", "note", "spread")
 
 internal const val BILINGUAL_COLUMNS = "bilingual_columns"
@@ -18,6 +21,7 @@ internal const val BILINGUAL_COLUMNS = "bilingual_columns"
 internal fun ConvertPrefs.isColumnStyle(key: String = preset) =
     customStyles.any { it.id == key && it.bilingualColumns }
 
+/** The bilingual columns preset has its own edits and uses the book preset's horizontal defaults. */
 internal fun AppSettings.layoutFor(mode: Mode): ConvertPrefs = when {
     mode != Mode.BILINGUAL_PDF -> convert
     translate.columns && !convert.isColumnStyle() -> convert.switchPreset(BILINGUAL_COLUMNS)
@@ -35,6 +39,7 @@ const val MAX_CUSTOM_PRESETS = 5
 val reflowCustomSlots get() = MAX_CUSTOM_PRESETS
 val pdfCustomSlots get() = MAX_CUSTOM_PRESETS
 
+/** Active preset id: custom style id, "vertical", "spread", or one of [layoutPresets]. */
 fun ConvertPrefs.activePresetKey(): String = when {
     customStyles.any { it.id == preset } -> preset
     vertical -> "vertical"
@@ -94,6 +99,7 @@ fun ConvertPrefs.applySnapshot(s: LayoutSnapshot): ConvertPrefs = copy(
     reverse = s.reverse,
 )
 
+/** Factory snapshot for a built-in reflow preset key. */
 fun factoryReflowSnapshot(key: String): LayoutSnapshot = when (key) {
     BILINGUAL_COLUMNS -> factoryReflowSnapshot("publish")
     "vertical" -> {
@@ -121,6 +127,7 @@ fun factoryReflowSnapshot(key: String): LayoutSnapshot = when (key) {
     else -> LayoutSnapshot()
 }
 
+/** [name]'s factory spacing and margins (clears vertical/split unless selected). */
 fun ConvertPrefs.withPreset(name: String): ConvertPrefs {
     if (name == "vertical") return withVertical()
     if (name == "spread") return withSpread()
@@ -131,12 +138,18 @@ fun ConvertPrefs.withPreset(name: String): ConvertPrefs {
         notePercent = 42, noteGap = 0, spreadGap = 0, spreadLeftOnTop = false)
 }
 
+/** Use the book preset with vertical columns. */
 fun ConvertPrefs.withVertical(): ConvertPrefs =
     withPreset("publish").copy(preset = "vertical", vertical = true, split = false, paragraph = 1.2f, reverse = false, landscape = false)
 
+/** Combine two half-pages on one landscape sheet. */
 fun ConvertPrefs.withSpread(): ConvertPrefs =
     withPreset("publish").copy(preset = "spread", vertical = false, split = true, reverse = false, landscape = false)
 
+/**
+ * Switches to [targetKey] while saving the current preset's customized parameters into [presetOverrides]
+ * (or [customStyles]). Switching back restores those saved edits.
+ */
 fun ConvertPrefs.switchPreset(targetKey: String): ConvertPrefs {
     val curKey = activePresetKey()
     if (curKey == targetKey) return this
@@ -162,6 +175,7 @@ fun ConvertPrefs.switchPreset(targetKey: String): ConvertPrefs {
     ).applySnapshot(targetSnap)
 }
 
+/** Copies the currently selected style's parameters into a new custom style (up to [reflowCustomSlots]) and activates it. */
 fun ConvertPrefs.saveCustomStyle(
     name: String,
     desc: String = "",
@@ -200,6 +214,8 @@ internal fun PdfSnapshot.effect() = when {
     else -> PresetEffect.PLAIN
 }
 
+// The active style can have live adjustments that have not been switched out yet.
+// Only change the effect in the reset baseline, preserving its original tuning.
 internal fun ConvertPrefs.editStyle(id: String, name: String, desc: String, effect: PresetEffect): ConvertPrefs {
     fun LayoutSnapshot.updated() = copy(vertical = effect == PresetEffect.VERTICAL,
         split = effect == PresetEffect.SPREAD, noteEnabled = effect == PresetEffect.NOTE)
@@ -221,6 +237,7 @@ internal fun PdfPrefs.editStyle(id: String, name: String, desc: String, effect: 
     return if (preset == id) next.applySnapshot(edited.current) else next
 }
 
+/** Deletes a user-saved custom style, switching back to "publish" if it was active. */
 fun ConvertPrefs.deleteCustomStyle(id: String): ConvertPrefs {
     val remaining = customStyles.filterNot { it.id == id }
     if (remaining.size == customStyles.size) return this
@@ -230,6 +247,7 @@ fun ConvertPrefs.deleteCustomStyle(id: String): ConvertPrefs {
     return next.copy(preset = "publish").applySnapshot(snap)
 }
 
+/** Baseline that fine-tuning is measured against and reset to for the currently active preset. */
 internal fun ConvertPrefs.presetBaseline(): ConvertPrefs {
     val key = activePresetKey()
     val custom = customStyles.firstOrNull { it.id == key }
@@ -237,6 +255,7 @@ internal fun ConvertPrefs.presetBaseline(): ConvertPrefs {
     return copy(preset = key).applySnapshot(factoryReflowSnapshot(key))
 }
 
+/** Resets ONLY the active preset back to its factory baseline (or saved base for a custom style). */
 fun ConvertPrefs.resetActivePreset(): ConvertPrefs {
     val key = activePresetKey()
     val custom = customStyles.firstOrNull { it.id == key }
@@ -247,6 +266,7 @@ fun ConvertPrefs.resetActivePreset(): ConvertPrefs {
     return copy(presetOverrides = presetOverrides - key).applySnapshot(factoryReflowSnapshot(key))
 }
 
+/** PDF presets for text clarity, contrast, column splitting and dark backgrounds. */
 enum class PdfPreset(val key: String, val defaultCut: Int = 0) {
     CLEAR("clear"), DARKEN("darken"), COLUMNS("columns"), INVERT("invert"), SPREAD("spread"),
     COMPACT("compact", defaultCut = -1);
@@ -284,6 +304,7 @@ fun PdfPrefs.applySnapshot(s: PdfSnapshot): PdfPrefs = copy(
     spacing = s.spacing, landscape = s.landscape, split = s.split, header = s.header, footer = s.footer,
 )
 
+/** Applies [p]'s tone, white text, columns, spread and edge cuts. Auto-trim stays independent. */
 fun PdfPrefs.withPreset(p: PdfPreset): PdfPrefs {
     val b = p.baseline()
     return copy(preset = b.preset, weight = b.weight, ink = b.ink, fill = b.fill, picture = b.picture,
@@ -293,9 +314,11 @@ fun PdfPrefs.withPreset(p: PdfPreset): PdfPrefs {
         landscape = if (b.split) false else landscape, header = b.header, footer = b.footer)
 }
 
+/** Active PDF preset id: custom style id or one of [PdfPreset]. */
 fun PdfPrefs.activePresetKey(): String =
     if (customStyles.any { it.id == preset }) preset else PdfPreset.of(preset).key
 
+/** Baseline that fine-tuning is measured against for the active PDF preset (built-in or custom). */
 internal fun PdfPrefs.presetBaseline(): PdfPrefs {
     val key = activePresetKey()
     val custom = customStyles.firstOrNull { it.id == key }
@@ -303,6 +326,7 @@ internal fun PdfPrefs.presetBaseline(): PdfPrefs {
     return PdfPreset.of(key).baseline()
 }
 
+/** Switches PDF preset by key (built-in [PdfPreset] key or custom PDF style id) while keeping per-preset edits. */
 fun PdfPrefs.switchPreset(targetKey: String): PdfPrefs {
     val curKey = activePresetKey()
     if (curKey == targetKey) return this
@@ -333,8 +357,10 @@ fun PdfPrefs.switchPreset(targetKey: String): PdfPrefs {
     ).applySnapshot(nextSnap)
 }
 
+/** Switches PDF preset while keeping per-preset modifications (preset-defined columns/spread stay pinned). */
 fun PdfPrefs.switchPreset(target: PdfPreset): PdfPrefs = switchPreset(target.key)
 
+/** Copies the currently selected PDF style into a new custom style (up to [pdfCustomSlots]) and activates it. */
 fun PdfPrefs.saveCustomStyle(
     name: String,
     desc: String = "",
@@ -356,6 +382,7 @@ fun PdfPrefs.saveCustomStyle(
     )
 }
 
+/** Deletes a user-saved custom PDF style, switching back to "clear" if it was active. */
 fun PdfPrefs.deleteCustomStyle(id: String): PdfPrefs {
     val remaining = customStyles.filterNot { it.id == id }
     if (remaining.size == customStyles.size) return this
@@ -366,6 +393,7 @@ fun PdfPrefs.deleteCustomStyle(id: String): PdfPrefs {
     return next.copy(preset = base.preset).applySnapshot(snap)
 }
 
+/** Resets ONLY the active PDF preset to its factory values (or saved base for a custom PDF style). */
 fun PdfPrefs.resetActivePreset(): PdfPrefs {
     val key = activePresetKey()
     val custom = customStyles.firstOrNull { it.id == key }
@@ -378,6 +406,7 @@ fun PdfPrefs.resetActivePreset(): PdfPrefs {
     return copy(presetOverrides = presetOverrides - cur.key).applySnapshot(base.snapshot())
 }
 
+/** Keep, combine or split pages. */
 enum class SpreadHandling { KEEP, MERGE, SPLIT }
 
 fun ComicPrefs.handling() = when {
@@ -386,6 +415,7 @@ fun ComicPrefs.handling() = when {
     else -> SpreadHandling.KEEP
 }
 
+/** The core's spread values: join 1 = left to right, 2 = right to left; split 1 = right to left, 2 = left to right. */
 fun ComicPrefs.withLayout(rtl: Boolean, handling: SpreadHandling) = copy(
     rtl = rtl,
     spread = if (handling == SpreadHandling.MERGE) (if (rtl) 2 else 1) else 0,

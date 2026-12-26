@@ -95,6 +95,7 @@ bool isCollapsibleAscii(uint32_t cp) {
 
 bool isAsciiDigit(uint32_t cp) { return cp >= '0' && cp <= '9'; }
 
+// Nearest non-space neighbour of position i (0 at the ends).
 uint32_t prevSolid(const std::vector<uint32_t>& v, size_t i) {
     while (i > 0) {
         --i;
@@ -114,11 +115,16 @@ bool cjkContext(const std::vector<uint32_t>& v, size_t i) {
         || textjoin::isWideScript(nextSolid(v, i));
 }
 
+// `quoteOpen` carries ASCII double-quote pairing across the runs of one
+// paragraph, so "a "b" c" alternates “ ” regardless of run boundaries.
 std::string normalizePunctuation(const std::string& text, bool* quoteOpen) {
     std::vector<uint32_t> src = decodeUtf8(text);
     std::vector<uint32_t> mapped;
     mapped.reserve(src.size());
 
+    // Punctuation replacements applied only where the ASCII mark
+    // sits next to CJK text. Latin prose, numbers ("1,000", "12:30") and
+    // URLs ("https://", "?q=1") keep their ASCII punctuation.
     for (size_t i = 0; i < src.size(); ++i) {
         uint32_t cp = src[i];
         const uint32_t before = i > 0 ? src[i - 1] : 0;
@@ -128,29 +134,30 @@ std::string normalizePunctuation(const std::string& text, bool* quoteOpen) {
                         || (cp == '?' && after != 0 && !isSpace(after)
                             && !textjoin::isWideScript(after) && after < 0x80
                             && before < 0x80 && before != 0 && !isSpace(before));
+        // "吗??" — the second mark follows an already converted one.
         const bool afterFullwidth = !mapped.empty()
             && mapped.back() >= 0xFF01 && mapped.back() <= 0xFF1F;
         const bool convert = !betweenDigits && !inUrl
             && (afterFullwidth || cjkContext(src, i));
         if (convert) {
             switch (cp) {
-                case ',': cp = 0xFF0C; break;
-                case '?': cp = 0xFF1F; break;
-                case '!': cp = 0xFF01; break;
-                case ':': cp = 0xFF1A; break;
-                case ';': cp = 0xFF1B; break;
-                case '(': cp = 0xFF08; break;
-                case ')': cp = 0xFF09; break;
+                case ',': cp = 0xFF0C; break;  // ，
+                case '?': cp = 0xFF1F; break;  // ？
+                case '!': cp = 0xFF01; break;  // ！
+                case ':': cp = 0xFF1A; break;  // ：
+                case ';': cp = 0xFF1B; break;  // ；
+                case '(': cp = 0xFF08; break;  // （
+                case ')': cp = 0xFF09; break;  // ）
                 default: break;
             }
         }
-        if (cp == 0x2505) cp = 0x2026;
+        if (cp == 0x2505) cp = 0x2026;  // ┅ -> …
         mapped.push_back(cp);
     }
 
     for (auto& cp : mapped) {
         if (cp != '"') continue;
-        cp = *quoteOpen ? 0x201D : 0x201C;
+        cp = *quoteOpen ? 0x201D : 0x201C;  // ” / “
         *quoteOpen = !*quoteOpen;
     }
 
@@ -161,6 +168,8 @@ std::string normalizePunctuation(const std::string& text, bool* quoteOpen) {
         if (isSpace(cp)) {
             size_t j = i + 1;
             while (j < mapped.size() && isSpace(mapped[j])) ++j;
+            // A wide gap inside Chinese text is a deliberate pause; between
+            // Latin words it is just sloppy spacing.
             const bool cjk = textjoin::isWideScript(i > 0 ? mapped[i - 1] : 0)
                 || textjoin::isWideScript(j < mapped.size() ? mapped[j] : 0);
             if (j - i >= 2 && cjk) {
@@ -178,22 +187,24 @@ std::string normalizePunctuation(const std::string& text, bool* quoteOpen) {
         const bool afterCjk = textjoin::isWideScript(prevSolid(mapped, i));
 
         if (cp == '<' && count >= 2) {
-            out.push_back(0x300A);
+            out.push_back(0x300A);  // 《
             for (size_t n = 2; n < count; ++n) out.push_back(cp);
         } else if (cp == '>' && count >= 2) {
-            out.push_back(0x300B);
+            out.push_back(0x300B);  // 》
             for (size_t n = 2; n < count; ++n) out.push_back(cp);
         } else if (cp == 0x3002 && count >= 2) {
             out.push_back(0x2026);
             out.push_back(0x2026);
         } else if (cp == '.' && count >= 3 && afterCjk) {
-            out.push_back(0x2026);
+            out.push_back(0x2026);  // 好... → 好……
             out.push_back(0x2026);
         } else if (cp == 0xFF0C || cp == 0xFF1F || cp == 0xFF01
                 || cp == 0xFF1A || cp == 0xFF08 || cp == 0xFF09
                 || (isCollapsibleAscii(cp) && afterCjk)) {
             out.push_back(cp);
         } else if (cp == 0x2026) {
+            // The macro expands a single ellipsis to the conventional Chinese
+            // two-glyph form while retaining an existing pair.
             out.push_back(cp);
             if (count == 1) out.push_back(cp);
             else for (size_t n = 1; n < count; ++n) out.push_back(cp);
@@ -203,6 +214,7 @@ std::string normalizePunctuation(const std::string& text, bool* quoteOpen) {
         i = j;
     }
 
+    // 。… and …。 both normalize to an ellipsis.
     std::vector<uint32_t> cleaned;
     cleaned.reserve(out.size());
     for (uint32_t cp : out) {
@@ -224,6 +236,9 @@ void normalizeRuns(std::vector<InlineRun>* runs, bool punctuation) {
         if (punctuation) run.text = normalizePunctuation(run.text, &quoteOpen);
     }
 
+    // Trim whitespace at every extracted line end. Work
+    // backwards across style/font run boundaries so the paragraph behaves as
+    // one extracted line.
     for (auto it = runs->rbegin(); it != runs->rend(); ++it) {
         if (!isTextRun(it->kind)) break;
         stripTrailingSpaces(&it->text);
@@ -240,7 +255,7 @@ bool blockTextEmpty(const Block& block) {
     return true;
 }
 
-}
+}  // namespace
 
 void normalizeSourceParagraphIndents(Document* doc) {
     if (!doc) return;
@@ -271,4 +286,4 @@ void normalizeCompactText(Document* doc) {
         doc->blocks.end());
 }
 
-}
+}  // namespace docucraft

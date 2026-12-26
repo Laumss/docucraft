@@ -23,6 +23,7 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
+/** Isolated HTTP peers. A Print-Job can only go to the ephemeral loopback listener. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34], manifest=Config.NONE, application=Application::class)
 class LocalDeliveryTest {

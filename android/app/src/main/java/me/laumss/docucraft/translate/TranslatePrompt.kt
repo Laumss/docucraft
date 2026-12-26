@@ -3,10 +3,12 @@ package me.laumss.docucraft.translate
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Shared language choices, system instructions and response parsing for bilingual translation. */
 internal object TranslatePrompt {
 
     data class Target(val code: String, val label: String, val englishName: String)
 
+    /** Language codes shared with Notipal and Lexi. */
     val targets = listOf(
         Target("zh", "简体中文", "Simplified Chinese"),
         Target("zh-Hant", "繁體中文", "Traditional Chinese"),
@@ -21,8 +23,10 @@ internal object TranslatePrompt {
 
     fun target(code: String): Target = targets.firstOrNull { it.code == code } ?: targets.first()
 
+    /** Default to Simplified Chinese for a Chinese UI and English otherwise. */
     fun defaultTarget(zhUi: Boolean): String = if (zhUi) "zh" else "en"
 
+    /** [fenced]: reply in a ```json block. Web AIs render bare JSON as Markdown; a code block keeps the text verbatim. */
     fun systemPrompt(code: String, fenced: Boolean = false): String {
         val lang = target(code).englishName
         val output = if (fenced) "- Reply with the JSON in a single ```json code block and nothing outside it."
@@ -49,6 +53,7 @@ $output
         return JSONObject().put("target", code).put("items", arr).toString()
     }
 
+    /** Map response IDs to translations, tolerating code fences and surrounding text. */
     fun parseReply(reply: String): Map<Int, String>? {
         var text = reply.trim()
         if (text.startsWith("```")) {
@@ -70,8 +75,13 @@ $output
         return collect(array)
     }
 
+    /** One complete `{"id":…,"text":"…"}` item: the key order models write, the text a JSON string literal. */
     private val ITEM = Regex("""\{\s*"id"\s*:\s*("?)(\d+)\1\s*,\s*"text"\s*:\s*("(?:[^"\\]|\\.)*")\s*\}""")
 
+    /**
+     * The complete items of a reply that is not valid JSON, mostly one cut off at the web chat's length limit;
+     * null when there are none. The caller sends the missing items again.
+     */
     private fun salvage(text: String): JSONArray? {
         val items = JSONArray()
         for (match in ITEM.findAll(text)) {
@@ -86,6 +96,7 @@ $output
         val conflicting = mutableSetOf<Int>()
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
+            // A fractional or overflowing id must not be coerced to a different paragraph.
             val id = item.opt("id")?.toString()?.trim()?.toIntOrNull() ?: continue
             if (id < 1 || id in conflicting) continue
             val translation = item.opt("text") as? String ?: continue
@@ -93,6 +104,7 @@ $output
             val previous = out[id]
             if (previous == null) out[id] = translation
             else if (previous != translation) {
+                // Omit ambiguous translations so the caller retries only those paragraphs.
                 out.remove(id)
                 conflicting.add(id)
             }

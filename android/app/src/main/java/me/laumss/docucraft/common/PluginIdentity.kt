@@ -3,9 +3,14 @@ package me.laumss.docucraft.common
 import android.os.Looper
 import java.lang.reflect.Method
 
+/**
+ * Restore DocuCraft's identity only on threads carrying another plugin's ID. Leave the main thread
+ * and untagged host threads alone.
+ */
 internal object PluginIdentity {
     private const val TAG = "DocuCraftIdentity"
 
+    /** The pluginID from PluginConfig.json. */
     const val PLUGIN_ID = "ih0tyg5dw2caehtg"
 
     private class Api(val instance: Any, val get: Method?, val set: Method)
@@ -26,8 +31,10 @@ internal object PluginIdentity {
 
     @Volatile private var failureLogged = false
 
+    /** Without getCurrentPluginId, use non-inheritable thread-local state to set the ID once per thread. */
     private val setHere = ThreadLocal<Boolean>()
 
+    /** Call before running work on a worker thread. */
     fun claim() {
         if (Looper.myLooper() == Looper.getMainLooper()) return
         val a = api ?: return

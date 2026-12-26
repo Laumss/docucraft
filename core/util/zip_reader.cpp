@@ -13,6 +13,7 @@
 
 namespace docucraft {
 
+// Match minizip's case-insensitive path comparison, including slash aliases.
 static std::string entryKey(std::string name) {
     for (char& c : name)
         c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -60,6 +61,8 @@ bool ZipReader::contains(const std::string& entryName) {
 bool ZipReader::read(const std::string& entryName, std::vector<uint8_t>* out) {
     if (!impl_->reader || !impl_->isOpen || !out) return false;
     if (currentJobCancelled()) return false;
+    // Seek before locate: minizip checks the current entry first and refreshes
+    // the reader's file_info. Unlisted archives retain the normal search.
     if (!impl_->offsets.empty()) {
         auto it = impl_->offsets.find(entryKey(entryName));
         if (it == impl_->offsets.end()) return false;
@@ -78,6 +81,8 @@ bool ZipReader::read(const std::string& entryName, std::vector<uint8_t>* out) {
     if (expected < 0 || expected > INT32_MAX || currentJobCancelled()) return false;
     if (mz_zip_reader_entry_open(impl_->reader) != MZ_OK) return false;
 
+    // A corrupt entry can advertise gigabytes. Grow only with decoded data,
+    // and publish nothing on cancellation, short read or a failed CRC.
     std::array<uint8_t, 32768> chunk;
     std::vector<uint8_t> data;
     bool complete = false;
@@ -107,6 +112,7 @@ std::vector<std::string> ZipReader::entries() {
     std::vector<std::string> result;
     if (!impl_->reader || !impl_->isOpen) return result;
 
+    // Reuse this directory pass for random reads of chapters and images.
     void* zip = nullptr;
     mz_zip_reader_get_zip_handle(impl_->reader, &zip);
     impl_->offsets.clear();
@@ -125,4 +131,4 @@ std::vector<std::string> ZipReader::entries() {
     return result;
 }
 
-}
+}  // namespace docucraft

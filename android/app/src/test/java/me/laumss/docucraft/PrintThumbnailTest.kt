@@ -126,6 +126,7 @@ class PrintThumbnailTest {
             val base = view.drawable
             assertNotNull(base)
             assertEquals(1, calls.size)
+            // The test ReactContext has no native queue for the unrelated 3 s page-grid poll.
             callInstanceMethod<Unit>(host, "stopPageGridWarmup")
             main.idleFor(13, TimeUnit.SECONDS)
             assertEquals(2, calls.size)
@@ -168,6 +169,7 @@ class PrintThumbnailTest {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val root = FrameLayout(controller.get())
         controller.get().setContentView(root)
+        // This test exercises pagination without the device's native thumbnail renderer.
         val thumbs = PrintThumbnails(host) { _, _, _, _, _, _ -> }
         val file = PrintSource("sample.note", 32, 0)
         val section = PrintSourceSection(ctx, root, false, thumbs, {}, {}, listOf(file), android.widget.TextView(ctx))
@@ -216,6 +218,7 @@ class PrintThumbnailTest {
             main.idleFor(80, TimeUnit.MILLISECONDS)
             assertEquals(3, cells.size)
             val executor = getStaticField<ExecutorService>(PrintThumbnails::class.java, "io")
+            // Drain cache reads and UI deliveries.
             repeat(4) { drain(executor) }
             cells.forEach { (index, cell) ->
                 assertTrue(cell.image.width > 0 && cell.image.height > 0)

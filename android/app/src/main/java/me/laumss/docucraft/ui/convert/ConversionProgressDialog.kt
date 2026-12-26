@@ -12,6 +12,7 @@ import android.widget.TextView
 import me.laumss.docucraft.host.HcScale
 import me.laumss.docucraft.ui.widgets.HcWidgets
 
+/** Shared progress dialog for conversion, printing and export. */
 class ConversionProgressDialog(
     private val ctx: Context,
     private val parent: FrameLayout,
@@ -33,19 +34,20 @@ class ConversionProgressDialog(
     fun attach() {
         if (overlay != null) return
         val bg = FrameLayout(ctx).apply {
+            // The dialog card is modal; the full-screen host must stay transparent.
             setBackgroundColor(Color.TRANSPARENT)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT)
             visibility = View.INVISIBLE
-            setOnClickListener {  }
+            setOnClickListener { /* Ignore outside taps while conversion is running. */ }
         }
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             HcWidgets.applyPanelCard(this)
             layoutParams = FrameLayout.LayoutParams(
                 dp(480), LinearLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
-            setOnClickListener {  }
+            setOnClickListener { /* consume */ }
         }
         titleView = HcWidgets.panelTitle(ctx, "")
         card.addView(titleView)
@@ -64,6 +66,7 @@ class ConversionProgressDialog(
         }
         actionBtn = HcWidgets.outlinedButton(ctx, Strings.t("cancel")) { requestCancel() }
         bar.addView(actionBtn)
+        // Show the keep-original and retry actions only while waiting for a decision.
         keepBtn = HcWidgets.outlinedButton(ctx, "") { choose(false) }.apply {
             visibility = View.GONE
             (layoutParams as LinearLayout.LayoutParams).marginStart = dp(16)
@@ -101,6 +104,7 @@ class ConversionProgressDialog(
         statusView?.text = status
     }
 
+    /** Ask for a choice during a running job, such as when a paragraph lacks a translation. */
     fun ask(message: String, retryLabel: String, keepLabel: String, onChoice: (retry: Boolean) -> Unit) {
         attach()
         this.onChoice = onChoice

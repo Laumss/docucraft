@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 variant=release
+# Prefer the same JDK as CI so switching entry points can reuse the Gradle daemon.
 if [[ -z "${JAVA_HOME:-}" ]]; then
   for jdk in /usr/lib/jvm/java-17-openjdk-*; do
     if [[ -x "$jdk/bin/javac" ]]; then export JAVA_HOME="$jdk"; break; fi

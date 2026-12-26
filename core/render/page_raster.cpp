@@ -22,8 +22,10 @@ namespace {
 
 void blit(Bitmap8& dst, const FontFace::Glyph& g, int penX, int penY,
           uint8_t inkGray, bool lightInk = false) {
+    // Place glyph so that (penX, penY) corresponds to the baseline pen position.
     const int x0 = penX + g.bearingLeft;
     const int y0 = penY - g.bearingTop;
+    // Clip once instead of testing every pixel.
     const int i0 = std::max(0, -x0), i1 = std::min(g.width, dst.width - x0);
     const int j0 = std::max(0, -y0), j1 = std::min(g.height, dst.height - y0);
     if (i0 >= i1 || j0 >= j1) return;
@@ -33,6 +35,9 @@ void blit(Bitmap8& dst, const FontFace::Glyph& g, int penX, int penY,
         for (int i = i0; i < i1; ++i) {
             const uint8_t cov = src[i];
             if (cov == 0) continue;
+            // Alpha-blend the requested ink gray over the existing background.
+            // Inline code uses a pre-gamma value chosen to land exactly on a
+            // visible 16-level e-ink gray after the page-wide gamma pass.
             uint8_t* px = row + i;
             const uint16_t bg = *px;
             const uint16_t blended = (bg * (255 - cov) + inkGray * cov) / 255;
@@ -43,7 +48,7 @@ void blit(Bitmap8& dst, const FontFace::Glyph& g, int penX, int penY,
     }
 }
 
-}
+}  // namespace
 
 void drawNoteDivider(Bitmap8* bitmap, NoteRegion region) {
     const int w = bitmap->width, h = bitmap->height;
@@ -76,6 +81,7 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
                         const std::vector<ImageData>* images, int totalPages,
                         int shiftLeftPx, int pageNumberOverride) {
     if (!out || currentJobCancelled()) return false;
+    // Stage timing: `mark(field)` adds the time since the previous mark.
     using Clock = std::chrono::steady_clock;
     Clock::time_point stageStart = stats_ ? Clock::now() : Clock::time_point{};
     auto mark = [&](uint64_t RasterStageUs::*field) {
@@ -87,11 +93,14 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
     };
     out->width = opts_.pageWidth;
     out->height = opts_.pageHeight;
+    // Always drawn on white; the page background goes in after the tone curve.
     out->pixels.assign((size_t)out->width * out->height, uint8_t(255));
     mark(&RasterStageUs::clear);
 
     if (opts_.preset == "note") drawNoteDivider(out, opts_.noteRegion());
 
+    // Only adjacent body rows in the same column share a guide. Never
+    // extrapolate past the first or last row, or across a blank gap.
     if (opts_.drawRuling) {
         struct Row {
             float centreY;
@@ -117,6 +126,8 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
             rows.push_back(Row{centreY, li.height, li.fontPx, li.fontSlot,
                                li.xStart, li.xEnd, (int)li.column});
         }
+        // Bilingual pages: each column is its own grid (left rows, then
+        // right rows). Full-width pages all have column -1.
         std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
             if (a.column != b.column) return a.column < b.column;
             return a.centreY < b.centreY;
@@ -191,6 +202,8 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
         for (const auto& rule : rules) drawRule(rule);
     }
 
+    // Semantic block backgrounds and borders. Draw before rules/glyphs so text
+    // remains crisp on top of the light gray bands.
     for (const auto& r : page.rects) {
         int x0 = std::max(0, (int)std::floor(r.x));
         int y0 = std::max(0, (int)std::floor(r.y));
@@ -208,6 +221,8 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
             float dy = py - cy;
             return dx * dx + dy * dy <= rad * rad;
         };
+        // Pixel centres in the middle rows never intersect a rounded corner.
+        // Paint those as constant spans, keeping the exact test for the caps.
         if (x0 >= x1 || y0 >= y1) continue;
         const float right = r.x + r.w, bottom = r.y + r.h;
         const float bw = (float)std::max(0, r.borderWidth);
@@ -247,6 +262,7 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
         }
     }
 
+    // Solid horizontal rules (table separators, thematic breaks).
     for (const auto& hr : page.hRules) {
         int ry = (int)(hr.y + 0.5f);
         int x0 = std::max(0, (int)(hr.xStart + 0.5f));
@@ -267,6 +283,10 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
         FontFace* face = fonts_.faceFor(g.fontSlot);
         if (!face) continue;
 
+        // Embolden only when the layout engine tagged this glyph as needing
+        // it (strong text / headings with no real Bold face). The old fallback
+        // "opts_.syntheticBold → embolden all Regular glyphs" unconditionally
+        // thickened every body character and is now removed.
         const bool embolden = g.syntheticBold;
         const FontFace::Glyph* rg = face->cachedGlyph(g.glyphIndex, g.fontPx,
                                                       embolden, g.oblique, g.rotated);
@@ -275,6 +295,9 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
     }
     mark(&RasterStageUs::glyphs);
 
+    // Render placed images — full 256-level grayscale, bilinear-scaled.
+    // Record each drawn rect so the contrast pass can give pictures their own
+    // (gentler) curve instead of the text dark-enhancement.
     std::vector<ImageRect> imageRects;
     if (images) {
         for (const auto& pi : page.images) {
@@ -328,6 +351,9 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
     if (shiftLeftPx > 0)
         shiftBitmapLeftForSpread(*out, shiftLeftPx, &imageRects, opts_.preset == "note");
 
+    // Apply the selected contrast as one absolute tone curve. Level 2 is the
+    // default gamma-2 curve; lower levels are lighter and higher levels add the
+    // S-curve progressively instead of stacking the full setting on gamma 2.
     uint8_t lut[256];
     buildContrastLut(opts_.contrastBoost, lut);
     uint8_t imgLut[256];
@@ -351,6 +377,9 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
         compositePageBackground(out->pixels.data(), out->width, out->height,
                                 bg->pixels.data(), imageRects);
     }
+    // Reader-style footer: drawn after contrast/stroke/background so body
+    // darkening never thickens or crushes the subtle gray progress bar and
+    // page numbers, and before night-invert so dark mode inverts them cleanly.
     if (opts_.footerProgress && totalPages > 0) {
         const int pageNum = pageNumberOverride > 0 ? pageNumberOverride : page.pageNumber;
         drawFooterProgress(*out, opts_, fonts_.faceFor(FontSlot::Regular),
@@ -364,6 +393,8 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
 
 namespace {
 
+// Minimal UTF-8 decoder for short UI strings (footer). Returns U+FFFD on
+// malformed input and always advances.
 uint32_t nextCodepoint(const std::string& s, size_t* i) {
     const auto c = (uint8_t)s[*i];
     if (c < 0x80) { ++*i; return c; }
@@ -383,8 +414,13 @@ uint32_t nextCodepoint(const std::string& s, size_t* i) {
     return cp;
 }
 
-}
+}  // namespace
 
+// Decodes + grayscales + cover-scales the background to the full page.
+// Cover: scale so both dimensions reach the page, then center-crop the
+// overflow — the page is fully painted with no white borders. The note preset
+// paints only the document region (above the divider in portrait, left of it
+// in landscape); the handwriting region stays plain white.
 bool loadPageBackground(const Options& opts, Logger* log, Bitmap8* out) {
     if (!out) return false;
     std::ifstream ifs(std::filesystem::u8path(opts.backgroundPath), std::ios::binary);
@@ -406,6 +442,7 @@ bool loadPageBackground(const Options& opts, Logger* log, Bitmap8* out) {
     const int pw = opts.pageWidth;
     const int ph = opts.pageHeight;
     if (pw <= 0 || ph <= 0) return false;
+    // Painted region: the whole page, or the note document region.
     int rw = pw, rh = ph, ox = 0, oy = 0;
     if (opts.preset == "note") {
         const auto region = opts.noteRegion();
@@ -471,7 +508,7 @@ FooterStrip renderFooterStrip(const std::string& utf8, double fontPx,
             const uint32_t fi = fallback->glyphIndexForChar(cp);
             if (fi != 0) { face = fallback; gi = fi; }
         }
-        if (gi == 0) continue;
+        if (gi == 0) continue;   // no face covers it; skip rather than .notdef
         const double glyphPx = (compactPercent && cp == '%') ? (fontPx * 0.78) : fontPx;
         FontFace::Glyph glyph;
         if (!face->renderGlyph(gi, glyphPx, &glyph, embolden, false))
@@ -524,6 +561,8 @@ void drawFooterStrips(Bitmap8& bm, const Options& opts,
     const int bottomInset = footerBottomInsetPx(opts);
     const int horizontalInset = footerHorizontalInsetPx(opts);
 
+    // Single horizontal row anchored to the Supernote native indicator baseline
+    // (~1.2% from the bottom edge): "N / Total   ━━━━───────   P%".
     const int baseline = std::clamp(bm.height - bottomInset, 1, bm.height - 2);
     const int x0 = std::clamp(horizontalInset, 0, bm.width);
     const int x1 = std::clamp(bm.width - horizontalInset, x0, bm.width);
@@ -583,6 +622,9 @@ void drawFooterProgress(Bitmap8& bm, const Options& opts, FontFace* regular,
 
 namespace {
 
+// blend[source * 256 + expanded] is the per-pixel formula evaluated once for
+// every pair, so the result matches the direct computation exactly. The
+// table depends only on (amount, lightInk), so each thread keeps its last one.
 const uint8_t* strokeBlendTable(double amount, bool lightInk) {
     struct Cache {
         double amount = -1.0;
@@ -611,18 +653,21 @@ inline uint8_t strokePick(uint8_t a, uint8_t b) {
     return Light ? std::max(a, b) : std::min(a, b);
 }
 
+// 8 bytes of all three taps equal to the paper value (255 for dark ink, 0 for
+// light ink): the extreme is paper too, so the stretch needs no per-pixel work.
 template <bool Light>
 inline bool allPaper(uint64_t a, uint64_t b, uint64_t c) {
     return Light ? ((a | b | c) == 0) : ((a & b & c) == ~0ULL);
 }
 
+// Horizontal 3-tap extreme of one row (edges clamp to the image).
 template <bool Light>
 void strokeRowExtreme(const uint8_t* in, uint8_t* out, int W) {
     constexpr uint64_t kPaper = Light ? 0ULL : ~0ULL;
     if (W == 1) { out[0] = in[0]; return; }
     out[0] = strokePick<Light>(in[0], in[1]);
     int x = 1;
-    for (; x + 9 <= W; x += 8) {
+    for (; x + 9 <= W; x += 8) {          // taps in[x-1 .. x+8] all inside the row
         if (allPaper<Light>(load8(in + x - 1), load8(in + x), load8(in + x + 1))) {
             store8(out + x, kPaper);
             continue;
@@ -636,24 +681,30 @@ void strokeRowExtreme(const uint8_t* in, uint8_t* out, int W) {
     out[W - 1] = strokePick<Light>(in[W - 2], in[W - 1]);
 }
 
+// The 3x3 extreme is separable: horizontal pass, then vertical pass over a
+// rolling window of three horizontally-expanded rows (y-1, y, y+1), so the
+// page is read about twice and no page-sized scratch buffer is needed. Row y
+// is overwritten in place only after its own horizontal pass was taken.
 template <bool Light>
 void strokeExpandImpl(Bitmap8& bm, const uint8_t* blend) {
     const int W = bm.width, H = bm.height;
     std::vector<uint8_t> ring((size_t)W * 3);
     uint8_t* rows[3] = { ring.data(), ring.data() + W, ring.data() + 2 * (size_t)W };
     strokeRowExtreme<Light>(bm.pixels.data(), rows[1], W);
-    std::memcpy(rows[0], rows[1], (size_t)W);
+    std::memcpy(rows[0], rows[1], (size_t)W);                 // clamp above row 0
     for (int y = 0; y < H; ++y) {
         if (y + 1 < H)
             strokeRowExtreme<Light>(bm.pixels.data() + (size_t)(y + 1) * W, rows[2], W);
         else
-            std::memcpy(rows[2], rows[1], (size_t)W);
+            std::memcpy(rows[2], rows[1], (size_t)W);         // clamp below last row
         const uint8_t* up = rows[0];
         const uint8_t* mid = rows[1];
         const uint8_t* down = rows[2];
         uint8_t* row = bm.pixels.data() + (size_t)y * W;
         int x = 0;
         for (; x + 8 <= W; x += 8) {
+            // mid is the extreme over a window containing the source pixel, so
+            // paper in all taps means expanded == source: blend is the identity.
             if (allPaper<Light>(load8(up + x), load8(mid + x), load8(down + x))) continue;
             for (int i = 0; i < 8; ++i) {
                 const uint8_t expanded = strokePick<Light>(
@@ -671,10 +722,12 @@ void strokeExpandImpl(Bitmap8& bm, const uint8_t* blend) {
     }
 }
 
-}
+}  // namespace
 
 void applyStrokeExpand(Bitmap8& bm, double strokeExpand, bool lightInk) {
     if (strokeExpand <= 0.0) return;
+    // UI levels 0..10 map to 0.00..0.10 here. Level 10 is one full
+    // 3x3 channel expansion; lower levels blend toward that result.
     const double amount = std::clamp(strokeExpand / 0.1, 0.0, 1.0);
     const int W = bm.width;
     const int H = bm.height;
@@ -709,4 +762,4 @@ void shiftBitmapLeftForSpread(Bitmap8& bm, int dx,
     }
 }
 
-}
+}  // namespace docucraft

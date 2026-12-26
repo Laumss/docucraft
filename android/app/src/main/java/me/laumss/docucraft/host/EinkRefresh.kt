@@ -8,17 +8,20 @@ import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import me.laumss.docucraft.common.AppLog
 
+/** Set the refresh mode on the host's plugin container and restore the host mode when finished. */
 object EinkRefresh {
     private const val TAG = "DocuCraftEink"
     private const val HWC_CMD = 1020
     private const val HWC_REGAL = 9
 
+    /** A2 gives the fastest refresh using only black and white. */
     const val MODE_A2 = 4
 
     private var modeView: WeakReference<View>? = null
     private var owner: String? = null
     private var activeMode: Int? = null
 
+    /** Use the single-argument enableFullUiAuto for automatic full-screen refresh. */
     fun setFullUiAuto(ctx: Context, on: Boolean, owner: String): Boolean = try {
         val eink = ctx.getSystemService("eink") ?: throw NoSuchMethodException("eink service")
         enableFullUiAuto(eink, on)
@@ -29,6 +32,7 @@ object EinkRefresh {
         false
     }
 
+    /** Toggle UI Regal with sendHwcCmd(1020, {9, 1 or 0}). */
     fun setUiRegal(ctx: Context, on: Boolean, owner: String): Boolean = try {
         val eink = ctx.getSystemService("eink") ?: throw NoSuchMethodException("eink service")
         val method = einkMethod(eink, "sendHwcCmd", Int::class.javaPrimitiveType!!, IntArray::class.java)
@@ -59,6 +63,7 @@ object EinkRefresh {
         val previous = modeView?.get()
         if (this.owner == owner && activeMode == mode && previous === target) return true
         return try {
+            // Restore the old view before targeting a rebuilt plugin container.
             if (previous != null && previous !== target) resetView(previous)
             View::class.java.getMethod("setEinkUpdateMode", Int::class.javaPrimitiveType).invoke(target, mode)
             modeView = WeakReference(target)

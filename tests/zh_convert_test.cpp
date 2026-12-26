@@ -1,3 +1,6 @@
+// Simplified/Traditional Chinese conversion: OpenCC phrases before the character table, runs converted as one text.
+// g++ -std=c++17 -O2 -I core tests/zh_convert_test.cpp core/parser/zh_convert.cpp -o /tmp/zh_convert_test && /tmp/zh_convert_test
+
 #include <cstdio>
 #include <string>
 
@@ -22,7 +25,7 @@ int main() {
     expect("干净的衣服", ZhConvert::S2T, "乾淨的衣服");
     expect("只有一只猫", ZhConvert::S2T, "只有一隻貓");
     expect("然后我们出发了", ZhConvert::S2T, "然後我們出發了");
-    expect("abc 头发 \xff end", ZhConvert::S2T, "abc 頭髮 \xff end");
+    expect("abc 头发 \xff end", ZhConvert::S2T, "abc 頭髮 \xff end");  // invalid byte kept
     expect("頭髮很長", ZhConvert::T2S, "头发很长");
     expect("乾隆皇帝", ZhConvert::T2S, "乾隆皇帝");
     expect("頭髮", ZhConvert::None, "頭髮");

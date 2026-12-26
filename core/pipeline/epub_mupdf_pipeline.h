@@ -7,9 +7,13 @@
 
 namespace docucraft {
 
+// Ruled lines under the text rows of a MuPDF-rendered page (Options::drawRuling).
 void drawMupdfRuling(Bitmap8* bitmap, const std::vector<PlacedGlyph>& glyphs,
                      const Options& opts);
 
+// The tone steps after layout and decorations of a MuPDF-rendered page:
+// contrast (pictures with imageLut), stroke, page background, optional footer,
+// and night invert.
 void finishMupdfPage(Bitmap8* bitmap, const std::vector<ImageRect>& pictures, const Options& opts,
                      const uint8_t (&textLut)[256], const uint8_t (&imageLut)[256], const Bitmap8* background,
                      const FooterStrip* footerLeft = nullptr, const FooterStrip* footerRight = nullptr,
@@ -21,4 +25,4 @@ ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
                          ink_progress_cb progressCb, void* progressUserdata,
                          Logger* log, ConvertSession& session);
 
-}
+}  // namespace docucraft

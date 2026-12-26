@@ -18,6 +18,10 @@ import me.laumss.docucraft.ui.picker.PagePickerGridGeometry
 import me.laumss.docucraft.ui.picker.PagePickerPagination
 import me.laumss.docucraft.ui.widgets.HcWidgets
 
+/**
+ * Linked files initially expose the destination page but only enter the job when checked.
+ * [title] is the caller's name for the file (Mosaic's print); the panel shows it instead of the file name.
+ */
 internal class PrintSource(
     val path: String,
     val total: Int,
@@ -77,6 +81,7 @@ internal class PrintSource(
     }
 }
 
+/** One visible screen of thumbnails. A source owns selection across all pages and rotations. */
 internal class PrintSourceSection(
     private val ctx: Context,
     parent: FrameLayout,

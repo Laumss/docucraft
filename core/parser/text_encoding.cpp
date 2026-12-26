@@ -55,6 +55,8 @@ std::string decodeUtf16(const std::string& s, size_t start, bool bigEndian) {
     return out;
 }
 
+// Counts invalid UTF-8 sequences; `multibyte` receives the valid non-ASCII
+// sequence count. A truncated final sequence is not counted as invalid.
 size_t countInvalidUtf8(const std::string& s, size_t* multibyte) {
     size_t bad = 0, mb = 0;
     const size_t n = s.size();
@@ -68,7 +70,7 @@ size_t countInvalidUtf8(const std::string& s, size_t* multibyte) {
         else if ((c & 0xF0) == 0xE0) { len = 3; minCp = 0x800; }
         else if ((c & 0xF8) == 0xF0 && c <= 0xF4) { len = 4; minCp = 0x10000; }
         else { ++bad; ++i; continue; }
-        if (i + len > n) break;
+        if (i + len > n) break;  // truncated tail
         uint32_t cp = c & (0x7F >> len);
         bool ok = true;
         for (int k = 1; k < len; ++k) {
@@ -88,6 +90,8 @@ size_t countInvalidUtf8(const std::string& s, size_t* multibyte) {
     return bad;
 }
 
+// BOM-less UTF-16: plain text is mostly ASCII/CJK, so one byte column of
+// every code unit is zero (ASCII) far more often than the other.
 int guessBomlessUtf16(const std::string& s) {
     const size_t n = std::min<size_t>(s.size() & ~(size_t)1, 8192);
     if (n < 16) return 0;
@@ -97,12 +101,20 @@ int guessBomlessUtf16(const std::string& s) {
         if (s[i + 1] == 0) ++zeroOdd;
     }
     const size_t units = n / 2;
-    if (zeroOdd * 10 >= units * 3 && zeroEven * 20 < units) return 1;
-    if (zeroEven * 10 >= units * 3 && zeroOdd * 20 < units) return 2;
+    if (zeroOdd * 10 >= units * 3 && zeroEven * 20 < units) return 1;   // LE
+    if (zeroEven * 10 >= units * 3 && zeroOdd * 20 < units) return 2;   // BE
     return 0;
 }
 
 #if DOCUCRAFT_HAS_PDFIN
+// Decodes a CJK legacy encoding through MuPDF's built-in CMaps:
+// bytes -> CID (encoding CMap) -> Unicode (Adobe-*-UCS2). Returns false when
+// a CMap is unavailable in this MuPDF build.
+//
+// fz_init_text_decoder() is not used: it loads CMaps with
+// pdf_load_builtin_cmap(), which does not resolve `usecmap`, and GBK2K-H keeps
+// all of its mappings in its usecmap (GBK-X) — MuPDF 1.24's "gb18030"
+// decoder turns every Chinese character into U+FFFD.
 bool decodeWithMupdf(const std::string& s, const char* toCid, const char* toUni,
                      std::string* out, size_t* replacements) {
     fz_context* ctx = fz_new_context(nullptr, nullptr, FZ_STORE_UNLIMITED);
@@ -122,7 +134,7 @@ bool decodeWithMupdf(const std::string& s, const char* toCid, const char* toUni,
             p += n > 0 ? n : 1;
             int u = pdf_lookup_cmap(uni, (unsigned)pdf_lookup_cmap(cid, raw));
             if (u < 0) {
-                if (raw < 0x80) u = (int)raw;
+                if (raw < 0x80) u = (int)raw;   // ASCII is missing from the CMaps
                 else { u = 0xFFFD; ++rep; }
             }
             appendUtf8(buf, (uint32_t)u);
@@ -142,6 +154,9 @@ bool decodeWithMupdf(const std::string& s, const char* toCid, const char* toUni,
 #endif
 
 #if DOCUCRAFT_HAS_PDFIN
+// Frequent characters of modern Chinese, simplified and traditional forms.
+// A correctly decoded text hits these on roughly half of its Han characters;
+// GBK bytes read as Big5 (or the reverse) land on rare characters instead.
 const char kCommonHan[] =
     "的一是不了在人有我他这個个们們中来來上大为為和国國地到以说說时時要就出会會可也你"
     "对對生能而子那得于於着著下自之年过過发發后後作里裡用道行所然家种種事成方多经經么麼"
@@ -177,6 +192,8 @@ uint32_t nextCp(const std::string& s, size_t* i) {
     return cp;
 }
 
+// Per-mille of non-ASCII characters that are common Han/punctuation.
+// Kana, Hangul, private-use and replacement characters count against it.
 int commonHanScore(const std::string& decoded) {
     static const std::string table(kCommonHan);
     static const auto common = [] {
@@ -197,13 +214,13 @@ int commonHanScore(const std::string& decoded) {
     return (int)(hits * 1000 / total);
 }
 
-#endif
+#endif  // DOCUCRAFT_HAS_PDFIN
 
 void setName(std::string* name, const char* v) {
     if (name) *name = v;
 }
 
-}
+}  // namespace
 
 std::string decodeTextToUtf8(const std::string& bytes, std::string* encodingName) {
     const size_t n = bytes.size();
@@ -227,12 +244,17 @@ std::string decodeTextToUtf8(const std::string& bytes, std::string* encodingName
 
     size_t multibyte = 0;
     const size_t bad = countInvalidUtf8(bytes, &multibyte);
+    // A handful of stray bytes in an otherwise UTF-8 file (a copy-paste
+    // accident) should not flip the whole book to GB18030.
     if (bad == 0 || bad * 200 < multibyte) {
         setName(encodingName, bad == 0 ? "utf-8" : "utf-8 (with invalid bytes)");
         return bytes;
     }
 
 #if DOCUCRAFT_HAS_PDFIN
+    // GB18030 decodes nearly any byte pair, so replacement counts cannot
+    // tell it from Big5. Compare how many decoded characters are common Han
+    // characters instead; mis-decoded text lands on rare ones and kana.
     std::string gb, big5;
     size_t gbRep = 0, big5Rep = 0;
     const bool haveGb = decodeWithMupdf(bytes, "GBK2K-H", "Adobe-GB1-UCS2", &gb, &gbRep);
@@ -252,4 +274,4 @@ std::string decodeTextToUtf8(const std::string& bytes, std::string* encodingName
     return bytes;
 }
 
-}
+}  // namespace docucraft

@@ -1,3 +1,7 @@
+// Synthetic-page regression for detectColumnRegions (paper column mode).
+// Build from the repository root:
+//   g++ -std=c++17 -I core tests/pdf_columns_test.cpp
+//       core/render/pdf_columns.cpp -o pdf_columns_test
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -19,6 +23,7 @@ void expect(bool value, const std::string& message) {
     std::exit(1);
 }
 
+// Letter page probe: 720 px wide at 720/612 px per point.
 struct Page {
     int w = 720, h = 932;
     std::vector<uint8_t> px = std::vector<uint8_t>((size_t)720 * 932, 255);
@@ -28,6 +33,7 @@ struct Page {
         for (int y = y0; y < y1; ++y)
             for (int x = x0; x < x1; ++x) px[(size_t)y * w + x] = 0;
     }
+    // A text line: 8 px tall words separated by 3 px spaces, plus its box.
     void textLine(int x0, int x1, int y) {
         for (int x = x0; x < x1; x += 33) fill(x, y, std::min(x + 30, x1), y + 8);
         lines.push_back({(float)x0, (float)y - 2, (float)x1, (float)y + 10});
@@ -56,10 +62,10 @@ const char* kinds(const std::vector<ColumnRegion>& r) {
 
 void titleAndTwoColumns() {
     Page p;
-    p.textLine(200, 520, 80);
-    p.textLine(150, 570, 100);
-    p.paragraph(60, 350, 140, 860);
-    p.paragraph(370, 660, 140, 860);
+    p.textLine(200, 520, 80);           // centered title
+    p.textLine(150, 570, 100);          // author line
+    p.paragraph(60, 350, 140, 860);     // left column
+    p.paragraph(370, 660, 140, 860);    // right column
     std::string why;
     const auto r = docucraft::detectColumnRegions(p.input(60, 70, 660, 870), &why);
     expect(r.size() == 3, std::string("title + two columns gives 3 regions: ") + kinds(r) + why);
@@ -81,11 +87,11 @@ void singleColumn() {
 
 void subfiguresStayWhole() {
     Page p;
-    p.fill(60, 80, 340, 300);
-    p.fill(380, 80, 660, 300);
-    p.textLine(150, 250, 310);
-    p.textLine(470, 570, 310);
-    p.textLine(60, 660, 330);
+    p.fill(60, 80, 340, 300);           // subfigure (a)
+    p.fill(380, 80, 660, 300);          // subfigure (b)
+    p.textLine(150, 250, 310);          // "(a) ..." short caption
+    p.textLine(470, 570, 310);          // "(b) ..." short caption
+    p.textLine(60, 660, 330);           // full-width figure caption
     p.paragraph(60, 350, 370, 860);
     p.paragraph(370, 660, 370, 860);
     std::string why;
@@ -97,7 +103,7 @@ void subfiguresStayWhole() {
 
 void stampSliverIgnored() {
     Page p;
-    p.fill(14, 250, 26, 650);
+    p.fill(14, 250, 26, 650);           // vertical arXiv stamp in the margin
     p.paragraph(60, 350, 80, 860);
     p.paragraph(370, 660, 80, 860);
     std::string why;
@@ -108,7 +114,7 @@ void stampSliverIgnored() {
 
 void gutterHintFindsColumnsBelowWideFigure() {
     Page p;
-    p.fill(60, 80, 660, 560);
+    p.fill(60, 80, 660, 560);           // full-width figure over most rows
     p.textLine(60, 660, 570);
     p.paragraph(60, 350, 600, 860);
     p.paragraph(370, 660, 600, 860);
@@ -124,7 +130,7 @@ void gutterHintFindsColumnsBelowWideFigure() {
     expect(gutter.x0 >= 350 && gutter.x1 <= 370, "reports the gutter for the next page");
 }
 
-}
+}  // namespace
 
 int main() {
     titleAndTwoColumns();

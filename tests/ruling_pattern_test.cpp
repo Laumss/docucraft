@@ -10,6 +10,7 @@ void expect(bool ok, const char* message) {
     std::exit(1);
 }
 
+// No ink from glyphs: only real, adjacent body rows should produce marks.
 void checkGuides(const char* style) {
     using namespace docucraft;
     Options opts;

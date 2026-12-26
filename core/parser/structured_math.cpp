@@ -75,11 +75,13 @@ string expression(Node n, int depth) {
     if (name == "mtable" || name == "m") return "[" + text + "]";
     return text;
 }
-}
+}  // namespace
 
 std::string structuredMath(const pugi::xml_node& root) {
+    // A spoken description must not replace a TeX annotation or a
+    // presentation tree. Some producers supply only the alternate text.
     auto tex = expression(root, 0);
     if (tex.empty() && !currentJobCancelled()) tex = root.attribute("alttext").value();
     return tex;
 }
-}
+}  // namespace docucraft

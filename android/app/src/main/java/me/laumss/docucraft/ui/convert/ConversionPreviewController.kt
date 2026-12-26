@@ -18,6 +18,12 @@ import me.laumss.docucraft.translate.TranslateScopePages
 import me.laumss.docucraft.ui.widgets.HcWidgets
 import java.io.File
 
+/**
+ * Manages the live conversion preview above the controls:
+ * - Renders the current document with the current settings, or a sample before a file is chosen.
+ * - Pairs portrait pages horizontally and stacks wide pages on a portrait screen.
+ * - Keeps the previous page & locator stable while slow renders run, showing a waiting indicator after 400ms.
+ */
 internal class ConversionPreviewController(
     private val ctx: Context,
     private val handler: Handler,
@@ -46,7 +52,7 @@ internal class ConversionPreviewController(
     private var documents: DocumentPreview? = null
     private var key: String? = null
     private var rasterSpread = false
-    private var rasterPage: Int? = null
+    private var rasterPage: Int? = null // physical source page, including the right page of a sheet
     private var outline: PreviewOutline? = null
     private var outlining = false
     private var position: PreviewPosition? = null
@@ -103,6 +109,7 @@ internal class ConversionPreviewController(
     }
     private var anchor: ReaderAnchor? = null
 
+    /** Start while the input is being identified. Only this opening owns the result. */
     fun captureReader(path: String, query: ((Int?, Int?) -> Unit) -> Unit) {
         if (!sameFile(path, boundDocPath())) return
         val request = ReaderAnchor(path)
@@ -154,6 +161,8 @@ internal class ConversionPreviewController(
         boundText = null
     }
 
+    // Once the new file's controls are live, never pair them with the old
+    // file's page. Leave the new outline/render request running.
     fun discardPreviousSource() {
         show(null, notify = false)
         view?.footer?.removeAllViews()
@@ -187,6 +196,7 @@ internal class ConversionPreviewController(
         }
     }
 
+    /** Re-renders the current page/sample (e.g. on orientation change) without resetting [position] or re-outlining. */
     fun rerenderCurrent() {
         if (view == null || dragging) return
         val item = activeItem()
@@ -251,6 +261,8 @@ internal class ConversionPreviewController(
     }
 
     private fun outlined(generation: Int, wanted: String, result: Result<PreviewOutline>) {
+        // A scope edit or repeated tab selection can replace the item while
+        // reusing its pending outline. Deliver to the current item for this request.
         val item = activeItem()
         if (generation != renders || wanted != key || item == null) {
             PreviewLog.debug { "ui.drop stage=outline stale=true" }
@@ -387,6 +399,7 @@ internal class ConversionPreviewController(
         return width > height
     }
 
+    /** Keep the pair ready under the loupe so returning to thumbnails is immediate. */
     internal fun wantsTwoPages(): Boolean = if (widePage()) !isLandscape() && !isDetailMode()
         else isDetailMode() || (isLandscape() && (isFullscreen() || !isLoupeMode()))
 
@@ -501,6 +514,7 @@ internal class ConversionPreviewController(
         fun done(scope: Scope?) {
             parent.removeView(sheet.view)
             onShowChapters(null)
+            // Book-spread sheets list source pages; a page opens the sheet holding it.
             val unit = when (scope) {
                 is Scope.Pages -> scope.pages.firstOrNull()?.let { it / found.pagesPerUnit }
                 is Scope.Sections -> scope.indices.firstOrNull()
@@ -562,6 +576,7 @@ internal class ConversionPreviewController(
             stacked -> LoupeLayoutMode.STACKED
             else -> LoupeLayoutMode.SIDE_BY_SIDE
         }
+        // Keep a pair's slots while its second bitmap is being refreshed.
         val hasNeighbour = (outline?.units?.size ?: 0) > 1 || (sheet?.pages ?: 0) > 1
         val reservePair = detail && currentItem() != null && (!wide || hasNeighbour)
         val showPair = !showText && wantsTwoPages() && (reservePair || sheet?.secondBitmap != null)

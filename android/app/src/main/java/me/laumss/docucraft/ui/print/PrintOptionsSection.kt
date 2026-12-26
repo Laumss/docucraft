@@ -72,6 +72,7 @@ internal class PrintOptionsSection(
     }.apply { setPadding(0, dp(20), 0, 0) }
     private val copies = buildTextStepper(ctx, Strings.t("copies_label"), { changeCopies(-1) }, { changeCopies(1) },
         onSliderProgress = { setCopies(it + 1) }, maxProgress = 98).apply {
+        // Reserve two digits so dragging across 9/10 copies never moves the track.
         HcWidgets.stepperValueLabel(this)?.apply {
             minWidth = maxOf(minWidth, kotlin.math.ceil(paint.measureText(Strings.t("copies_n", 88))).toInt() +
                 paddingLeft + paddingRight)
@@ -139,6 +140,7 @@ internal class PrintOptionsSection(
             scroll.content.setPadding(dp(28), dp(14), dp(28), dp(14))
             addDocumentSource()
         } else {
+            // The embedded printer section supplies its own insets.
             scroll.content.setPadding(0, 0, 0, dp(20))
             controls.setPadding(dp(28), 0, dp(28), dp(6))
         }

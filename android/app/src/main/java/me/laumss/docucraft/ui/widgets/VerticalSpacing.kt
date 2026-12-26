@@ -1,5 +1,6 @@
 package me.laumss.docucraft.ui.widgets
 
+/** Combine column width and paragraph spacing into one setting for vertical text. */
 data class VerticalSpacingChoice(
     val lineHeight: Float,
     val paraSpacingEm: Float,

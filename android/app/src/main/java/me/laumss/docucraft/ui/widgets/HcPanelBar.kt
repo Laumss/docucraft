@@ -20,6 +20,7 @@ import android.widget.TextView
 import me.laumss.docucraft.common.Strings
 import me.laumss.docucraft.host.HcScale
 
+/** DocuCraft panel bar using the Inkling layout. */
 object HcPanelBar {
 
     class BottomTrayHandle(
@@ -27,6 +28,7 @@ object HcPanelBar {
         private val actionButton: TrayIconButton,
         private val divider: View,
     ) {
+        /** [label] is kept as the accessibility description; [count] shows as a badge on the check. */
         fun setAction(label: String, visible: Boolean, enabled: Boolean = true, count: Int = 0) {
             actionButton.contentDescription = label
             actionButton.count = count
@@ -36,6 +38,7 @@ object HcPanelBar {
         }
     }
 
+    /** Draw tray icons directly to avoid device-specific vector rendering issues. */
     class TrayIconButton(ctx: Context, private val glyph: Glyph) : View(ctx) {
         enum class Glyph { BACK, CHECK }
 
@@ -72,6 +75,7 @@ object HcPanelBar {
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val color = if (isEnabled) Color.BLACK else Color.rgb(158, 158, 158)
+            // Glyphs are authored on a 24-unit grid centred in the button.
             val size = minOf(width, height) * 0.56f
             val s = size / 24f
             val ox = (width - size) / 2f
@@ -116,11 +120,13 @@ object HcPanelBar {
         }
     }
 
+    /** Floating bottom dock used by picker/editor surfaces. */
     fun buildBottomBackTray(
         ctx: Context,
         onBack: () -> Unit,
         onAction: () -> Unit,
     ): BottomTrayHandle {
+        // Use the Supernote white fill and three-unit black border.
         val buttonW = HcScale.px(ctx, 168)
         val buttonH = HcScale.px(ctx, 128)
         val tray = LinearLayout(ctx).apply {
@@ -155,6 +161,7 @@ object HcPanelBar {
         return BottomTrayHandle(tray, action, divider)
     }
 
+    /** Match the AIRelay header's back arrow. */
     private class BackChevronDrawable(private val color: Int, private val size: Int) : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -225,6 +232,7 @@ object HcPanelBar {
             }
         }
 
+        /** Hide tabs that do not apply to the current host. */
         fun setTabVisible(index: Int, visible: Boolean) {
             tabViews.getOrNull(index)?.visibility = if (visible) View.VISIBLE else View.GONE
             separators.forEachIndexed { i, sep ->
@@ -241,6 +249,7 @@ object HcPanelBar {
             actionButton.alpha = if (enabled) 1f else 0.4f
         }
 
+        /** Use white labels on black for the custom layout header. */
         fun setAdvancedMode(enabled: Boolean) {
             advancedMode = enabled
             val dark = enabled || singleTitle != null
@@ -252,6 +261,7 @@ object HcPanelBar {
             tabs.visibility = if (enabled || singleTitle != null) View.GONE else View.VISIBLE
             titleView.setTextColor(foreground)
             titleView.visibility = if (singleTitle != null) View.VISIBLE else View.GONE
+            // Use the same back arrow for close, cancel and return actions.
             applyBackIcon(closeButton, foreground, if (enabled) advancedCloseLabel else closeLabel)
             closeButton.setOnClickListener {
                 if (enabled) (onAdvancedClose ?: onClose).invoke() else onClose()
@@ -273,9 +283,11 @@ object HcPanelBar {
         closeVisible: Boolean = true,
         tabsGravity: Int = Gravity.CENTER,
         showSeparators: Boolean = true,
+        /** Header height in the 1920×2560 design coordinate system. */
         barHeightDesignPx: Int = 135,
     ): Handle {
         val barHeight = HcScale.px(ctx, barHeightDesignPx)
+        // Match the horizontal inset of the Inkling inbox header.
         val horizontalPad = HcScale.px(ctx, 52)
         val underlines = mutableListOf<View>()
         val tabViews = mutableListOf<View>()
@@ -397,6 +409,8 @@ object HcPanelBar {
             setHorizontallyScrolling(false)
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setPadding(horizontalPad, 0, horizontalPad, 0)
+            // Reserve both conversion labels before the first frame so PDF -> CBZ
+            // keeps the same one-line text area during the host's deferred layout.
             minWidth = kotlin.math.ceil(listOf(
                 Strings.t("generate_pdf"),
                 Strings.t("generate_cbz"),

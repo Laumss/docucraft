@@ -14,12 +14,15 @@ namespace docucraft {
 
 namespace {
 
+// stb_image has no WebP decoder; libwebp handles those bytes (DOCUCRAFT_HAS_WEBP).
 bool isWebp(const uint8_t* data, size_t len) {
     return len >= 12 && std::memcmp(data, "RIFF", 4) == 0 &&
            std::memcmp(data + 8, "WEBP", 4) == 0;
 }
 
 #if DOCUCRAFT_HAS_WEBP
+// WebP to gray composited over white (luma weights as stb_image). Animated
+// WebP needs the demux library and is rejected here like any undecodable file.
 bool decodeWebpOnWhite(const uint8_t* data, size_t len, Bitmap8* out) {
     int w = 0, h = 0;
     uint8_t* rgba = WebPDecodeRGBA(data, len, &w, &h);
@@ -39,7 +42,7 @@ bool decodeWebpOnWhite(const uint8_t* data, size_t len, Bitmap8* out) {
 }
 #endif
 
-}
+}  // namespace
 
 bool decodeToGray(const uint8_t* data, size_t len, Bitmap8* out) {
     if (!data || len == 0 || !out) return false;
@@ -48,6 +51,7 @@ bool decodeToGray(const uint8_t* data, size_t len, Bitmap8* out) {
 #endif
 
     int w = 0, h = 0, channels = 0;
+    // Request 1 channel (grayscale) — stb_image handles conversion
     unsigned char* pixels = stbi_load_from_memory(
         data, (int)len, &w, &h, &channels, 1);
     if (!pixels) return false;
@@ -66,6 +70,8 @@ bool decodeToGrayOnWhite(const uint8_t* data, size_t len, Bitmap8* out) {
 #endif
 
     int w = 0, h = 0, channels = 0;
+    // Keep gray + alpha. Requesting gray alone discards alpha and exposes
+    // the black RGB values stored under transparent template backgrounds.
     unsigned char* pixels = stbi_load_from_memory(
         data, (int)len, &w, &h, &channels, 2);
     if (!pixels) return false;
@@ -114,6 +120,7 @@ void scaleToFit(const Bitmap8& src, int targetW, int targetH, Bitmap8* out) {
     int offX = (targetW - dstW) / 2;
     int offY = (targetH - dstH) / 2;
 
+    // Bilinear interpolation
     for (int y = 0; y < dstH; ++y) {
         float srcY = (y + 0.5f) * src.height / dstH - 0.5f;
         int   sy0  = std::max(0, (int)std::floor(srcY));
@@ -142,4 +149,4 @@ void scaleToFit(const Bitmap8& src, int targetW, int targetH, Bitmap8* out) {
     }
 }
 
-}
+}  // namespace docucraft

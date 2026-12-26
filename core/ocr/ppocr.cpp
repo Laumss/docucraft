@@ -14,6 +14,7 @@
 #if DOCUCRAFT_HAS_OCR
 #include <net.h>
 
+// ocr/ppocr_models.cpp
 extern "C" const unsigned char hc_ppocr_det_param[], hc_ppocr_det_bin[], hc_ppocr_det_bin_end[];
 extern "C" const unsigned char hc_ppocr_rec_param[], hc_ppocr_rec_bin[], hc_ppocr_rec_bin_end[];
 
@@ -33,24 +34,29 @@ long long msSince(Clock::time_point t) {
 }
 
 struct Box { int x0, y0, x1, y1; };
-struct Spike { int id; float t; float prob; };
+struct Spike { int id; float t; float prob; };   // t: time-step centre
 
+// Detector scale: page text 25-45 px tall lands at 12-22 px, where DB
+// detection is reliable; larger inputs only cost time. kDetMaxSide caps the
+// detector width of very wide regions.
 constexpr float kDetScale = 0.5f;
 constexpr int kDetMaxSide = 1280;
-constexpr int kDetBand = 320;
-constexpr int kDetOverlap = 64;
-constexpr float kDetThreshold = 0.3f;
-constexpr float kBoxThreshold = 0.6f;
-constexpr float kUnclipRatio = 1.5f;
+constexpr int kDetBand = 320;            // band height, detector pixels
+constexpr int kDetOverlap = 64;          // > twice a text line at that scale
+constexpr float kDetThreshold = 0.3f;    // probability map binarization
+constexpr float kBoxThreshold = 0.6f;    // mean probability inside a box
+constexpr float kUnclipRatio = 1.5f;     // DB box expansion
 constexpr int kRecHeight = 48;
-constexpr float kMinLineProb = 0.5f;
-constexpr int kInk = 160;
+constexpr float kMinLineProb = 0.5f;     // mean character probability
+constexpr int kInk = 160;                // gray below this is ink
 
-}
+}  // namespace
 
 struct PpOcr::Impl {
     ncnn::Net det, rec;
     int dictSize = 0;
+    // One detection at a time across pages: its feature maps are the
+    // memory peak (~100 MB a band); recognition is small and runs freely.
     mutable std::mutex detMutex;
 };
 
@@ -65,6 +71,7 @@ std::shared_ptr<PpOcr> PpOcr::create(Logger* log, int threads) {
         n->opt.lightmode = true;
     }
     m.det.opt.num_threads = std::max(1, threads);
+    // One thread per line; recognize() runs several lines at once.
     m.rec.opt.num_threads = 1;
     const auto start = Clock::now();
     const bool ok =
@@ -87,6 +94,14 @@ std::shared_ptr<PpOcr> PpOcr::create(Logger* log, int threads) {
 
 namespace {
 
+// DB detection: probability map -> 4-connected components -> axis-aligned
+// boxes grown by the DB unclip distance (area * ratio / perimeter). Page
+// text is horizontal, so rotated rectangles are not needed.
+//
+// The detector's feature maps for a whole 1652x2400 page at half scale peak
+// near 350 MB, so the region is detected in bands of kDetBand rows (detector
+// scale) overlapping by kDetOverlap; each band keeps the boxes whose centre
+// lies in its own share of the overlap.
 void detectBand(const ncnn::Net& net, const Bitmap8& page, const ImageRect& r, float scale,
                 int coreY0, int coreY1, std::vector<Box>* boxes) {
     const int rw = r.x1 - r.x0, rh = r.y1 - r.y0;
@@ -157,12 +172,13 @@ std::vector<Box> detectLines(const ncnn::Net& net, const Bitmap8& page, const Im
         ImageRect b = r;
         b.y0 = y;
         b.y1 = std::min(r.y1, y + band);
-        if (r.y1 - b.y1 < overlap) b.y1 = r.y1;
+        if (r.y1 - b.y1 < overlap) b.y1 = r.y1;   // fold a thin last band in
         const int coreY0 = y == r.y0 ? r.y0 : y + overlap / 2;
         const int coreY1 = b.y1 == r.y1 ? r.y1 : b.y1 - overlap / 2;
         detectBand(net, page, b, scale, coreY0, coreY1, &boxes);
         if (b.y1 == r.y1) break;
     }
+    // Reading order: top to bottom, left to right within a line.
     std::sort(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) {
         const int ca = a.y0 + a.y1, cb = b.y0 + b.y1;
         if (std::abs(ca - cb) > std::min(a.y1 - a.y0, b.y1 - b.y0)) return ca < cb;
@@ -171,6 +187,7 @@ std::vector<Box> detectLines(const ncnn::Net& net, const Bitmap8& page, const Im
     return boxes;
 }
 
+// CTC greedy decode. Each character keeps the centre of its first time step.
 std::vector<Spike> recognizeLine(const ncnn::Net& net, const Bitmap8& page, const Box& b, float* step) {
     const int bw = b.x1 - b.x0, bh = b.y1 - b.y0;
     const int tw = std::max(16, (int)std::lround((float)bw * kRecHeight / bh));
@@ -198,7 +215,7 @@ std::vector<Spike> recognizeLine(const ncnn::Net& net, const Bitmap8& page, cons
     return spikes;
 }
 
-}
+}  // namespace
 
 bool PpOcr::recognize(const Bitmap8& page, const ImageRect& region, int threads,
                       std::vector<OcrTextLine>* out, OcrStats* stats,
@@ -249,6 +266,8 @@ bool PpOcr::recognize(const Bitmap8& page, const ImageRect& region, int threads,
         float probSum = 0;
         for (const auto& s : spikes) probSum += s.prob;
         if (probSum / spikes.size() < kMinLineProb) continue;
+        // Tight ink bounds of the line give the font size, baseline and the
+        // outer edges of the first and last character.
         int ix0 = b.x1, ix1 = b.x0, iy0 = b.y1, iy1 = b.y0;
         for (int y = b.y0; y < b.y1; ++y) {
             const uint8_t* row = page.pixels.data() + (size_t)y * page.width;
@@ -305,4 +324,4 @@ bool ocrAvailable() { return false; }
 
 #endif
 
-}
+}  // namespace docucraft

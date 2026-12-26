@@ -21,6 +21,7 @@ import me.laumss.docucraft.ui.widgets.choiceRow
 import me.laumss.docucraft.ui.widgets.EinkEditText
 import me.laumss.docucraft.ui.widgets.HcWidgets
 
+/** Shared save/edit dialog for plugin windows without an Activity token. */
 internal class SavePresetDialog(
     private val ctx: Context,
     sourceLabel: String,
@@ -101,6 +102,7 @@ internal class SavePresetDialog(
         isClickable = true
         setOnClickListener { dismiss() }
 
+        // Match the rounded outline and layout of the paper style dialog.
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             isClickable = true
@@ -110,6 +112,7 @@ internal class SavePresetDialog(
         card.addView(HcWidgets.panelTitle(ctx, t(if (onDelete == null) "preset_save_title" else "preset_edit_title")))
         card.addView(HcWidgets.divider(ctx))
 
+        // Body
         val body = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(28), dp(14), dp(28), dp(16))
@@ -151,6 +154,7 @@ internal class SavePresetDialog(
             addView(body)
         }, LinearLayout.LayoutParams(-1, 0, 1f))
 
+        // Footer
         card.addView(HcWidgets.divider(ctx))
         confirmButton = HcWidgets.textLink(ctx, t("preset_save_current")) { submit() }.apply {
             (layoutParams as LinearLayout.LayoutParams).marginStart = dp(28)

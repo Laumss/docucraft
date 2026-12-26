@@ -45,6 +45,7 @@ set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(nlohmann_json SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann-json")
 FetchContent_MakeAvailable(nlohmann_json)
 set(stb_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb")
+# ── FreeType + HarfBuzz (text mode only) ─────────────────────────────────
 if(DOCUCRAFT_TEXT_MODE)
     set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
     set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
@@ -63,6 +64,7 @@ if(DOCUCRAFT_TEXT_MODE
    OR (DOCUCRAFT_PRINT AND DOCUCRAFT_DITHER))
     set(DOCUCRAFT_NEEDS_JPEG_ENCODER ON)
 endif()
+# ── pugixml (M5/M6: lightweight XML) ──────────────────────────────────────
 if((DOCUCRAFT_EPUB OR DOCUCRAFT_DOCX OR DOCUCRAFT_MOBI) AND NOT pugixml_POPULATED)
     FetchContent_Declare(
         pugixml
@@ -71,6 +73,7 @@ if((DOCUCRAFT_EPUB OR DOCUCRAFT_DOCX OR DOCUCRAFT_MOBI) AND NOT pugixml_POPULATE
     FetchContent_MakeAvailable(pugixml)
 endif()
 
+# ── docucraft_core sources ──────────────────────────────────────────────────
 set(DOCUCRAFT_SOURCES
     core/api.cpp
     core/print/pwg.cpp
@@ -111,6 +114,10 @@ endif()
 if(DOCUCRAFT_NEEDS_JPEG_ENCODER)
     list(APPEND DOCUCRAFT_SOURCES core/encode/jpeg.cpp core/encode/flate.cpp
         core/pdf/page_image_dump.cpp)
+    # PDFIN: encode baseline JPEG through MuPDF's bundled libjpeg directly.
+    # Its headers come from the patched mupdf-src tree that ships with this
+    # repository; only jpeg_libjpeg.cpp sees them. Without the tree, jpeg.cpp
+    # falls back to MuPDF's progressive writer.
     set(_hc_libjpeg_src "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mupdf-src/thirdparty/libjpeg")
     set(_hc_libjpeg_cfg "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mupdf-src/scripts/libjpeg")
     if(EXISTS "${_hc_libjpeg_src}/jpeglib.h" AND EXISTS "${_hc_libjpeg_cfg}/jconfig.h")
@@ -160,10 +167,12 @@ list(APPEND DOCUCRAFT_SOURCES core/parser/pdf_parser.cpp
     core/parser/pdf_reading_order.cpp
     core/pdf/annotation_exporter.cpp
     core/pdf/text_boxes.cpp)
+# MuPDF EPUB layout engine (horizontal EPUB path).
 if(DOCUCRAFT_TEXT_MODE)
     list(APPEND DOCUCRAFT_SOURCES core/layout/epub_mupdf.cpp
         core/pdf/raster_reflow.cpp)
 endif()
+# Comic-PDF image extraction reuses MuPDF; only meaningful with comic input.
 if(DOCUCRAFT_COMIC)
     list(APPEND DOCUCRAFT_SOURCES core/parser/pdf_comic_parser.cpp)
 endif()
@@ -182,9 +191,12 @@ if(DOCUCRAFT_COMIC)
         core/util/zip_writer.cpp
     )
 endif()
+# Note print layout needs the stb decoder (DITHER block) and shared JPEG encoder.
 if(DOCUCRAFT_PRINT AND DOCUCRAFT_DITHER)
     list(APPEND DOCUCRAFT_SOURCES core/print/print_layout.cpp)
 endif()
+# libwebp decoder: see the hc_webpdecoder block below. EPUBs opened through
+# MuPDF (which has no WebP support) get their WebP entries re-encoded first.
 set(_hc_libwebp_dir "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libwebp")
 set(DOCUCRAFT_WEBP OFF)
 if(EXISTS "${_hc_libwebp_dir}/src/webp/decode.h")
@@ -209,6 +221,7 @@ target_link_libraries(docucraft_core
 if(DOCUCRAFT_TEXT_MODE)
     target_compile_definitions(docucraft_core PRIVATE DOCUCRAFT_HAS_TEXT_MODE=1)
     target_link_libraries(docucraft_core PRIVATE freetype)
+    # Reuse MuPDF's bundled HarfBuzz (fzhb_*): headers only + symbol remap.
     target_compile_definitions(docucraft_core PRIVATE DOCUCRAFT_HB_MUPDF=1)
     target_include_directories(docucraft_core PRIVATE ${harfbuzz_SOURCE_DIR}/src)
     target_compile_options(docucraft_core PRIVATE
@@ -219,6 +232,12 @@ if(DOCUCRAFT_NEEDS_JPEG_ENCODER)
     target_compile_definitions(docucraft_core PRIVATE DOCUCRAFT_HAS_JPEG=1)
 endif()
 
+# ── libdeflate (text-page Flate encoder, encode/flate.cpp) ──────────────
+# Writes the same zlib/deflate stream MuPDF's zlib would, 2-3x faster at
+# level 1. All symbols are libdeflate_*, so it coexists with the zlib inside
+# libmupdf-third. Optional: without the directory flate.cpp falls back to
+# fz_deflate (PDFIN builds) and otherwise to JPEG. No feature flag — the three
+# targets pick it up from the shared tree automatically.
 set(_hc_libdeflate_dir "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libdeflate")
 if(DOCUCRAFT_NEEDS_JPEG_ENCODER AND EXISTS "${_hc_libdeflate_dir}/CMakeLists.txt")
     set(LIBDEFLATE_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
@@ -228,6 +247,8 @@ if(DOCUCRAFT_NEEDS_JPEG_ENCODER AND EXISTS "${_hc_libdeflate_dir}/CMakeLists.txt
     set(LIBDEFLATE_BUILD_GZIP OFF CACHE BOOL "" FORCE)
     set(LIBDEFLATE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(LIBDEFLATE_INSTALL OFF CACHE BOOL "" FORCE)
+    # Its CMakeLists otherwise FORCEs CMAKE_C_FLAGS_RELEASE to -O2 for the
+    # whole tree (freetype/minizip are C too).
     set(LIBDEFLATE_USER_SET_RELEASE_FLAGS ON)
     add_subdirectory("${_hc_libdeflate_dir}" EXCLUDE_FROM_ALL)
     target_link_libraries(docucraft_core PRIVATE libdeflate::libdeflate_static)
@@ -237,6 +258,14 @@ elseif(DOCUCRAFT_NEEDS_JPEG_ENCODER)
     message(STATUS "Flate: libdeflate not found; using MuPDF zlib when PDFIN is on")
 endif()
 
+# ── libwebp (WebP pictures: comic archives, EPUB, MOBI) ─────────────────
+# Only src/{dec,dsp,utils,webp} of libwebp 1.6.0 are vendored (see
+# third_party/libwebp/DOCUCRAFT_VENDOR.txt) and the decoder sources are built
+# here, not through libwebp's CMake (it would FORCE CMAKE_BUILD_TYPE, add
+# install/export rules and -Wall to the tree). Without HAVE_CONFIG_H libwebp
+# picks its SIMD code from the compiler's own macros: SSE2 on x86_64, NEON on
+# arm64. No feature flag: like libdeflate, the three targets pick it up from
+# the shared tree.
 if(DOCUCRAFT_WEBP)
     enable_language(C)
     set(_hc_webp_src "${_hc_libwebp_dir}/src")
@@ -291,6 +320,7 @@ if(DOCUCRAFT_WEBP)
         ${_hc_webp_src}/utils/thread_utils.c
         ${_hc_webp_src}/utils/utils.c
     )
+    # Sources include "src/dec/..." from the libwebp root; callers use <webp/decode.h>.
     target_include_directories(hc_webpdecoder
         PRIVATE "${_hc_libwebp_dir}"
         PUBLIC  "${_hc_webp_src}")
@@ -304,7 +334,16 @@ else()
     message(STATUS "WebP: third_party/libwebp not found; WebP pictures are not decoded")
 endif()
 
+# ── OCR (PP-OCRv5 mobile on ncnn, ocr/ppocr.cpp) ────────────────────────
+# Text layer for PDF raster pages without one. Prebuilt ncnn per target in
+# third_party/ncnn/<target>/{include,lib}: arm64-v8a from the official
+# ncnn-*-android.zip (static), linux-x86_64 from ncnn-*-ubuntu-2204-shared.zip
+# (local CLI tests, not synced), mingw-x86_64 when someone builds one. No
+# feature flag: a target without its directory compiles the stub and the
+# pdfOcr option logs that OCR is unavailable. The ncnn CMake package is not
+# used because it adds -fno-rtti/-fno-exceptions to every consumer.
 target_sources(docucraft_core PRIVATE core/ocr/ppocr.cpp)
+# PDF page OCR pass, cache and structured-text injection (MuPDF).
 target_sources(docucraft_core PRIVATE core/ocr/pdf_ocr.cpp)
 set(_hc_ncnn_root "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ncnn")
 set(_hc_ppocr_dir "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ppocr")
@@ -353,6 +392,7 @@ if(_hc_ncnn_lib)
     message(STATUS "DOCUCRAFT_HAS_OCR=1")
     target_link_libraries(docucraft_core PUBLIC "${_hc_ncnn_lib}")
     if(ANDROID OR CMAKE_ANDROID_ARCH_ABI)
+        # Static OpenMP from the NDK: the plugin host loads no second .so.
         target_link_options(docucraft_core INTERFACE -fopenmp -static-openmp)
         target_link_libraries(docucraft_core PUBLIC android log)
     elseif(_hc_ncnn_lib MATCHES "\\.a$")
@@ -369,6 +409,9 @@ else()
     message(STATUS "OCR: no ncnn library for '${_hc_ncnn_target}'; pdfOcr unavailable")
 endif()
 
+# ── minizip-ng (M5/M6/COMIC) ─────────────────────────────────────────────
+# The MuPDF text engine reads EPUB font resources even with the legacy
+# EPUB parser disabled.
 if(DOCUCRAFT_EPUB OR DOCUCRAFT_COMIC OR DOCUCRAFT_DOCX OR DOCUCRAFT_TEXT_MODE)
     set(MZ_FETCH_LIBS OFF CACHE BOOL "" FORCE)
     set(MZ_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -416,6 +459,7 @@ endif()
 target_compile_definitions(docucraft_core PRIVATE DOCUCRAFT_HAS_PDFIN=1)
 target_include_directories(docucraft_core PRIVATE ${MUPDF_INCLUDE})
 target_link_libraries(docucraft_core PRIVATE ${MUPDF_LIB} ${MUPDF_THIRD_LIB})
+# The bundled MuPDF third-party library and the text engine both provide FreeType.
 target_link_options(docucraft_core INTERFACE "-Wl,--allow-multiple-definition")
 if(DOCUCRAFT_TEXT_MODE AND DOCUCRAFT_PARALLEL)
     target_compile_definitions(docucraft_core PRIVATE DOCUCRAFT_HAS_PARALLEL=1)
@@ -435,6 +479,12 @@ if(DOCUCRAFT_BUILD_GUI)
     add_subdirectory(gui)
 endif()
 
+# See DOCUCRAFT_OPTIMIZE_ALL_CONFIGS above. Walks every directory added from
+# here (FetchContent deps and libdeflate included) and appends -O2 to each
+# compiled target for configurations other than the release ones. Target
+# COMPILE_OPTIONS land after CMAKE_<LANG>_FLAGS_<CONFIG> on the command line,
+# so this -O2 wins over the toolchain's -O0 regardless of how the toolchain
+# file assembles its flags.
 set(docucraft_optimization "$<$<NOT:$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>>:-O2>")
 function(docucraft_optimize_tree dir)
     get_property(_targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
@@ -451,5 +501,6 @@ function(docucraft_optimize_tree dir)
 endfunction()
 if(DOCUCRAFT_OPTIMIZE_ALL_CONFIGS)
     docucraft_optimize_tree("${CMAKE_CURRENT_SOURCE_DIR}")
+    # The Android JNI library is declared by the parent project.
     target_compile_options(docucraft_core INTERFACE "${docucraft_optimization}")
 endif()

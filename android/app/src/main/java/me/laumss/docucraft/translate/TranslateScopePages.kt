@@ -27,6 +27,7 @@ class TranslateScopePages(val chapters: List<Chapter>) {
     }
     fun page(index: Int, size: Int) = visible().drop(index * size).take(size)
 
+    // Index and full-export positions may differ (preface, missing anchors, reading order).
     internal fun selection(indices: Set<Int>): Scope.Sections {
         val targets = indices.map { chapters[it].target }.toSet()
         return Scope.Sections(indices, if ("" in targets) emptySet() else targets)
@@ -36,6 +37,7 @@ class TranslateScopePages(val chapters: List<Chapter>) {
         if (scope.targets.isEmpty()) scope.indices.filterTo(linkedSetOf()) { it in chapters.indices }
         else chapters.indices.filterTo(linkedSetOf()) { chapters[it].target in scope.targets }
 
+    // The core includes descendants in firstBlock..lastBlock. Never rely on a single section id.
     fun blocks(selected: Set<Int>, count: Int): List<Int> {
         val bits = BitSet(count)
         for (index in selected) {

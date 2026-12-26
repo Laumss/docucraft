@@ -16,6 +16,7 @@ class SourceHistory(context: Context) {
         "pdf" -> "mode.pdf"
         "epub" -> if (EpubLayoutProbe.isFixedLayout(path)) "mode.fixed" else "mode.flow"
         in Modes.images -> "mode.image"
+        // Kindle books always start with content-based detection.
         else -> null
     }
 

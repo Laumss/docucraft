@@ -37,6 +37,7 @@ object IppPrintClient {
         val raw: String,
     )
 
+    /** Get-Printer-Attributes results. Empty lists and null values indicate missing information. */
     data class PrinterCaps(
         val endpoint: PrinterConfig = PrinterConfig("localhost"),
         val ippVersions: List<String> = emptyList(),
@@ -52,12 +53,15 @@ object IppPrintClient {
         val urfTokens: List<String> = emptyList(),
         val urfResolutions: List<Int> = emptyList(),
         val printerResolutions: List<Int> = emptyList(),
+        /** PCLm (Mopria) source resolutions and strip settings. Logged only; no PCLm encoder yet. */
         val pclmResolutions: List<Int> = emptyList(),
         val pclmResolutionDefault: Int? = null,
         val pclmStripHeight: Int? = null,
         val pclmCompression: List<String> = emptyList(),
+        /** `print-scaling-supported` / `-default`: how the printer fits a full-page raster. */
         val printScaling: List<String> = emptyList(),
         val printScalingDefault: String? = null,
+        /** Unprintable edges in 1/100 mm, keyed top/bottom/left/right; only edges the printer reported. */
         val mediaMargins: Map<String, List<Int>> = emptyMap(),
         val sides: List<String> = emptyList(),
         val supportsCopies: Boolean = false,
@@ -74,9 +78,11 @@ object IppPrintClient {
         val preferredIppVersion: Int
             get() = if (ippVersions.any { it.startsWith("2.") }) VERSION_2_0 else VERSION_1_1
 
+        /** Expose PWG color support for compatibility with older callers. */
         val acceptsSrgb: Boolean?
             get() = acceptsColorFor(PrintDocFormat.PWG_RASTER, null)
 
+        /** List supported formats in client preference order. */
         fun candidateFormats(
             hints: IppPrinterDiscovery.DiscoveryHints? = null,
             requestedDpi: Int = 300,
@@ -127,6 +133,7 @@ object IppPrintClient {
             return matched
         }
 
+        /** Determine color support for the selected output format. */
         fun acceptsColorFor(
             format: PrintDocFormat,
             hints: IppPrinterDiscovery.DiscoveryHints? = null,
@@ -161,6 +168,7 @@ object IppPrintClient {
             }
         }
 
+        /** Choose the raster pixel format for [wantColor]. */
         fun pixelModeFor(
             format: PrintDocFormat,
             wantColor: Boolean,
@@ -201,6 +209,7 @@ object IppPrintClient {
             }
         }
 
+        /** Return the maximum raster input resolution advertised for this driverless format. */
         fun resolutionsFor(
             format: PrintDocFormat,
             hints: IppPrinterDiscovery.DiscoveryHints? = null,
@@ -218,6 +227,7 @@ object IppPrintClient {
             )
     }
 
+    /** Execution plan negotiated with Validate-Job. */
     data class ValidatedJobPlan(
         val endpoint: PrinterConfig,
         val format: PrintDocFormat,
@@ -226,16 +236,20 @@ object IppPrintClient {
         val ippVersion: Int = VERSION_2_0,
     )
 
+    /** Surface a rejected document format (0x040A) so the caller can try another format. */
     class UnsupportedDocumentFormatException(
         val format: PrintDocFormat,
         message: String,
     ) : RuntimeException(message)
 
+    // IPP versions
     const val VERSION_1_1 = 0x0101
     const val VERSION_2_0 = 0x0200
 
+    // Operations
     private const val OP_PRINT_JOB = 0x0002
     private const val OP_VALIDATE_JOB = 0x0004
+    // IPP Status Codes
     internal const val STATUS_BAD_REQUEST = 0x0400
     private const val STATUS_FORBIDDEN = 0x0401
     private const val STATUS_NOT_AUTHENTICATED = 0x0402
@@ -254,6 +268,7 @@ object IppPrintClient {
 
     private val resolvedEndpoints = ConcurrentHashMap<String, PrinterConfig>()
 
+    /** Query printer capabilities including formats, color, resolutions and media. */
     fun queryPrinterCaps(
         config: PrinterConfig,
         callback: (PrinterCaps?, String?) -> Unit,
@@ -273,12 +288,14 @@ object IppPrintClient {
     fun queryPrinterCapsBlocking(config: PrinterConfig): PrinterCaps {
         PluginIdentity.claim()
         val startConfig = resolvedEndpoints[config.key]?.let { cached ->
+            // Honor an explicitly requested path or TLS setting first.
             if (config.path != "/ipp/print" || config.tls) config else cached
         } ?: config
 
         val (workingEndpoint, parsed) = probeAndRequestAttributes(startConfig)
         resolvedEndpoints[config.key] = workingEndpoint
 
+        // Some older firmware omits document formats when requested-attributes is present.
         val finalParsed = if (parsed.attributes["document-format-supported"].isNullOrEmpty()) {
             runCatching {
                 val fullBody = sendSmallIppRequest(
@@ -286,6 +303,7 @@ object IppPrintClient {
                     buildPrinterAttributesRequest(workingEndpoint, includeRequestedList = false),
                 )
                 val fullParsed = parseIppMessage(fullBody)
+                // A formats-only reply must not erase readiness, reasons or paper from the first query.
                 if (fullParsed.statusCode <= 0x00FF && fullParsed.attributes.isNotEmpty())
                     fullParsed.copy(attributes = parsed.attributes + fullParsed.attributes)
                 else parsed
@@ -319,6 +337,7 @@ object IppPrintClient {
         return caps
     }
 
+    /** Run Validate-Job before rendering a potentially large raster or PDF. */
     fun negotiateJobPlan(
         config: PrinterConfig,
         caps: PrinterCaps?,
@@ -337,6 +356,7 @@ object IppPrintClient {
             ?: listOf(PrintDocFormat.PWG_RASTER, PrintDocFormat.APPLE_URF, PrintDocFormat.PDF)
         var ippVersion = caps?.preferredIppVersion ?: VERSION_2_0
 
+        // A printer may not implement validation. A malformed reply is a different failure.
         fun validate(request: ByteArray): ParsedIppMessage? = try {
             parseIppMessage(sendSmallIppRequest(endpoint, request))
         } catch (invalid: IllegalArgumentException) {
@@ -346,6 +366,7 @@ object IppPrintClient {
             null
         }
 
+        // Skip Validate-Job (0x0004) when the printer explicitly reports it as unsupported.
         if (caps != null && caps.operationsSupported.isNotEmpty() && OP_VALIDATE_JOB !in caps.operationsSupported) {
             return ValidatedJobPlan(
                 endpoint = endpoint,
@@ -375,6 +396,7 @@ object IppPrintClient {
                 val reply = validate(req)
                     ?: return ValidatedJobPlan(endpoint, format, remaining, minimal, ippVersion)
 
+                // Retry the same combination with IPP 1.1 if older firmware rejects IPP 2.0.
                 if (reply.statusCode == STATUS_VERSION_NOT_SUPPORTED && ippVersion != VERSION_1_1) {
                     ippVersion = VERSION_1_1
                     val fallbackReq = buildJobRequest(
@@ -417,7 +439,7 @@ object IppPrintClient {
                     reply.statusCode == STATUS_FORMAT_NOT_SUPPORTED -> {
                         sawFormatRejection = true
                         AppLog.w(TAG, "Validate-Job: ${format.mimeType} rejected with 0x40A, trying next candidate")
-                        break
+                        break // Move to the next format without retrying minimal attributes.
                     }
                     reply.statusCode == STATUS_ATTRS_NOT_SUPPORTED ||
                         reply.statusCode == STATUS_CONFLICTING_ATTRS ||
@@ -427,6 +449,7 @@ object IppPrintClient {
                             "Validate-Job ($format, minimal=$minimal) status=0x${reply.statusCode.toString(16).uppercase()} " +
                                 "unsupported=${reply.unsupportedAttributes.keys}",
                         )
+                        // Retry once with minimal attributes before moving on.
                     }
                     reply.statusCode == STATUS_NOT_ACCEPTING_JOBS ||
                         reply.statusCode == STATUS_FORBIDDEN ||
@@ -459,6 +482,7 @@ object IppPrintClient {
         )
     }
 
+    /** Stream the encoded print document from disk. */
     fun printDocumentFile(
         config: PrinterConfig,
         docFile: File,
@@ -498,12 +522,15 @@ object IppPrintClient {
         }
     }
 
+    /** A busy printer or temporary error allows a later retry of the whole job. */
     internal class PrinterBusyException(status: Int) :
         RuntimeException("IPP 0x${status.toString(16).uppercase()}")
 
+    /** Retry with fewer options if the printer rejects optional attributes or the IPP version. */
     internal class RetryableIppSpecException(val status: Int, message: String) :
         RuntimeException(message)
 
+    /** A disconnect or stall before the first page finishes leaves the printer without a complete page. */
     private class FirstPageDropped(message: String, val sent: Long, cause: Throwable?) :
         RuntimeException(message, cause)
 
@@ -579,6 +606,7 @@ object IppPrintClient {
                     AppLog.w(TAG, "Print-Job rejected IPP 2.0 (0x503), falling back to IPP 1.1")
                     currentVersion = VERSION_1_1
                 } else if (e.status == STATUS_URI_SCHEME_NOT_SUPPORTED && currentConfig.tls) {
+                    // Some IPPS printers require an ipp:// printer-uri even over TLS.
                     AppLog.w(TAG, "Print-Job rejected ipps:// URI scheme (0x40C), retrying with ipp://")
                     currentMinimal = true
                 } else if (!currentMinimal) {
@@ -791,6 +819,7 @@ object IppPrintClient {
                 }
             }
 
+            // A transport-level 2xx alone does not confirm a Print-Job.
             requireReplyId(ippAttrs,ippBody)
             val parsed = parseIppMessage(ippBody)
             val ippStatus = parsed.statusCode
@@ -865,6 +894,8 @@ object IppPrintClient {
         if (!current.tls) return current.copy(tls = true)
         return null
     }
+
+    // ── Error formatting & early write-failure recovery ────
 
     private fun stoppedReason(caps: PrinterCaps?): String? {
         val reasons = caps?.stateReasons.orEmpty().map { it.lowercase() }

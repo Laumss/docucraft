@@ -9,6 +9,7 @@ import android.widget.ScrollView
 import me.laumss.docucraft.host.HcScale
 import me.laumss.docucraft.ui.widgets.HcWidgets
 
+/** Shared dialog frame matching InkColorDialog. Only the body scrolls when height is limited. */
 internal fun conversionOptionCard(
     ctx: Context,
     title: String,

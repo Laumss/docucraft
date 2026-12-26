@@ -35,6 +35,10 @@ void horizontalAndVerticalTextRenderNonEmpty() {
     assert(plain != text(R"({"drawRuling":false})"));
     Pixels withFooter = text(R"({"footerProgress":true})");
     assert(plain != withFooter);
+    // Footer draws a single-row inline progress bar + soft gray labels anchored
+    // near the bottom edge (~1.2% inset), staying soft gray under high contrast
+    // / stroke expansion. With a large font the sample spans multiple pages so
+    // both the filled progress segment (108) and track (216) appear.
     Pixels enFooter = text(
         R"({"footerProgress":true,"fontSize":84,"contrastBoost":1.0,"strokeExpand":0.1})",
         "en");
@@ -146,7 +150,7 @@ void invalidBuffersAndOptions() {
     assert(p == Pixels(W * H, 99));
     static_assert(INK_ERR_DRM_PROTECTED == 9);
 }
-}
+}  // namespace
 
 int main() {
     horizontalAndVerticalTextRenderNonEmpty();

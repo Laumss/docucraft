@@ -13,6 +13,8 @@
 namespace docucraft {
 
 #if DOCUCRAFT_HAS_EPUB && DOCUCRAFT_HAS_TEXT_MODE
+// Resolve anchors with exactly the same block mapping as the full translation.
+// A preview covers the chapter's own text, stopping before its first child.
 static bool selectEpubChapter(const std::filesystem::path& input, Document& doc,
                               const EpubPreview& preview) {
     const auto sections = buildSourceSections(doc, 0);
@@ -29,11 +31,14 @@ static bool selectEpubChapter(const std::filesystem::path& input, Document& doc,
         }
     }
     if (first < 0 || currentJobCancelled()) return false;
+    // The spine boundary may add a page break to the previous section. A standalone
+    // chapter must not start or end with a blank page.
     while (end > first && doc.blocks[end - 1].kind == BlockKind::PageBreak) --end;
     while (first < end && doc.blocks[first].kind == BlockKind::PageBreak) ++first;
     doc.blocks.resize(end);
     doc.blocks.erase(doc.blocks.begin(), doc.blocks.begin() + first);
     doc.epubToc.clear();
+    // Resolve only images in the retained range, even for chapters sharing one XHTML.
     ZipReader zip;
     bool opened = false;
     for (const auto& block : doc.blocks) {
@@ -78,6 +83,7 @@ ink_status_t extractSource(const std::filesystem::path& input,
         log->log(LogLevel::Error, "extract", "unsupported input extension");
         return INK_ERR_INVALID_OPTIONS;
     }
+    // The translation keeps the source script; zh conversion is for display.
     Options eo = opts;
     eo.zhConvert = ZhConvert::None;
     eo.pdfMode = PdfMode::Reflow;
@@ -92,6 +98,8 @@ ink_status_t extractSource(const std::filesystem::path& input,
         return INK_ERR_CANCELLED;
     emit(progressCb, progressUserdata, jobId, INK_STAGE_PARSE, 0);
     if (format == "epub") {
+        // Keep the original equations, hyperlinks and chapter anchors.
+        // Page extraction is a fallback for books without usable XHTML.
 #if DOCUCRAFT_HAS_EPUB
         if (eo.epubIndexOnly || !eo.epubPreviewChapter.empty()) {
             EpubPreview preview;
@@ -141,4 +149,4 @@ ink_status_t extractSource(const std::filesystem::path& input,
 #endif
 }
 
-}
+}  // namespace docucraft

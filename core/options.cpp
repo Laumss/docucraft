@@ -17,11 +17,13 @@ void readIfPresent(const nlohmann::json& obj, const char* key, T& out) {
     }
 }
 
-}
+}  // namespace
 
 bool parseOptions(const std::string& jsonStr, Options* out, std::string* errMsg) {
     if (!out) return false;
     if (jsonStr.empty()) {
+        // The caller may have set a preset directly on the struct. With no
+        // preset this is provably a no-op, so plain defaults stay untouched.
         return resolvePresetOverrides(OptionOverrides{}, out, errMsg);
     }
 
@@ -46,6 +48,10 @@ bool parseOptions(const std::string& jsonStr, Options* out, std::string* errMsg)
     readIfPresent(j, "fontPathFallback", out->fontPathFallback);
     readIfPresent(j, "pageWidth",      out->pageWidth);
     readIfPresent(j, "pageHeight",     out->pageHeight);
+    // Preset-owned typography/margins go through OptionOverrides so the
+    // resolver can tell "caller specified" from "left to the preset".
+    // Sentinels never touch *out. Margins use u on the current wire; the
+    // legacy pixel keys remain accepted for existing clients.
     OptionOverrides ov;
     readIfPresent(j, "marginTopU",      ov.marginTopU);
     readIfPresent(j, "marginRightU",    ov.marginRightU);
@@ -61,6 +67,7 @@ bool parseOptions(const std::string& jsonStr, Options* out, std::string* errMsg)
     readIfPresent(j, "firstLineIndentChars", ov.firstLineIndentChars);
     readIfPresent(j, "jpegQuality",    out->jpegQuality);
     readIfPresent(j, "threadCount",    out->threadCount);
+    // The searchable/invisible PDF text layer is a fixed output feature.
     out->embedTextLayer = true;
     readIfPresent(j, "embedBookmarks", out->embedBookmarks);
     readIfPresent(j, "splitLandscape", out->splitLandscape);
@@ -111,6 +118,8 @@ bool parseOptions(const std::string& jsonStr, Options* out, std::string* errMsg)
     out->pdfScanClarity = std::clamp(out->pdfScanClarity, 0, 10);
     out->pdfScanClean = std::clamp(out->pdfScanClean, 0, 10);
     readIfPresent(j, "pdfColumns", out->pdfColumns);
+    // Page-image mode takes only the preset's line and paragraph spacing; its
+    // margins stay with the PDF margin setting. Explicit keys override.
     std::string pdfPreset;
     readIfPresent(j, "pdfPreset", pdfPreset);
     if (const ReadingPreset* p = findReadingPreset(pdfPreset.c_str())) {
@@ -193,7 +202,9 @@ bool parseOptions(const std::string& jsonStr, Options* out, std::string* errMsg)
         }
     }
 
+    // All keys read; expand the reading preset last (fontSize/page size are
+    // final by now, so em->px and margin scaling see concrete values).
     return resolvePresetOverrides(ov, out, errMsg);
 }
 
-}
+}  // namespace docucraft

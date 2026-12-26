@@ -40,7 +40,7 @@ const char* imageExtension(std::string_view b) {
     if (b.size() >= 12 && b.substr(0,4) == "RIFF" && b.substr(8,4) == "WEBP") return ".webp";
     return nullptr;
 }
-}
+}  // namespace palm
 
 using palm::be16;
 using palm::be32;
@@ -102,6 +102,7 @@ ink_status_t readHeader(PalmDb& db, uint32_t base, MobiHeader& h, uint32_t& boun
     if (base + h.textRecords >= db.count()) return INK_ERR_PARSE;
     h.firstImage = base + h.textRecords + 1;
     if (data.compare(16, 4, "MOBI") != 0) {
+        // Legacy PalmDOC PRC has only the 16-byte text header.
         return data.size() == 16 ? INK_OK : INK_ERR_PARSE;
     }
     auto size = be32(data, 20);
@@ -152,6 +153,8 @@ ink_status_t readHeader(PalmDb& db, uint32_t base, MobiHeader& h, uint32_t& boun
 bool stripTrailer(View& data, uint16_t flags) {
     for (unsigned more = flags >> 1; more; more >>= 1) {
         if (!(more & 1)) continue;
+        // Each entry ends with its own length, a reverse variable-width
+        // integer. The high bit marks the last byte read (towards the front).
         uint32_t length = 0;
         for (unsigned n = 0; ; ++n) {
             if (n >= 4 || n >= data.size()) return false;
@@ -198,6 +201,9 @@ bool palmDoc(View bytes, std::string& out, size_t limit) {
     return out.size() <= limit;
 }
 
+// HUFF maps codes to reverse-numbered dictionary slots. Each CDIC phrase
+// is either literal or another stream of codes. Memoize expansions and
+// reject cycles before recursing into a phrase.
 class HuffDic {
     struct Phrase { std::string data; bool literal; bool busy = false; };
     std::vector<Phrase> dict;
@@ -263,7 +269,7 @@ public:
                 if (n > 32) return false;
                 maxCode = high[n];
             }
-            if (n > bits) break;
+            if (n > bits) break; // zero-padding at the end of this record
             uint32_t index = maxCode - (top >> (32-n));
             if (index >= dict.size()) return false;
             auto& phrase = dict[index];
@@ -283,7 +289,7 @@ public:
         return true;
     }
 };
-}
+}  // namespace
 
 ink_status_t parseMobiHeader(PalmDb& db, MobiHeader* header) {
     if (!header) return INK_ERR_INVALID_OPTIONS;
@@ -292,6 +298,8 @@ ink_status_t parseMobiHeader(PalmDb& db, MobiHeader* header) {
     auto status = readHeader(db, 0, *header, boundary);
     if (status != INK_OK) return status;
     if (header->version < 8 && boundary && boundary != UINT32_MAX) {
+        // EXTH 121 usually points immediately past BOUNDARY. Some producers
+        // point to the BOUNDARY record itself.
         if (boundary >= db.count()) return INK_ERR_PARSE;
         if (db.read(boundary,8) == "BOUNDARY") ++boundary;
         MobiHeader kf8;
@@ -311,6 +319,7 @@ ink_status_t parseMobiHeader(PalmDb& db, MobiHeader* header) {
     return currentJobCancelled() ? INK_ERR_CANCELLED : INK_OK;
 }
 
+// The picker only needs a single image. Never decompress text or scan the book's pages.
 std::string readMobiCover(const std::filesystem::path& path) {
     PalmDb db;
     MobiHeader header;
@@ -338,7 +347,7 @@ ink_status_t decompressMobiText(PalmDb& db, const MobiHeader& h, std::string* te
     HuffDic huff;
     if (h.compression == 17480 && !huff.load(db,h))
         return currentJobCancelled() ? INK_ERR_CANCELLED : INK_ERR_PARSE;
-    const size_t limit = h.textLength + 4096;
+    const size_t limit = h.textLength + 4096; // allow padding in the final text record
     for (unsigned i = 1; i <= h.textRecords; ++i) {
         auto record = db.read(h.base + i);
         if (currentJobCancelled()) return INK_ERR_CANCELLED;
@@ -357,4 +366,4 @@ ink_status_t decompressMobiText(PalmDb& db, const MobiHeader& h, std::string* te
     text->resize(h.textLength);
     return INK_OK;
 }
-}
+}  // namespace docucraft

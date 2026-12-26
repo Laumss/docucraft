@@ -50,6 +50,7 @@ bool isBoldFont(fz_context* ctx, fz_font* font) {
     if (fz_font_is_bold(ctx, font)) return true;
     const char* name = fz_font_name(ctx, font);
     if (!name) return false;
+    // Check common bold naming conventions.
     const char* boldPatterns[] = {
         "Bold", "BOLD", "bold", "Heavy", "HEAVY", "heavy",
         "Black", "BLACK", "black", "Demi", "DEMI", "demi",
@@ -61,6 +62,7 @@ bool isBoldFont(fz_context* ctx, fz_font* font) {
     return false;
 }
 
+// Round font size to nearest 0.5 for bucketing.
 float roundSize(float sz) { return std::round(sz * 2.0f) / 2.0f; }
 
 bool isCjk(int c) {
@@ -68,6 +70,7 @@ bool isCjk(int c) {
            (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x3000 && c <= 0x303F);
 }
 
+// Character center used to place a glyph into a table cell.
 fz_point charCenter(const fz_stext_char* ch) {
     const float x0 = std::min(ch->quad.ll.x, ch->quad.ul.x);
     const float x1 = std::max(ch->quad.lr.x, ch->quad.ur.x);
@@ -76,6 +79,8 @@ fz_point charCenter(const fz_stext_char* ch) {
 
 struct CellChar { const fz_stext_line* line; const fz_stext_char* ch; };
 
+// Text of one cell in stext order. Wrapped lines join with a space unless a
+// CJK character meets the break; bold stretches become Strong runs.
 std::vector<InlineRun> cellRuns(fz_context* ctx, const std::vector<CellChar>& chars,
                                 int* boldChars, int* inkChars, float* sizeSum) {
     std::vector<InlineRun> runs;
@@ -116,6 +121,7 @@ std::vector<InlineRun> cellRuns(fz_context* ctx, const std::vector<CellChar>& ch
     return runs;
 }
 
+// Walk fz_outline → HeadingAnchor (same logic as epub_mupdf.cpp).
 void walkOutline(fz_context* ctx, fz_document* doc, fz_outline* ol, int depth,
                  std::vector<HeadingAnchor>* out) {
     for (; ol; ol = ol->next) {
@@ -154,6 +160,10 @@ void readMetadata(fz_context* ctx, fz_document* doc, Document* out) {
     if (n > 0 && out->author.empty()) out->author.assign(buf, std::min(sizeof(buf) - 1, (size_t)(n - 1)));
 }
 
+// Preserve an image occurrence from MuPDF's structured-text stream as a
+// normal DocuCraft image block. JPEG/PNG streams stay compressed for the fast
+// path; PDF-specific encodings are decoded by MuPDF and stored as PNG so the
+// shared page renderer can consume them without PDF knowledge.
 bool appendImageBlock(fz_context* ctx, fz_stext_block* source,
                       Document* out, Logger* log) {
     if (!source || source->type != FZ_STEXT_BLOCK_IMAGE
@@ -171,11 +181,15 @@ bool appendImageBlock(fz_context* ctx, fz_stext_block* source,
         fz_compressed_buffer* compressed =
             fz_compressed_image_buffer(ctx, image);
         if (image->mask) {
+            // Soft-masked image (logos, cut-out product shots): the color
+            // data alone has black where the mask is transparent. Draw it
+            // over white so the mask applies.
             pixmap = fz_new_pixmap(ctx, fz_device_rgb(ctx), image->w, image->h,
                                    nullptr, 0);
             fz_clear_pixmap_with_value(ctx, pixmap, 255);
             fz_device* draw = fz_new_draw_device(ctx, fz_identity, pixmap);
             fz_try(ctx) {
+                // Same sequence as the PDF interpreter (pdf-op-run.c).
                 const fz_matrix m = fz_scale((float)image->w, (float)image->h);
                 const fz_rect area = fz_transform_rect(fz_unit_rect, m);
                 fz_clip_image_mask(ctx, draw, image->mask, m, area);
@@ -187,6 +201,8 @@ bool appendImageBlock(fz_context* ctx, fz_stext_block* source,
             } fz_catch(ctx) {
                 fz_rethrow(ctx);
             }
+            // Fully transparent placeholder (Word leaves these in footers):
+            // nothing to show, so it takes no space in the reflow.
             const unsigned char* px = fz_pixmap_samples(ctx, pixmap);
             const size_t count = (size_t)fz_pixmap_stride(ctx, pixmap) * image->h;
             bool blank = true;
@@ -236,11 +252,17 @@ bool appendImageBlock(fz_context* ctx, fz_stext_block* source,
 
 using CellGrid = std::vector<std::vector<std::vector<CellChar>>>;
 
+// Ruled tables often draw no rule between data rows (papers, booktabs-like
+// grids), so one grid row holds several text lines per cell. When two cells
+// carry text on every baseline of the row, one of them in short entries
+// (values, labels, not wrapped prose), each baseline becomes its own row.
+// meta[r][c] (header flag, spans) follows the rows it came from. Rows a
+// row span starts in or passes through stay whole.
 void splitStackedRows(CellGrid* grid, std::vector<std::vector<PdfTableCell>>* meta) {
     CellGrid outGrid;
     std::vector<std::vector<PdfTableCell>> outMeta;
     const size_t cols = meta->empty() ? 0 : (*meta)[0].size();
-    std::vector<int> down(cols, 0);
+    std::vector<int> down(cols, 0);   // rows still covered by a span from above
     for (size_t r = 0; r < grid->size(); ++r) {
         const auto& row = (*grid)[r];
         const auto& m = (*meta)[r];
@@ -314,27 +336,35 @@ void splitStackedRows(CellGrid* grid, std::vector<std::vector<PdfTableCell>>* me
     *meta = std::move(outMeta);
 }
 
+// ── Tagged pages ────────────────────────────────────────────────────────
+
 struct PageChar {
     const fz_stext_line* line;
     const fz_stext_char* ch;
-    int element;
-    bool label;
+    int element;    // index into PdfTableEvidence::elements; -1 artifact
+    bool label;     // list item label (Lbl)
 };
 
+// Letters, digits and ideographs: what decides whether a page is tagged.
+// Dot leaders, rules drawn with characters and bullets are often artifacts.
 bool isWordChar(int c) {
     if (c < 0x80) return std::isalnum(c) != 0;
     if (c < 0xC0) return false;
-    if (c >= 0x2000 && c <= 0x2BFF) return false;
-    if (c >= 0x3000 && c <= 0x303F) return false;
-    if (c >= 0xE000 && c <= 0xF8FF) return false;
+    if (c >= 0x2000 && c <= 0x2BFF) return false;   // punctuation, arrows, shapes
+    if (c >= 0x3000 && c <= 0x303F) return false;   // CJK punctuation
+    if (c >= 0xE000 && c <= 0xF8FF) return false;   // private use (symbol fonts)
     if (c >= 0xFE30 && c <= 0xFE4F) return false;
-    if (c >= 0xFF00 && c <= 0xFF0F) return false;
+    if (c >= 0xFF00 && c <= 0xFF0F) return false;   // fullwidth punctuation
     if (c >= 0xFF1A && c <= 0xFF20) return false;
     if (c >= 0xFF3B && c <= 0xFF40) return false;
     if (c >= 0xFF5B && c <= 0xFF65) return false;
     return true;
 }
 
+// Structure element of every character outside tables, in stext order;
+// visible/tagged count the word characters of the page, table text included.
+// Characters without a recorded glyph (ligature parts, synthetic spaces,
+// ActualText) take the element of their neighbours.
 std::vector<PageChar> tagPageChars(fz_stext_page* stext, const PdfTableEvidence& ev,
                                    const std::unordered_set<const fz_stext_char*>& skip,
                                    int* visible, int* tagged) {
@@ -349,6 +379,7 @@ std::vector<PageChar> tagPageChars(fz_stext_page* stext, const PdfTableEvidence&
                 if (ch->c <= 0 || ch->c == 0xFFFD) continue;
                 const int g = lookup.find(ch->origin, ch->c);
                 if (skip.count(ch)) {
+                    // Table text: counts for the tagged share, emitted with its table.
                     if (isWordChar(ch->c)) {
                         ++*visible;
                         *tagged += g >= 0 && ev.textGlyphs[g].element >= 0;
@@ -369,7 +400,7 @@ std::vector<PageChar> tagPageChars(fz_stext_page* stext, const PdfTableEvidence&
                 PageChar& pc = out[first + k];
                 if (k > 0 && std::fabs(pc.ch->origin.x - out[first + k - 1].ch->origin.x) < 0.01f &&
                     std::fabs(pc.ch->origin.y - out[first + k - 1].ch->origin.y) < 0.01f) {
-                    pc.element = out[first + k - 1].element;
+                    pc.element = out[first + k - 1].element;   // ligature part
                     pc.label = out[first + k - 1].label;
                     continue;
                 }
@@ -398,15 +429,18 @@ bool isBulletChar(uint32_t c) {
     case 0x2219: case 0x27A2: case 0x2713: case 0x2714: case 0x2756: case '*': case '-':
         return true;
     default:
+        // Symbol / Wingdings bullets mapped to the private use area.
         return c >= 0xF000 && c <= 0xF0FF;
     }
 }
 
+// Ordered list label at the start of s: "1." "2)" "(3)" "a." "iv)" "一、"
+// "（1）". Returns the byte length of the label (0 if none) and its number.
 size_t orderedLabel(const std::string& s, int* number) {
     *number = 0;
     size_t i = 0;
     const bool paren = !s.empty() && s[0] == '(';
-    const bool wideParen = s.compare(0, 3, "\xEF\xBC\x88") == 0;
+    const bool wideParen = s.compare(0, 3, "\xEF\xBC\x88") == 0;   // （
     if (paren) i = 1;
     else if (wideParen) i = 3;
     size_t start = i;
@@ -420,6 +454,7 @@ size_t orderedLabel(const std::string& s, int* number) {
                            word.find_first_not_of("IVXLCDM") == std::string::npos;
         if (word.size() > 1 && !roman) return 0;
     } else {
+        // 一、 二、 … 十、
         static const char* kNums[] = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十"};
         size_t j = start;
         for (int guard = 0; guard < 3; ++guard) {
@@ -430,23 +465,29 @@ size_t orderedLabel(const std::string& s, int* number) {
             }
             if (!hit) break;
         }
-        if (j == start || s.compare(j, 3, "\xE3\x80\x81") != 0) return 0;
+        if (j == start || s.compare(j, 3, "\xE3\x80\x81") != 0) return 0;   // 、
         return j + 3;
     }
     if (i == start) return 0;
     if (paren) return i < s.size() && s[i] == ')' ? i + 1 : 0;
-    if (wideParen) return s.compare(i, 3, "\xEF\xBC\x89") == 0 ? i + 3 : 0;
+    if (wideParen) return s.compare(i, 3, "\xEF\xBC\x89") == 0 ? i + 3 : 0;   // ）
     if (i < s.size() && (s[i] == '.' || s[i] == ')')) return i + 1;
-    if (s.compare(i, 3, "\xE3\x80\x81") == 0) return i + 3;
+    if (s.compare(i, 3, "\xE3\x80\x81") == 0) return i + 3;   // 、
     return 0;
 }
 
+// Line-end hyphenation: "Sen-" + "ate" -> "Senate". Only between lowercase
+// letters, so "Wi-" + "Fi" and "2016-" + "17" keep their hyphen. A compound
+// that breaks at its own hyphen keeps it when the document writes the same
+// compound within a line elsewhere (keep: lowercase "high-level" forms);
+// otherwise it loses it, which typeset text makes rare next to hyphenation
+// proper. Returns true when t was changed or the seam needs no space.
 bool dropLineEndHyphen(std::string& t, const std::string& next,
                        const std::set<std::string>* keep = nullptr) {
     const uint32_t first = textjoin::firstCodepoint(next);
     if (!(first >= 'a' && first <= 'z')) return false;
     if (t.size() >= 2 && (unsigned char)t[t.size() - 2] == 0xC2 && (unsigned char)t.back() == 0xAD) {
-        t.resize(t.size() - 2);
+        t.resize(t.size() - 2);   // soft hyphen
         return true;
     }
     if (t.size() < 3 || t.back() != '-') return false;
@@ -459,12 +500,14 @@ bool dropLineEndHyphen(std::string& t, const std::string& next,
         while (b < next.size() && std::isalpha((unsigned char)next[b])) ++b;
         std::string word = t.substr(a) + next.substr(0, b);
         for (char& c : word) c = (char)std::tolower((unsigned char)c);
-        if (keep->count(word)) return true;
+        if (keep->count(word)) return true;   // "high-" + "level": no space, hyphen stays
     }
     t.pop_back();
     return true;
 }
 
+// Lowercased "word-word" compounds written within a line, for
+// dropLineEndHyphen.
 void collectCompounds(const std::vector<InlineRun>& runs, std::set<std::string>* out) {
     std::string text;
     for (const auto& r : runs) text += r.text;
@@ -482,6 +525,9 @@ void collectCompounds(const std::vector<InlineRun>& runs, std::set<std::string>*
     }
 }
 
+// Text of one element: lines joined as soft wraps (a space between Latin
+// words, none at CJK seams, line-end hyphenation removed), bold stretches as
+// Strong runs.
 struct RunBuilder {
     std::vector<InlineRun> runs;
     std::string buf;
@@ -506,13 +552,14 @@ struct RunBuilder {
     void add(uint32_t c, bool b) {
         if (c == ' ' || c == '\t') {
             if (empty() || (!tail().empty() && tail().back() == ' ')) return;
-            buf.push_back(' ');
+            buf.push_back(' ');   // spaces keep the current style
             return;
         }
         if (b != bold && !buf.empty()) flush();
         bold = b;
         appendUtf8(buf, c);
     }
+    // Called before the first character of a new source line.
     void wrap(uint32_t next) {
         if (empty()) return;
         trimTrailingSpace();
@@ -529,6 +576,9 @@ struct RunBuilder {
     }
 };
 
+// Grouping elements. Text directly inside one is laid out line by line;
+// Div, NonStruct and Private holding text act as paragraphs (Typst, HTML
+// converters).
 bool isContainerStructure(int t) {
     switch (t) {
     case FZ_STRUCTURE_DOCUMENT: case FZ_STRUCTURE_PART: case FZ_STRUCTURE_ART:
@@ -552,7 +602,7 @@ int headingLevelForSize(float size, float bodySize) {
 }
 
 std::string listBullet(int depth) {
-    static const char* kBullets[] = {"\xE2\x80\xA2 ", "\xE2\x97\xA6 ", "\xE2\x96\xAA "};
+    static const char* kBullets[] = {"\xE2\x80\xA2 ", "\xE2\x97\xA6 ", "\xE2\x96\xAA "};   // • ◦ ▪
     return kBullets[std::min(std::max(depth, 0), 2)];
 }
 
@@ -564,6 +614,11 @@ bool isDashBullet(uint32_t c) {
     return c == '-' || c == 0x2013 || c == 0x2014 || c == 0x00B7 || c == 0x30FB;
 }
 
+// Leading label of a list item without a tagged Lbl: a bullet glyph, a
+// single character followed by a gap, or an ordered label ("1." "(a)").
+// Returns how many of chars it covers (following spaces included). strict
+// (untagged text, where any line may start with these): dashes count only
+// before a gap, and single-letter labels only lowercase or roman.
 size_t splitListLabel(const std::vector<const PageChar*>& chars, std::string* label, bool* ordered,
                       int* number, bool strict = false) {
     size_t k = 0;
@@ -584,7 +639,7 @@ size_t splitListLabel(const std::vector<const PageChar*>& chars, std::string* la
         return next;
     }
     std::string head;
-    std::vector<size_t> ends;
+    std::vector<size_t> ends;   // byte length after each char
     for (size_t j = k; j < chars.size() && j < k + 10; ++j) {
         appendUtf8(head, (uint32_t)chars[j]->ch->c);
         ends.push_back(head.size());
@@ -603,7 +658,9 @@ size_t splitListLabel(const std::vector<const PageChar*>& chars, std::string* la
     while (j < ends.size() && ends[j] < len) ++j;
     if (j >= ends.size() || ends[j] != len) return 0;
     const size_t after = k + j + 1;
+    // "1.5 m", "80.5%" are not labels: the label must end the word.
     if (after < chars.size() && chars[after]->ch->c > 32) return 0;
+    // "A. Smith" in a reference list is an initial.
     const char c0 = head[0] == '(' ? head[1] : head[0];
     if (strict && len <= 3 && c0 >= 'A' && c0 <= 'Z' && !std::strchr("IVX", c0)) return 0;
     *ordered = true;
@@ -633,14 +690,15 @@ void appendContinuation(Block* b, std::vector<InlineRun> more,
 }
 
 struct TaggedFlow {
-    PdfStructPath lastPath;
-    int lastBlock = -1;
+    PdfStructPath lastPath;   // element of the last text block emitted
+    int lastBlock = -1;       // its index in Document::blocks; -1 none
 };
 
 struct TaggedPageStats {
     int elements = 0, images = 0, droppedImages = 0, icons = 0, merged = 0;
 };
 
+// Text of an element that is only a list label: "•", "1.", "(a)", "一、".
 bool isLabelText(const std::string& s, bool* ordered, int* number) {
     if (s.empty() || s.size() > 12) return false;
     const uint32_t c0 = textjoin::firstCodepoint(s);
@@ -659,6 +717,11 @@ PdfStructPath parentPath(const PdfStructPath& p) {
     return p.empty() ? p : PdfStructPath(p.begin(), p.end() - 1);
 }
 
+// Emits a tagged page in structure-tree order: one block per element (P,
+// H1..H6, LI, Caption, ...), tables at their Table element, figures at their
+// Figure element. Text and images outside the tagged content (headers,
+// footers, page numbers, decorations) are dropped. Ruled tables without tags
+// are placed before the first element below them.
 void emitTaggedPage(fz_context* ctx, fz_stext_page* stext, const PdfTableEvidence& ev,
                     const std::vector<PageChar>& chars, std::vector<Block>& regionBlocks,
                     const std::vector<fz_rect>& regionBoxes,
@@ -668,18 +731,18 @@ void emitTaggedPage(fz_context* ctx, fz_stext_page* stext, const PdfTableEvidenc
                     int* coveredPageImageCount) {
     struct Item {
         PdfStructPath key;
-        int sub = 0;
-        int kind = 0;
-        int index = -1;
+        int sub = 0;          // 1: image placed after its element's text
+        int kind = 0;         // 0 element, 1 table or display, 2 image
+        int index = -1;       // element id / table block / image block
         fz_rect box = fz_empty_rect;
         bool formula = false;
         bool inlineBefore = false, inlineAfter = false;
-        std::vector<const PageChar*> fragment;
+        std::vector<const PageChar*> fragment;  // text split at an inline image
     };
     const size_t ne = ev.elements.size();
     std::vector<std::vector<const PageChar*>> byElem(ne);
     std::vector<fz_rect> elemBox(ne, fz_empty_rect);
-    std::vector<std::string> shortText(ne);
+    std::vector<std::string> shortText(ne);   // visible text, cut after 13 bytes
     for (const auto& pc : chars) {
         if (pc.element < 0) continue;
         byElem[pc.element].push_back(&pc);
@@ -728,6 +791,9 @@ void emitTaggedPage(fz_context* ctx, fz_stext_page* stext, const PdfTableEvidenc
             if (d < best) { best = d; element = mark.element; found = &mark; }
         }
         if (element < 0) {
+            // Outside the tagged content: decoration, or a picture the
+            // producer left untagged (Acrobat edits do). Large ones stay,
+            // placed by position.
             if (area < 0.02f * std::max(1.0f, pageW * pageH)) {
                 ++stats->droppedImages;
                 continue;
@@ -748,6 +814,9 @@ void emitTaggedPage(fz_context* ctx, fz_stext_page* stext, const PdfTableEvidenc
         it.box = b;
         imageBlocks.push_back(tb);
         for (const auto& step : found->order) it.formula |= step.first == FZ_STRUCTURE_FORMULA;
+        // An icon may be drawn directly in the paragraph or inside a
+        // nested Figure. Locate the nearest character of its own text
+        // ancestor. The producer can draw the image after all the text.
         if (std::max(b.x1 - b.x0, b.y1 - b.y0) <= 2.5f * bodySize) {
             PdfStructPath path = found->order;
             bool placed = false;
@@ -788,6 +857,8 @@ void emitTaggedPage(fz_context* ctx, fz_stext_page* stext, const PdfTableEvidenc
         if (a.key != b.key) return pdfStructPathLess(a.key, b.key);
         return a.sub < b.sub;
     });
+    // Untagged tables and pictures go before the first element below them,
+    // preferring one in the same column.
     for (auto& it : loose) {
         size_t at = items.size();
         for (int pass = 0; pass < 2 && at == items.size(); ++pass) {
@@ -830,6 +901,8 @@ void emitTaggedPage(fz_context* ctx, fz_stext_page* stext, const PdfTableEvidenc
         items = std::move(split);
     }
 
+    // Lists tagged without L/LI (Typst, some HTML converters): an element
+    // holding only "•" or "1." followed by a sibling holding the text.
     struct Label { std::string text; bool ordered = false; int number = 0; };
     std::vector<int> labelFor(items.size(), -1);
     std::vector<Label> labels;
@@ -890,7 +963,7 @@ void emitTaggedPage(fz_context* ctx, fz_stext_page* stext, const PdfTableEvidenc
             first = false;
             continue;
         }
-        if (k + 1 < items.size() && labelFor[k + 1] >= 0) continue;
+        if (k + 1 < items.size() && labelFor[k + 1] >= 0) continue;   // emitted with its item
         const PdfStructElement& el = ev.elements[it.index];
         const auto& ec = it.fragment.empty() ? byElem[it.index] : it.fragment;
         const Label* forced = labelFor[k] >= 0 ? &labels[labelFor[k]] : nullptr;
@@ -898,6 +971,8 @@ void emitTaggedPage(fz_context* ctx, fz_stext_page* stext, const PdfTableEvidenc
         const bool cont = first && !forced && flow->lastBlock >= 0 && flow->lastPath == el.path;
         first = false;
         if (isContainerStructure(el.type) && !cont && !forced) {
+            // Text directly inside a grouping element (or a figure's
+            // labels): one paragraph per source line, as for untagged pages.
             size_t c = 0;
             while (c < ec.size()) {
                 const fz_stext_line* line = ec[c]->line;
@@ -1026,6 +1101,7 @@ void emitTaggedPage(fz_context* ctx, fz_stext_page* stext, const PdfTableEvidenc
                     b.cssTextIndentEm = 1.5f * el.listDepth + 2.0f;
                     break;
                 }
+                // Producers that tag headings as P: large type, short.
                 if (avg >= headingThreshold && lines <= 3 && bytes <= 200) {
                     b.kind = BlockKind::Heading;
                     b.level = headingLevelForSize(avg, bodySize);
@@ -1040,12 +1116,17 @@ void emitTaggedPage(fz_context* ctx, fz_stext_page* stext, const PdfTableEvidenc
     }
 }
 
+// ── Untagged pages ──────────────────────────────────────────────────────
+
 bool isCjkNumeral(int c) {
     return c == 0x4E00 || c == 0x4E8C || c == 0x4E09 || c == 0x56DB || c == 0x4E94 ||
            c == 0x516D || c == 0x4E03 || c == 0x516B || c == 0x4E5D || c == 0x5341 ||
            c == 0x767E || c == 0x96F6;
 }
 
+// Running header/footer signature of a line in the top or bottom 8% of the
+// page: its position and its text with numbers collapsed (page and chapter
+// numbers change from page to page). Empty for other lines.
 std::string edgeKey(const fz_stext_line* line, fz_rect page) {
     const float h = page.y1 - page.y0;
     if (h <= 0) return {};
@@ -1067,10 +1148,11 @@ std::string edgeKey(const fz_stext_line* line, fz_rect page) {
     return key.size() > head ? key : std::string();
 }
 
+// "12", "- 12 -", "xiv", "Page 3 of 40", "3 / 40", "第 3 页".
 bool isPageNumberText(std::string s) {
-    for (const char* prefix : {"Page", "page", "PAGE", "p.", "\xE7\xAC\xAC"})
+    for (const char* prefix : {"Page", "page", "PAGE", "p.", "\xE7\xAC\xAC"})   // 第
         if (s.compare(0, std::strlen(prefix), prefix) == 0) { s.erase(0, std::strlen(prefix)); break; }
-    for (const char* suffix : {"\xE9\xA1\xB5", "\xE9\xA0\x81"}) {
+    for (const char* suffix : {"\xE9\xA1\xB5", "\xE9\xA0\x81"}) {   // 页 頁
         const size_t n = std::strlen(suffix);
         if (s.size() >= n && s.compare(s.size() - n, n, suffix) == 0) { s.resize(s.size() - n); break; }
     }
@@ -1082,7 +1164,7 @@ bool isPageNumberText(std::string s) {
     for (size_t i = 0; i < s.size();) {
         const unsigned char c = (unsigned char)s[i];
         if (c == 0xE2 && i + 2 < s.size() && (unsigned char)s[i + 1] == 0x80 &&
-            ((unsigned char)s[i + 2] == 0x93 || (unsigned char)s[i + 2] == 0x94)) { i += 3; continue; }
+            ((unsigned char)s[i + 2] == 0x93 || (unsigned char)s[i + 2] == 0x94)) { i += 3; continue; }  // – —
         if (std::strchr("-|[]().", c)) { ++i; continue; }
         core.push_back((char)c);
         ++i;
@@ -1093,6 +1175,8 @@ bool isPageNumberText(std::string s) {
            core.find_first_not_of("IVXLCDM") == std::string::npos;
 }
 
+// Last visible character ends a sentence (closing quotes and brackets
+// after the punctuation allowed).
 bool endsSentence(const std::vector<const PageChar*>& chars) {
     int k = (int)chars.size() - 1;
     while (k >= 0 && chars[k]->ch->c <= 32) --k;
@@ -1107,15 +1191,16 @@ bool endsSentence(const std::vector<const PageChar*>& chars) {
            c == 0xFF1F || c == 0xFF1A || c == 0x2026 || c == 0xFF0E;
 }
 
+// A line, image or table of an untagged page, in reading order.
 struct UntaggedAtom {
     bool line = false;
-    Block block;
-    std::vector<InlineRun> runs;
-    std::vector<InlineRun> bodyRuns;
-    std::string label;
+    Block block;                      // image or table
+    std::vector<InlineRun> runs;      // the whole line
+    std::vector<InlineRun> bodyRuns;  // the line after its list label
+    std::string label;                // ordered list label ("2.", "(a)")
     bool ordered = false;
     int number = 0;
-    bool labelOnly = false;
+    bool labelOnly = false;           // the line holds nothing but a label
     float markerX = 0;
     ReadingLine geo;
     fz_rect box = fz_empty_rect;
@@ -1150,10 +1235,13 @@ bool buildLineAtom(fz_context* ctx, fz_stext_line* line,
     a->geo.x1 = a->box.x1;
     a->geo.size = sizes[sizes.size() / 2];
     a->geo.baseline = baselines[baselines.size() / 2];
+    // Vertical extent from the baseline and size: math fonts report glyph
+    // boxes several lines tall, which would scramble the reading order.
     a->box.y0 = a->geo.baseline - 0.8f * a->geo.size;
     a->box.y1 = a->geo.baseline + 0.2f * a->geo.size;
     a->geo.bold = bold;
     a->geo.sentenceEnd = endsSentence(chars);
+    // First word: up to the first space, or the first ideograph.
     float wordEnd = a->box.x0;
     for (const PageChar* pc : chars) {
         if (pc->ch->c <= 32) { if (wordEnd > a->box.x0) break; continue; }
@@ -1182,6 +1270,7 @@ bool buildLineAtom(fz_context* ctx, fz_stext_line* line,
     } else {
         a->label.clear();
         a->ordered = false;
+        // A lone bullet glyph: the item text follows on the same baseline.
         uint32_t only = 0;
         int visible = 0;
         for (const PageChar* pc : chars)
@@ -1194,6 +1283,8 @@ bool buildLineAtom(fz_context* ctx, fz_stext_line* line,
     return true;
 }
 
+// Keep tagged words in structure order. Only move the two halves of a
+// fraction within their common paragraph, next to the word on its baseline.
 void placeTaggedFraction(fz_context* ctx, fz_stext_page* page, std::vector<PageChar>* chars,
                          const fz_stext_line& top, const fz_stext_line& bottom,
                          const ReadingFraction& f) {
@@ -1223,6 +1314,7 @@ void placeTaggedFraction(fz_context* ctx, fz_stext_page* page, std::vector<PageC
         pos = kept - (dx > 0);
     }
     if (!anchor) return;
+    // The separators live as long as the structured text page.
     auto* sep = static_cast<fz_stext_char*>(fz_pool_alloc(ctx, page->pool, 2 * sizeof(fz_stext_char)));
     sep[0] = sep[1] = *top.first_char;
     sep[0].c = ' ';
@@ -1242,6 +1334,9 @@ void placeTaggedFraction(fz_context* ctx, fz_stext_page* page, std::vector<PageC
     chars->insert(chars->begin() + pos, ratio.begin(), ratio.end());
 }
 
+// MuPDF can attach the denominator to the following word. Inspect runs on
+// distinct baselines, consuming only the matched pieces. Unmatched text
+// keeps its original stext line and goes through normal list detection.
 void collectFractions(fz_context* ctx, fz_stext_page* page, const PdfTableEvidence& ev,
                       int pageIndex, float bodySize, std::unordered_set<const fz_stext_char*>* skip,
                       std::vector<UntaggedAtom>* atoms, std::vector<PageChar>* tagged) {
@@ -1295,17 +1390,22 @@ void collectFractions(fz_context* ctx, fz_stext_page* page, const PdfTableEviden
         ratio.geo.baseline = f.baseline;
         ratio.geo.x0 = std::min(a.geo.x0, b.geo.x0);
         ratio.geo.x1 = std::max(a.geo.x1, b.geo.x1);
+        // Close the whitespace around the bar for gutter detection only.
         ratio.box = {ratio.geo.x0 - f.size, f.baseline - 0.8f * f.size,
                      ratio.geo.x1 + f.size, f.baseline + 0.2f * f.size};
         atoms->push_back(std::move(ratio));
     }
 }
 
+// Renders a vector figure or display formula as an image block: laid out at
+// 1.5x its size in points, pixels at 4x so its labels stay sharp.
 bool renderRegionImage(fz_context* ctx, fz_page* page, fz_rect r, Document* out, Block* block,
                        const std::string* formula = nullptr) {
     float scale = 4.0f;
     const float side = std::max(r.x1 - r.x0, r.y1 - r.y0);
     if (formula) {
+        // A long, thin expression may exceed the figure side limit. Keep
+        // the same pixel budget, falling back to text for oversized crops.
         if (side * scale > 32768 || (r.x1 - r.x0) * (r.y1 - r.y0) * 16 > 2400 * 2400) return false;
     } else if (side * scale > 2400.0f) scale = 2400.0f / std::max(1.0f, side);
     fz_pixmap* pix = nullptr;
@@ -1357,6 +1457,8 @@ float rectDistance(fz_rect a, fz_rect b) {
     return std::max(dx, dy);
 }
 
+// Merges figure rectangles closer than gap; side by side (sharing half
+// their height, subplots) closer than sideGap.
 void mergeFigures(std::vector<fz_rect>* figs, float gap, float sideGap) {
     auto close = [&](fz_rect a, fz_rect b) {
         if (rectDistance(a, b) <= gap) return true;
@@ -1377,6 +1479,11 @@ void mergeFigures(std::vector<fz_rect>* figs, float gap, float sideGap) {
     }
 }
 
+// Vector figures of an untagged page become images: the lines inside each
+// figure (labels, legends) and short lines next to it (tick labels, axis
+// titles, formula labels of a diagram) join it; raster images inside are
+// part of the rendering. Subplots and the pieces of one diagram closer than
+// 1.2 em merge. A region holding several lines of body text is not a figure.
 int absorbVectorFigures(fz_context* ctx, fz_page* page, const PdfTableEvidence& ev,
                         const std::vector<fz_rect>& seeds, const std::vector<fz_rect>& tables,
                         float bodySize, int pageIndex, std::vector<UntaggedAtom>* atoms,
@@ -1393,7 +1500,8 @@ int absorbVectorFigures(fz_context* ctx, fz_page* page, const PdfTableEvidence& 
         if (!a.line) return false;
         const float w = a.box.x1 - a.box.x0, d = rectDistance(a.box, fig);
         if (a.geo.size <= 0.9f * bodySize && w <= 0.5f * (fig.x1 - fig.x0) && d <= 1.2f * bodySize)
-            return true;
+            return true;   // tick labels, axis titles, legends
+        // "F(x)", "x" beside a diagram.
         return a.geo.size <= 1.05f * bodySize && !a.geo.bold && !a.geo.sentenceEnd &&
                ((w <= 5 * bodySize && d <= 0.8f * bodySize) || (w <= 3 * bodySize && d <= 1.2f * bodySize));
     };
@@ -1416,6 +1524,7 @@ int absorbVectorFigures(fz_context* ctx, fz_page* page, const PdfTableEvidence& 
             const fz_point c{(a.box.x0 + a.box.x1) * 0.5f, (a.box.y0 + a.box.y1) * 0.5f};
             if (!fz_is_point_inside_rect(c, fz_expand_rect(fig, 1.0f))) continue;
             take[k] = 1;
+            // A column-wide line of body text.
             bodyLines += a.line && a.geo.size >= 0.95f * bodySize && a.box.x1 - a.box.x0 >= 15 * bodySize;
         }
         if (bodyLines >= 3) continue;
@@ -1433,6 +1542,8 @@ int absorbVectorFigures(fz_context* ctx, fz_page* page, const PdfTableEvidence& 
     return made;
 }
 
+// Appends a page's atoms in reading order. A label-only line followed by
+// text to its right (same baseline or the next line) becomes one item line.
 void appendOrdered(std::vector<UntaggedAtom>& atoms, int regionBase, std::vector<UntaggedAtom>* pending,
                    float minGutter, int* regions) {
     std::vector<ReadingBox> boxes;
@@ -1469,6 +1580,8 @@ void appendOrdered(std::vector<UntaggedAtom>& atoms, int regionBase, std::vector
     }
 }
 
+// Paragraphs from the pending untagged lines; images and tables keep their
+// place, a paragraph sits where its first line was.
 void flushUntagged(std::vector<UntaggedAtom>* pending, Document* out, float bodySize,
                    float headingThreshold) {
     std::vector<UntaggedAtom>& atoms = *pending;
@@ -1496,6 +1609,7 @@ void flushUntagged(std::vector<UntaggedAtom>* pending, Document* out, float body
     std::vector<std::vector<int>> members(paras.size());
     for (size_t k = 0; k < lines.size(); ++k) members[paraOf[k]].push_back(atomOf[k]);
     std::vector<char> placed(paras.size(), 0);
+    // List depth: marker indent over the outermost marker of the same column.
     std::map<int, float> outerMarker;
     for (size_t p = 0; p < paras.size(); ++p) {
         if (!paras[p].item) continue;
@@ -1531,8 +1645,9 @@ void flushUntagged(std::vector<UntaggedAtom>* pending, Document* out, float body
         if (avg >= headingThreshold && ms.size() <= 4 && bytes <= 300) {
             heading = true;
         } else if (allBold && ms.size() <= 2 && bytes <= 120 && !lastEnds && avg >= 0.95f * bodySize) {
-            heading = true;
+            heading = true;   // run-in style section title at body size
         }
+        // A heading keeps its number ("1. Introduction").
         const bool item = !heading && paras[p].item && first.geo.itemTextX >= 0;
         for (size_t j = 0; j < ms.size(); ++j) {
             const UntaggedAtom& m = atoms[ms[j]];
@@ -1568,10 +1683,12 @@ void flushUntagged(std::vector<UntaggedAtom>* pending, Document* out, float body
     pending->clear();
 }
 
-}
+}  // namespace
 
 bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
               const PdfOcrText* ocr, bool ignoreText, int onlyPage) {
+    // OCR lines stand in for a missing (or ignored) text layer.
+    // True when OCR lines went in.
     auto injectOcr = [&](fz_context* c, int pageIndex, fz_stext_page* st, bool dropImages) {
         if (!ocr) return false;
         const auto it = ocr->find(pageIndex);
@@ -1595,6 +1712,9 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
     fz_try(ctx) {
         doc = openMupdfDocument(ctx, path, log);
         if (!doc) fz_throw(ctx, FZ_ERROR_GENERIC, "open_document returned NULL");
+        // EPUB/FB2/XHTML: lay the book out on fixed pages first (same call as
+        // layout/epub_mupdf.cpp); paragraphs continue across these pages the
+        // same way they do across PDF pages.
         const bool reflowable = fz_is_document_reflowable(ctx, doc);
         if (reflowable) fz_layout_document(ctx, doc, 600, 3000, 12);
         readMetadata(ctx, doc, out);
@@ -1604,6 +1724,7 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
             docTagged = pdf_dict_get(ctx, pdf_dict_getp(ctx, pdf_trailer(ctx, pdf), "Root/StructTreeRoot"),
                                      PDF_NAME(K)) != nullptr;
 
+        // ── Bookmarks ────────────────────────────────────────────────
         fz_outline* ol = fz_load_outline(ctx, doc);
         if (ol) {
             walkOutline(ctx, doc, ol, 1, &out->importedOutline);
@@ -1613,18 +1734,31 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
         for (const auto& h : out->importedOutline)
             titlesByPage[h.pageIndex0].emplace(h.title, h.level);
 
-        std::map<int, int> sizeHist;
+        // ── First pass: find the dominant (body) font size ───────────
+        // Bucket character sizes and pick the most frequent as "body".
+        //
+        // stext extraction is the most expensive step in this parser, so we
+        // sample rather than walk the whole book: doing every page twice
+        // doubled conversion time on a 500-page book for no extra accuracy.
+        // A spread of up to kSampleTarget pages, skipping the front matter
+        // (title/copyright pages skew the histogram), is plenty to identify a
+        // body size.
+        std::map<int, int> sizeHist;  // roundedSize*10 → count
         int npages = fz_count_pages(ctx, doc);
+        // Running headers and footers: edge lines repeating on the sampled
+        // pages (alternating left/right headers each cover about half).
         std::map<std::string, int> edgeHits;
         int edgePages = 0;
         {
             const int kSampleTarget = 24;
-            int first = (npages > 8) ? 2 : 0;
+            int first = (npages > 8) ? 2 : 0;   // skip likely front matter
             int avail = npages - first;
             if (avail <= 0) { first = 0; avail = npages; }
             int stride = (avail + kSampleTarget - 1) / kSampleTarget;
             if (stride < 1) stride = 1;
 
+            // The two visible pages share a six-page neighbourhood (two
+            // before, two after). Only the current page needs full extraction.
             int end = npages;
             if (onlyPage >= 0) {
                 first = std::max(0, onlyPage - 2);
@@ -1656,7 +1790,7 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
             }
         }
 
-        float bodySize = 10.0f;
+        float bodySize = 10.0f;  // fallback
         {
             int maxCount = 0;
             for (auto& [key, cnt] : sizeHist) {
@@ -1681,6 +1815,7 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
             log->log(LogLevel::Info, "pdfin", msg);
         }
 
+        // ── Second pass: extract structured text and images ──────────
         int imageCount = 0;
         int coveredPageImageCount = 0;
         TaggedFlow flow;
@@ -1689,10 +1824,14 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
         const int beginPage = onlyPage < 0 ? 0 : std::min(onlyPage, npages);
         const int endPage = onlyPage < 0 ? npages : std::min(beginPage + 1, npages);
         for (int i = beginPage; i < endPage; ++i) {
+            // Cancelled job: stop here, the pipeline discards the partial
+            // document.
             if (currentJobCancelled()) break;
             fz_page* page = fz_load_page(ctx, doc, i);
             fz_stext_options sopts{};
             sopts.flags = FZ_STEXT_PRESERVE_IMAGES;
+            // Same as fz_new_stext_page_from_page, with a device in front
+            // that also records table evidence (structure tags, rules).
             const fz_rect pageBounds = fz_bound_page(ctx, page);
             fz_stext_page* stext = fz_new_stext_page(ctx, pageBounds);
             PdfTableEvidence evidence;
@@ -1712,6 +1851,9 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
                     fz_rethrow(ctx);
                 }
             }
+            // OCR drops the page tiles it has read itself; a page with its
+            // own text layer over split page images (an earlier OCR, a
+            // landscape spread from the page-image mode) drops them here.
             const bool ocrPage = injectOcr(ctx, i, stext, true);
             if (!ocrPage) {
                 const float invisible = evidence.textChars > 0
@@ -1730,13 +1872,14 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
             }
             resolvePdfStructure(&evidence, ctx, doc, i);
 
+            // ── Tables: assign characters to cells ───────────────────
             std::string tableWhy;
             const auto pageTables = findPdfTables(evidence, pageBounds, ctx, doc, &tableWhy);
             std::unordered_set<const fz_stext_char*> regionChars;
             std::vector<Block> regionBlocks;
             std::vector<fz_rect> regionBoxes;
             std::vector<PdfStructPath> regionKeys;
-            std::vector<fz_rect> rejectedGrids;
+            std::vector<fz_rect> rejectedGrids;   // block diagrams, for figure detection
             for (size_t ti = 0; ti < pageTables.size(); ++ti) {
                 const PdfTable& table = pageTables[ti];
                 const fz_rect area = fz_expand_rect(table.bbox, 2.0f);
@@ -1773,7 +1916,7 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
                 for (size_t r = 0; r < cellText.size(); ++r) {
                     TableRow row;
                     for (size_t c = 0; c < cellText[r].size(); ++c) {
-                        if (meta[r][c].placeholder) continue;
+                        if (meta[r][c].placeholder) continue;   // covered by a span
                         TableCell cell;
                         cell.isHeader = meta[r][c].header;
                         cell.colspan = meta[r][c].colspan;
@@ -1784,6 +1927,10 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
                     }
                     tblock.rows.push_back(std::move(row));
                 }
+                // A frame around one paragraph is not a table, and a grid
+                // that is mostly empty is a drawing (block diagram, chart).
+                // Ruled grids also need two rows that each hold text in two
+                // cells; stacked boxes of a block diagram hold one each.
                 int cellCount = 0, multiRows = 0;
                 for (const auto& row : table.rows)
                     for (const auto& cell : row) cellCount += !cell.placeholder;
@@ -1804,6 +1951,7 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
                     }
                     continue;
                 }
+                // Untagged header row: bold, or larger than the body rows.
                 if (ruled && tblock.rows.size() >= 2 && rowInk[0] > 0) {
                     int bodyInk = 0;
                     float bodySize = 0;
@@ -1837,22 +1985,32 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
                 log->log(LogLevel::Info, "pdfin", msg);
             }
 
+            // ── Structure: tagged pages follow the structure tree ────
             int visibleChars = 0, taggedChars = 0;
             std::vector<PageChar> pageChars =
                 tagPageChars(stext, evidence, regionChars, &visibleChars, &taggedChars);
             bool pageImages = false;
             for (fz_stext_block* tb = stext->first_block; tb && !pageImages; tb = tb->next)
                 pageImages = tb->type == FZ_STEXT_BLOCK_IMAGE;
+            // A tagged document's blank page keeps at most an untagged page
+            // number; it flows on like the tagged pages around it.
             const bool blankPage = docTagged && evidence.elements.empty() && !pageImages &&
                                    visibleChars <= 8;
+            // MuPDF's HTML engine reports coarse structure (a chapter <div>
+            // per element, headings after their text), so EPUB pages use
+            // the geometric paragraph detection.
             const bool taggedPage = !reflowable && (blankPage || (!evidence.elements.empty() &&
                 (visibleChars == 0 || taggedChars >= visibleChars * 0.6)));
+            // Displays occupy the same reading-order slots as tables. Never
+            // crop reflowable input or an invisible OCR layer as artwork.
             if (!reflowable && !ocrPage && evidence.invisibleChars * 2 < evidence.textChars) {
                 const auto displays = findPdfFormulaBlocks(ctx, evidence, stext, regionBoxes, bodySize);
                 for (const auto& display : displays) {
                     if (currentJobCancelled()) break;
                     PdfStructPath key;
                     if (taggedPage) {
+                        // Preserve the structure order and don't split a
+                        // running paragraph or replace a caption/heading.
                         std::set<int> owners;
                         auto contains = [&](const PageChar& pc) {
                             return std::find(display.lines.begin(), display.lines.end(), pc.line) !=
@@ -1894,6 +2052,10 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
                     evidence.artifactGlyphs, evidence.elements.size(), evidence.staleAssigned);
                 log->log(LogLevel::Info, "pdfin", msg);
             }
+            // Source pages flow on: no page break between them. Untagged
+            // lines wait in `pending` so paragraphs can continue across
+            // columns and pages; they become blocks before a tagged page
+            // and at the end.
             if (taggedPage) flushUntagged(&pending, out, bodySize, headingThreshold);
             const size_t pageFirstBlock = out->blocks.size();
             int pageTextChars = 0;
@@ -1931,10 +2093,13 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
                         stats.merged);
                     log->log(LogLevel::Info, "pdfin", msg);
                 }
+                // Bookmarks of the source map to output pages through this.
                 for (size_t b = pageFirstBlock; b < out->blocks.size(); ++b)
                     out->blocks[b].sourceSpineIndex = i;
             } else {
                 flow.lastBlock = -1;
+                // Lines (without running headers, footers, page numbers and
+                // rotated margin text), images and tables in reading order.
                 const fz_rect media = stext->mediabox;
                 const float pageW = media.x1 - media.x0, pageH = media.y1 - media.y0;
                 int rotatedChars = 0, allChars = 0;
@@ -1954,10 +2119,16 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
                     if (tb->type == FZ_STEXT_BLOCK_IMAGE) {
                         const fz_rect b = tb->bbox;
                         const float area = std::max(0.0f, b.x1 - b.x0) * std::max(0.0f, b.y1 - b.y0);
+                        // OCR/image PDFs commonly contain one full-page bitmap
+                        // plus a complete invisible text layer. Reflow the text
+                        // once and keep smaller illustrations; the original-page
+                        // raster mode remains the exact-layout path.
                         if (pageTextChars >= 16 && area >= std::max(1.0f, pageW * pageH) * 0.65f) {
                             ++coveredPageImageCount;
                             continue;
                         }
+                        // Icons and bullet pictures: the layout has no
+                        // inline images and would show them as figures.
                         if (std::max(b.x1 - b.x0, b.y1 - b.y0) <= 2.5f * bodySize) {
                             ++icons;
                             continue;
@@ -1978,6 +2149,8 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
                         UntaggedAtom a;
                         a.page = i;
                         if (!buildLineAtom(ctx, line, regionChars, &a)) continue;
+                        // An exact bookmark title on its destination page
+                        // outranks font-size and running-header heuristics.
                         if (titles != titlesByPage.end()) {
                             std::string text;
                             for (const auto& r : a.runs) text += r.text;
@@ -2010,6 +2183,8 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
                     a.block = std::move(regionBlocks[ti]);
                     a.block.sourceSpineIndex = i;
                     a.box = regionBoxes[ti];
+                    // A centered display separates the bands above and
+                    // below even when the adjacent prose lines are short.
                     if (a.block.kind == BlockKind::Image) {
                         a.box.x0 = media.x0;
                         a.box.x1 = media.x1;
@@ -2074,4 +2249,4 @@ bool parsePdf(const std::filesystem::path& path, Document* out, Logger* log,
     return ok;
 }
 
-}
+}  // namespace docucraft

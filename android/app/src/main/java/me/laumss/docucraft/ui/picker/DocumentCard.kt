@@ -11,6 +11,7 @@ import android.text.TextUtils
 import java.io.File
 import java.util.Locale
 
+/** Only the filename is readable. For plain text, retain coarse line widths from a bounded prefix. */
 internal fun documentCard(file: File, width: Int, height: Int): Bitmap {
     val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(image)

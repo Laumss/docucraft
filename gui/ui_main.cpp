@@ -65,6 +65,7 @@ Mode detect(std::string input, const Cancel& cancel) {
 Preview::~Preview() {
     stop = true;
     if (render.valid()) render.wait();
+    // The GL texture belongs to the platform's window context.
 }
 
 static std::string bundledSample(Mode mode) {
@@ -314,6 +315,7 @@ void App::draw(std::string dropped) {
                              - ImGui::GetStyle().ItemInnerSpacing.x;
     const float langStart = scaleStart - gap - langWidth - ImGui::CalcTextSize(langLabel).x
                             - ImGui::GetStyle().ItemInnerSpacing.x;
+    // Draw right-aligned header controls on the same row as the tab bar.
     ImGui::SetCursorPos({langStart, topY});
     ImGui::SetNextItemWidth(langWidth);
     const char* curLang = form.language == "en" ? "English" : "中文";

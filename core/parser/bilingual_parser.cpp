@@ -47,7 +47,7 @@ void codeRuns(const std::string& text, std::vector<InlineRun>* runs) {
         size_t end = code.find('\n', start);
         std::string line = code.substr(start, end == std::string::npos ? std::string::npos : end - start);
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.empty()) line = " ";
+        if (line.empty()) line = " ";   // keep blank code lines
         runs->push_back(InlineRun{InlineKind::Code, std::move(line), (int32_t)start});
         if (end == std::string::npos) break;
         runs->push_back(InlineRun{InlineKind::LineBreak, {}, (int32_t)end});
@@ -96,7 +96,7 @@ bool readFile(const std::filesystem::path& p, std::vector<uint8_t>* out) {
     return !out->empty();
 }
 
-}
+}  // namespace
 
 bool parseBilingualText(const std::string& text, const std::filesystem::path& baseDir,
                         Document* out, Logger* log) {
@@ -185,6 +185,7 @@ bool parseBilingualText(const std::string& text, const std::filesystem::path& ba
             continue;
         }
 
+        // Text blocks: p, h1..h6, li, oli, quote (unknown kinds read as p).
         std::string dst = str(o, "dst");
         if (blank(src) && blank(dst)) continue;
         if (blank(dst)) {
@@ -269,4 +270,4 @@ bool parseBilingual(const std::filesystem::path& path, Document* out, Logger* lo
     return parseBilingualText(std::string(bytes.begin(), bytes.end()), path.parent_path(), out, log);
 }
 
-}
+}  // namespace docucraft

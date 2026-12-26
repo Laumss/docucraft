@@ -48,6 +48,7 @@ void testDarkPlateKeepsDesignedBlackBackground() {
     for (int y = 10; y < 70; ++y)
         for (int x = 10; x < 70; ++x)
             pixels[(size_t)y * w + x] = 32;
+    // White title on the dark plate must stay white, not invert to black.
     pixels[(size_t)40 * w + 40] = 255;
     docucraft::applyNightInvert(pixels.data(), w, h, true);
     expect(pixels[0] == 0, "page around the plate must invert to black");
@@ -108,7 +109,7 @@ void testGrayLineInsideDarkPlateIsUnchanged() {
            "light line art on a dark plate must not be forced white or inverted");
 }
 
-}
+}  // namespace
 
 int main() {
     testDisabledLeavesPixelsUnchanged();

@@ -49,6 +49,7 @@ internal fun ParameterForm.scopeOptions(item: ConversionItem, actions: PrimaryAc
     return group
 }
 
+/** Bilingual controls for output, PDF layout and target language. */
 internal fun ParameterForm.bilingual(mode: Mode, item: ConversionItem?, actions: PrimaryActions) {
     if (item != null) {
         heading("bi_output")
@@ -97,6 +98,10 @@ private fun pageRangesLabel(pages: Set<Int>): String {
     return if (i < sorted.size) "$label…" else label
 }
 
+/**
+ * Chapters ([chapters]) or pages ([pageCount], with [pages]) to pick. Translation picks several and confirms; the
+ * preview locator picks one ([single]) and returns on the tap.
+ */
 internal class ScopeSelection(
     private val ctx: Context,
     private val tree: TranslateScopePages,

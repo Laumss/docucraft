@@ -37,6 +37,7 @@ class BilingualJobInlineTest {
             "blocks":[{"kind":"p","text":"front"},{"kind":"h","text":"A"},{"kind":"p","text":"a1"},
             {"kind":"table","rows":[["x","y"]]},{"kind":"code","text":"skip"},{"kind":"p","text":"b"}]}""")
         val source = BilingualSource(java.io.File("."),book)
+        // Subsections stay in their top-level chapter; text before the first chapter is its own group.
         assertEquals(listOf(-1,0,0,0,1,1),(0..5).map(source::section))
         val texts = mutableListOf<String>()
         for (i in 0..5) source.texts(i) { texts.add(it) }
@@ -48,6 +49,7 @@ class BilingualJobInlineTest {
     }
 
     @Test fun truncatedReplyKeepsItsCompleteItems() {
+        // A web chat cut the reply off inside item 3: items 1 and 2 count, 3 goes again.
         val cut = "```json\n{\"items\":[{\"id\":1,\"text\":\"一 \\\"引号\\\"\"},\n {\"id\": \"2\", \"text\": \"二}\"},{\"id\":3,\"text\":\"三"
         assertEquals(mapOf(1 to "一 \"引号\"",2 to "二}"),TranslatePrompt.parseReply(cut))
         assertNull(TranslatePrompt.parseReply("Sorry, I cannot help with that."))

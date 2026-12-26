@@ -1,5 +1,6 @@
 package me.laumss.docucraft.ui.picker
 
+/** One grid screen at a time; item indices stay absolute across navigation. */
 class PagePickerPagination {
     var total: Int = 0
         private set

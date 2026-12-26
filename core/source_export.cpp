@@ -32,6 +32,7 @@ std::string trimText(const std::string& s) {
     return s.substr(a, b - a);
 }
 
+// First `limit` codepoints of s.
 std::string prefixCodepoints(const std::string& s, size_t limit) {
     size_t i = 0, n = 0;
     while (i < s.size() && n < limit) {
@@ -42,6 +43,8 @@ std::string prefixCodepoints(const std::string& s, size_t limit) {
     return s.substr(0, i);
 }
 
+// Letters and digits, ASCII lowercased; compares a bookmark title with the
+// start of a block (same rule as the PDF outline mapping in pipeline/pipeline_utils.cpp).
 std::string matchKey(const std::string& s, size_t limit) {
     std::string key;
     for (size_t i = 0; i < s.size() && key.size() < limit;) {
@@ -77,6 +80,7 @@ std::string kindName(const Block& b) {
     return "p";
 }
 
+// List items carry their marker ("• ", "12. ") as the first run.
 bool hasListMarker(const Block& b) {
     if (b.kind != BlockKind::OrderedItem && b.kind != BlockKind::UnorderedItem) return false;
     if (b.runs.empty() || b.runs[0].kind == InlineKind::LineBreak) return false;
@@ -88,8 +92,10 @@ std::string blockText(const Block& b) {
     return runsPlainText(b.runs, hasListMarker(b) ? 1 : 0);
 }
 
-}
+}  // namespace
 
+// Section ranges are inclusive and contain all descendants. Each block
+// still names its closest section, so existing per-block readers work.
 std::vector<SourceSection> buildSourceSections(const Document& doc, int pages) {
     const int n = (int)doc.blocks.size();
     std::vector<SourceSection> starts;
@@ -205,6 +211,7 @@ bool writeFileAtomic(const std::filesystem::path& path, const void* data, size_t
     return true;
 }
 
+// Last codepoint of s, skipping trailing spaces and closing quotes/brackets.
 uint32_t lastSentenceCodepoint(const std::string& s) {
     size_t end = s.size();
     while (end > 0) {
@@ -229,7 +236,7 @@ uint32_t lastSentenceCodepoint(const std::string& s) {
     return 0;
 }
 
-}
+}  // namespace
 
 void joinSplitParagraphs(Document* doc) {
     std::vector<Block>& blocks = doc->blocks;
@@ -361,6 +368,8 @@ bool writeSourceExport(const Document& doc, const std::string& format,
         blocks.push_back(std::move(o));
     }
 
+    // Prefix counts and nearest usable blocks avoid rescanning subtrees
+    // when nested bookmarks all cover the same long chapter.
     const int n = (int)doc.blocks.size();
     std::vector<int> pageAfter(n+1, n), pageBefore(n, -1), textAfter(n+1, n);
     for (int i = n-1; i >= 0; --i) {
@@ -440,4 +449,4 @@ bool writeSourceExport(const Document& doc, const std::string& format,
     return true;
 }
 
-}
+}  // namespace docucraft

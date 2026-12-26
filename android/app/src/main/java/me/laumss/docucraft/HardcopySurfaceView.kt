@@ -16,6 +16,7 @@ import me.laumss.docucraft.host.PanelSurfaceHost
 import me.laumss.docucraft.host.PenGuard
 import me.laumss.docucraft.host.SurfaceOwner
 
+/** Host-owned native view, using Loominary's attach and manual-layout path. */
 class HardcopySurfaceView(private val reactContext: ThemedReactContext) : FrameLayout(reactContext) {
     private var attached = false
     private var layoutPosted = false
@@ -86,6 +87,7 @@ class HardcopySurfaceView(private val reactContext: ThemedReactContext) : FrameL
         return result.consume || super.dispatchTouchEvent(event)
     }
 
+    /** Hover reaches the panel before the pen lands: close the drawPath gate first. */
     override fun dispatchHoverEvent(event: MotionEvent): Boolean {
         if (isStylus(event) && launcherPull.onPenNear().finished) lockLauncher(false)
         if (isStylus(event)) when (event.actionMasked) {
@@ -101,6 +103,8 @@ class HardcopySurfaceView(private val reactContext: ThemedReactContext) : FrameL
     }
 
     init {
+        // Keep the host canvas visible while the opening IPC is in flight.
+        // Each workflow panel owns the white background of its completed page.
         setBackgroundColor(Color.TRANSPARENT)
         isClickable = true
         isFocusable = true
@@ -136,6 +140,11 @@ class HardcopySurfaceView(private val reactContext: ThemedReactContext) : FrameL
         module?.mountSurface(this)
     }
 
+    /**
+     * React Native leaves layout of the native subtree to us. ViewRootImpl has already scheduled a
+     * traversal and installed a sync barrier. A posted layout would run after drawing, flashing a
+     * blank frame on e-ink. A frame callback lays out new children before that draw.
+     */
     private val layoutFrame = Choreographer.FrameCallback {
         layoutPosted = false
         layoutContentNow()
@@ -155,6 +164,7 @@ class HardcopySurfaceView(private val reactContext: ThemedReactContext) : FrameL
         }
     }
 
+    /** Finish the native subtree's layout before it is drawn. Only views whose bounds change are redrawn. */
     fun layoutContentNow() {
         if (!attached || layingOut || width <= 0 || height <= 0) return
         layingOut = true
@@ -171,6 +181,8 @@ class HardcopySurfaceView(private val reactContext: ThemedReactContext) : FrameL
             val child = getChildAt(it)
             child.visibility == VISIBLE && child.width > 0 && child.height > 0
         }
+        // Redraw the entire surface only when it becomes empty or gains content. Otherwise
+        // invalidate just the affected children.
         if (ready != contentReady) {
             contentReady = ready
             invalidate()

@@ -39,6 +39,7 @@ object Dirs {
         checkActive(cancelled)
     }
 
+    /** Never overwrite a user file. The final non-replacing move is on one volume. */
     fun publish(dest: File, isCancelled: () -> Boolean = { false }, write: (File) -> Unit) {
         checkActive(isCancelled)
         if (dest.exists()) throw java.nio.file.FileAlreadyExistsException(dest.name)
@@ -60,6 +61,7 @@ object Dirs {
         }
     }
 
+    // Installed only while the host is alive. A missing host cannot authorize shared storage.
     internal fun interface PublicWriteAccess {
         fun verify(cancelled: () -> Boolean)
     }

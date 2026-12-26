@@ -41,6 +41,7 @@ class PreviewLocatorTest {
 
     @Test fun spreadSheetLabelsItsSourcePages() {
         Strings.setLocale("zh")
+        // 5 source pages on 3 sheets; the last sheet holds page 5 alone.
         val sheets = PreviewOutline(true, List(3) { PreviewUnit("",1,0) }, pagesPerUnit = 2, sourcePages = 5)
         assertEquals("第 1–2 页", sheets.label(PreviewPosition(0,0), 1))
         assertEquals("第 3–4 页", sheets.label(PreviewPosition(1,0), 1))

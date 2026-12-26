@@ -3,6 +3,7 @@ package me.laumss.docucraft.common
 import android.content.*
 import android.os.Build
 
+/** One in-process receiver per action, even after RN recreates the module. */
 internal class HostBroadcast(private val action: String) {
     private var receiver: BroadcastReceiver? = null
     private var registeredApp: Context? = null

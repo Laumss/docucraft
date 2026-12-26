@@ -9,6 +9,8 @@ import me.laumss.docucraft.convert.Progress
 import org.json.JSONObject
 import java.io.File
 
+/** Completed, read-only extractions. Index lookups must never queue behind chapter decoding.
+ * Only formal jobs can promote a complete non-PDF preview to the conversion directory. */
 internal object SourceCache {
     private const val MIB = 1024L * 1024
     private const val PREVIEW_BYTES = 96 * MIB
@@ -39,6 +41,7 @@ internal object SourceCache {
     private fun remember(source: BilingualSource) {
         val file = File(source.dir, "source.json")
         val size = file.length()
+        // Conservative estimate for the JSON tree, chapter records and string storage.
         val weight = 4096L + size * 6 + source.blocks.length() * 512L + source.chapters.chapters.size * 384L
         if (weight > memoryLimit) return
         synchronized(memory) {
@@ -71,6 +74,7 @@ internal object SourceCache {
         if (dir.exists() && !dir.deleteRecursively()) AppLog.w("Bilingual", "Cannot remove ${dir.name}")
     }
 
+    // Cache the measured size at completion so subsequent admissions don't stat every illustration.
     private fun bytes(dir: File) = File(dir, "complete").takeIf { it.isFile }?.readText()
         ?.substringAfter("bytes=", "")?.toLongOrNull()
         ?: dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }

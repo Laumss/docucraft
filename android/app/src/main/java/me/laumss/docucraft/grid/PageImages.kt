@@ -23,12 +23,15 @@ import me.laumss.docucraft.common.Dirs
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Use page images saved during conversion via Options::pageImageDir to build PDF thumbnails. */
 object PageImages {
     private const val TAG = "PageImages"
+    /** Evict whole image sets in least-recently-used order when private storage exceeds this limit. */
     private const val PRIVATE_LIMIT = 2L shl 30
 
     @Volatile private var root: File? = null
 
+    /** Store page images in the host's private filesDir/me.laumss.docucraft/pages directory. */
     fun rootDir(ctx: Context): File =
         root ?: File(Dirs.files(ctx), "pages").also {
             it.mkdirs()
@@ -37,18 +40,24 @@ object PageImages {
     private const val TAIL_BYTES = 4096
     private val TRAILER_ID = Regex("/ID\\s*\\[\\s*<([0-9A-Fa-f]{32})>")
 
+    /** A PDF bookmark uses a zero-based [page] and a [level] of 1 for top-level entries. */
     class Chapter(val title: String, val level: Int, val page: Int)
 
+    /** Image directory for one PDF. */
     class Folder(
         val dir: File,
         val id: String,
         val status: String,
         val pageCount: Int,
         val leavesPerSheet: Int,
+        /** Single-image dimensions in pixels (leafWidth and leafHeight in the manifest). */
         val leafWidth: Int,
         val leafHeight: Int,
+        /** Sort bookmarks by page, preserving order within a page. Empty for PDFs without bookmarks. */
         val outline: List<Chapter> = emptyList(),
+        /** Restore reading order in the grid when conversion wrote pages in reverse order. */
         val reversed: Boolean = false,
+        /** Comic PDF pages may have different dimensions. Use the individual image sizes. */
         val leafSizesVary: Boolean = false,
         val spreadGap: Int = 0,
         val spreadLeftOnTop: Boolean = false,
@@ -56,11 +65,14 @@ object PageImages {
         val sheetFactor get() = if (leavesPerSheet == 2) 2f + spreadGap / 100f else 1f
         val complete: Boolean get() = status == "complete"
 
+        /** Images for zero-based PDF page [page0], from left to right. Files may be missing. */
         fun leaves(page0: Int): List<File> = (1..leavesPerSheet).map { k ->
             File(dir, String.format(Locale.US, "p%04d.jpg", page0 * leavesPerSheet + k))
         }
     }
 
+    // Only live writers own a staging tree. Historical manifests can still say "running"
+    // after process death. Creation and registration are atomic with respect to cleanup.
     private val writers = mutableMapOf<File, String>()
 
     internal fun beginStage(base: File, title: String): File = synchronized(writers) {
@@ -92,6 +104,7 @@ object PageImages {
     private fun cacheBytes(dir: File) = dir.walkTopDown().onEnter { !Files.isSymbolicLink(it.toPath()) }
         .filter { it.isFile && !Files.isSymbolicLink(it.toPath()) }.sumOf { it.length() }
 
+    // Walk without following symbolic links, including entries left inside a broken cache.
     private fun removeTree(dir: File): Boolean = runCatching {
         if (!Files.notExists(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             Files.walkFileTree(dir.toPath(), object : SimpleFileVisitor<Path>() {
@@ -112,6 +125,7 @@ object PageImages {
         false
     }
 
+    /** Called on the conversion worker before starting a batch. Never inspect or delete source PDFs. */
     internal fun cleanupFailed(base: File): List<String> {
         val removed = mutableListOf<String>()
         for (dir in folders(base)) {
@@ -137,6 +151,7 @@ object PageImages {
         return removed
     }
 
+    /** When usage exceeds [PRIVATE_LIMIT], evict the oldest directories by modification time. */
     fun trim(ctx: Context) {
         val base = rootDir(ctx)
         val dirs = folders(base).filterNot(::writing)
@@ -152,6 +167,7 @@ object PageImages {
         }
     }
 
+    /** Saved image set shown in settings. [name] is the conversion output name. */
     class Saved(
         val dir: File,
         val id: String,
@@ -164,6 +180,7 @@ object PageImages {
 
     private val FOLDER_NAME = Regex("^(.*)-([0-9A-Fa-f]{32})$")
 
+    /** List saved sets by most recent use. Compute sizes off the main thread because this walks the files. */
     fun list(ctx: Context): List<Saved> = list(rootDir(ctx))
 
     internal fun list(base: File): List<Saved> {
@@ -185,6 +202,7 @@ object PageImages {
         return result.sortedByDescending { it.modifiedAt }
     }
 
+    /** Delete an image set on a worker. Return false if any files remain. */
     fun delete(saved: Saved): Boolean {
         if (!FOLDER_NAME.matches(saved.dir.name) && !staged(saved.dir)) return false
         if (writing(saved.dir)) return false
@@ -193,6 +211,7 @@ object PageImages {
         return ok
     }
 
+    /** Read the final /ID from the PDF trailer, or return null if absent. */
     fun pdfId(pdf: File): String? = try {
         RandomAccessFile(pdf, "r").use { f ->
             val length = f.length()
@@ -208,6 +227,7 @@ object PageImages {
         null
     }
 
+    /** Find the saved image directory and read its manifest. Return null for PDFs without saved images. */
     fun find(pdf: File): Folder? {
         val id = pdfId(pdf) ?: return null
         val dir = root?.listFiles()?.firstOrNull { it.isDirectory && it.name.endsWith("-$id") }
@@ -233,6 +253,7 @@ object PageImages {
                 spreadGap = manifest.optInt("spreadGap", 0).coerceIn(-20, 20),
                 spreadLeftOnTop = manifest.optBoolean("spreadLeftOnTop", false),
             ).also {
+                // Record recent access so [trim] evicts older sets first.
                 if (root?.let { r -> dir.parentFile == r } == true) dir.setLastModified(System.currentTimeMillis())
                 AppLog.i(TAG, "${pdf.name}: ${dir.name} status=${it.status} pages=${it.pageCount} chapters=${it.outline.size}")
             }
@@ -256,11 +277,19 @@ object PageImages {
         return out.sortedBy { it.page }
     }
 
+    /**
+     * Sample enough pages to include chapter openings, illustrations and final pages without
+     * delaying initial display.
+     */
     private const val CROP_SAMPLES = 12
+    /** Decode samples at this width in pixels solely to estimate ink bounds. */
     private const val CROP_PROBE_WIDTH = 240
+    /** Minimum contrast against the background for a pixel to count as ink (0–255). */
     private const val INK_DELTA = 48
+    /** Padding around the crop as a fraction of image width and height. */
     private const val CROP_PAD = 0.01f
 
+    /** Use one normalized crop for the whole document to remove conversion margins consistently. */
     fun contentCrop(folder: Folder): RectF? {
         val total = folder.pageCount * folder.leavesPerSheet
         if (total <= 0) return null
@@ -288,6 +317,7 @@ object PageImages {
 
     private fun fmt(v: Float) = String.format(Locale.US, "%.3f", v)
 
+    /** Normalized ink bounds, or null for empty or unreadable images. */
     private fun inkBox(file: File): RectF? {
         if (!file.isFile) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -309,6 +339,7 @@ object PageImages {
             val c = px[i]
             (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
         }
+        // Estimate background from the median of the two outermost pixel rings.
         val hist = IntArray(256)
         var frame = 0
         for (y in 0 until h) for (x in 0 until w) {
@@ -331,6 +362,8 @@ object PageImages {
                 colInk[x]++
             }
         }
+        // Reject isolated noise by requiring both a minimum count and a minimum proportion of ink
+        // pixels per row or column.
         val minRow = maxOf(2, w / 200)
         val minCol = maxOf(2, h / 200)
         val top = rowInk.indexOfFirst { it >= minRow }
@@ -341,6 +374,7 @@ object PageImages {
         return RectF(left.toFloat() / w, top.toFloat() / h, (right + 1f) / w, (bottom + 1f) / h)
     }
 
+    /** Produce a [width]×[height] PDF thumbnail by decoding only the cropped region of each image. */
     fun decodeSheet(folder: Folder, page0: Int, crop: RectF?, width: Int, height: Int): Bitmap? {
         if (width <= 0 || height <= 0) return null
         val leaves = folder.leaves(page0)
@@ -364,6 +398,7 @@ object PageImages {
         return out
     }
 
+    /** Fit the entire image when [Folder.leafSizesVary] is set. */
     fun decodeFitted(folder: Folder, page0: Int, width: Int, height: Int): Thumb? {
         if (width <= 0 || height <= 0) return null
         val leaf = folder.leaves(page0).firstOrNull()?.takeIf { it.isFile } ?: return null

@@ -193,6 +193,8 @@ Args previewArgs(const Form& f, const std::string& path, int index, const std::s
     return a;
 }
 
+// Device path strings identify aliases only. PC-readable paths always come from
+// the local form or the uploaded slots scoped to this job.
 Args phoneArgs(const std::string& input, const std::string& output, const json& o,
                const Assets& files, const std::string& fallback, const std::optional<Form>& pc) {
     if (!validNumbers(o)) throw std::invalid_argument("Numeric option out of range");

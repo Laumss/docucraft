@@ -26,6 +26,8 @@ std::vector<float> pdfTextLineBoxes(const char* utf8Path, int page) {
             const float w = bounds.x1 - bounds.x0;
             const float h = bounds.y1 - bounds.y0;
             if (w > 0 && h > 0) {
+                // Default options keep invisible (Tr 3) text, which is what
+                // marks the words on DocuCraft's image pages.
                 text = fz_new_stext_page_from_page(ctx, pg, nullptr);
                 for (fz_stext_block* b = text->first_block; b; b = b->next) {
                     if (b->type != FZ_STEXT_BLOCK_TEXT) continue;
@@ -57,4 +59,4 @@ std::vector<float> pdfTextLineBoxes(const char* utf8Path, int page) {
     return boxes;
 }
 
-}
+}  // namespace docucraft

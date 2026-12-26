@@ -132,6 +132,8 @@ class ConversionLoadingTest : ConversionPanelFixture() {
         open("epub")
         val preview = state()
         preview.reset()
+        // Deliver exactly one preview stage at a time. Draining the main looper
+        // can also deliver the full outline before we inspect the opening.
         val posts = java.util.concurrent.LinkedBlockingQueue<() -> Unit>()
         val queue = WorkQueue("epub-opening", post = { posts.add(it) })
         fun deliver() = checkNotNull(posts.poll(5, java.util.concurrent.TimeUnit.SECONDS)).invoke()

@@ -24,6 +24,11 @@ inline PageGeometry geometryFromOptions(const Options& o) {
     };
 }
 
+// Intrinsic image pixels are authored as CSS px for a ~720px-wide reader
+// viewport. Reading systems scale them by the device pixel ratio (crengine:
+// render DPI / 96; browsers: DPR) before clamping to the content box, so a
+// 400px portrait is not a thumbnail on a 1404px e-ink page. Clamped to
+// [1, 3]: never shrink below intrinsic size, never blow up tiny icons.
 inline float imageDeviceScale(const PageGeometry& g) {
     float s = (float)g.width / 720.0f;
     if (s < 1.0f) s = 1.0f;
@@ -31,6 +36,8 @@ inline float imageDeviceScale(const PageGeometry& g) {
     return s;
 }
 
+// Fit an intrinsic (w, h) image into a box: scale up to `deviceScale`, then
+// shrink as needed so both dimensions fit. Returns the scale factor.
 inline float fitImageScale(float w, float h, float boxW, float boxH,
                            float deviceScale) {
     if (w <= 0 || h <= 0) return 0.0f;
@@ -40,6 +47,6 @@ inline float fitImageScale(float w, float h, float boxW, float boxH,
     return s > 0 ? s : 0.0f;
 }
 
-}
+}  // namespace docucraft
 
 #endif

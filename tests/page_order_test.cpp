@@ -108,6 +108,7 @@ void testComicReversePages() {
         expect(zip.close(), "close input cbz");
     }
 
+    // 1. Reversed passthrough
     {
         const fs::path out = tmp.path / "manga_rtl.cbz";
         nlohmann::json opts = {
@@ -133,6 +134,7 @@ void testComicReversePages() {
         expect(j.value("reversePages", false) == true, "docucraft.json marks reversePages=true");
     }
 
+    // 2. Reversed with re-encode (tone != 0)
     {
         const fs::path out = tmp.path / "manga_rtl_reencode.cbz";
         nlohmann::json opts = {
@@ -154,6 +156,7 @@ void testComicReversePages() {
         expect(reader.read("docucraft.json", &meta), "rtl reencode has docucraft.json");
     }
 
+    // 3. Forward (LTR): keeps order and omits docucraft.json
     {
         const fs::path out = tmp.path / "manga_ltr.cbz";
         nlohmann::json opts = {
@@ -177,6 +180,7 @@ void testComicReversePages() {
 }
 #endif
 
+// 40 paragraphs and a body font in `dir`: several 480×640 pages of text.
 fs::path writeStory(const fs::path& dir) {
     writeFont(dir / "body.cff");
     const fs::path input = dir / "story.txt";
@@ -231,15 +235,15 @@ void testPdfManifestReversePages() {
 }
 
 struct PdfPage {
-    std::string label;
-    int gray = 0;
-    int width = 0;
+    std::string label;   // MuPDF fz_page_label
+    int gray = 0;        // mean of the page rendered grey at 72 dpi
+    int width = 0;       // points
     int height = 0;
 };
 
 struct PdfPages {
     bool catalogHasLabels = false;
-    std::vector<PdfPage> pages;
+    std::vector<PdfPage> pages;   // physical order
 };
 
 PdfPages readPdfPages(const fs::path& path) {
@@ -275,6 +279,7 @@ PdfPages readPdfPages(const fs::path& path) {
     return out;
 }
 
+// The one page image folder a conversion published under `pages`.
 fs::path pageImageFolder(const fs::path& pages) {
     for (const auto& entry : fs::directory_iterator(pages))
         if (entry.is_directory() && fs::exists(entry.path() / "manifest.json")) return entry.path();
@@ -282,6 +287,9 @@ fs::path pageImageFolder(const fs::path& pages) {
     return {};
 }
 
+// Supernote's document reader shows a PDF page label as "label (n / total)".
+// A reversed PDF labels every page with its reading-order number, so the
+// last physical page, where the book starts, reads "1 (N / N)".
 void testPdfPageLabelsFollowReadingOrder() {
     TempDir tmp;
     const fs::path input = writeStory(tmp.path);
@@ -313,6 +321,9 @@ std::vector<uint8_t> readBytes(const fs::path& path) {
     return std::vector<uint8_t>(raw.begin(), raw.end());
 }
 
+// A comic converted to a .pdf path comes out as a PDF: one page per finished
+// image, sized to it. Read right to left (reversePages), the pages run last to
+// first with reading-order labels, and the page images follow the PDF pages.
 void testComicPdfReversePages() {
     TempDir tmp;
     const fs::path input = tmp.path / "manga.cbz";
@@ -320,7 +331,7 @@ void testComicPdfReversePages() {
         docucraft::ZipWriter zip;
         expect(zip.open(input), "open input cbz");
         const auto p1 = solidJpeg(40);
-        const auto p2 = solidJpeg(120, 64, 48);
+        const auto p2 = solidJpeg(120, 64, 48);   // a double page
         const auto p3 = solidJpeg(200);
         expect(zip.addEntry("0001.jpg", p1.data(), p1.size()) &&
                zip.addEntry("0002.jpg", p2.data(), p2.size()) &&
@@ -373,6 +384,8 @@ void testComicPdfReversePages() {
            "forward comic pdf keeps the source order");
     expect(!fwd.catalogHasLabels, "forward comic pdf writes no /PageLabels");
 
+    // Identical options to a CBZ and then a PDF: the cached CBZ is not
+    // copied in as the PDF.
     convert("again.cbz", true, {});
     const auto again = readBytes(convert("again.pdf", true, {}));
     expect(again.size() > 4 && std::string(again.begin(), again.begin() + 4) == "%PDF",
@@ -380,7 +393,7 @@ void testComicPdfReversePages() {
 }
 #endif
 
-}
+}  // namespace
 
 int main() {
     {

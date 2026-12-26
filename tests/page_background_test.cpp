@@ -1,3 +1,7 @@
+// compositePageBackground: the page goes on top of the background by
+// multiplying, and placed illustrations stay opaque.
+//
+// Build: g++ -std=c++17 -I core tests/page_background_test.cpp -o /tmp/page_background_test && /tmp/page_background_test
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -42,6 +46,7 @@ void blackInkStaysBlackAndGrayMultiplies() {
 void illustrationsStayOpaque() {
     const int w = 6, h = 4;
     std::vector<uint8_t> page((size_t)w * h, 200), under((size_t)w * h, 100);
+    // One rectangle fully inside, one sticking out of the page on the right and bottom.
     const std::vector<docucraft::ImageRect> images = {
         docucraft::ImageRect{1, 0, 3, 2}, docucraft::ImageRect{4, 2, 99, 99}};
     docucraft::compositePageBackground(page.data(), w, h, under.data(), images);
@@ -66,7 +71,7 @@ void emptyAndMissingInputsDoNothing() {
     expect(page[0] == 0 && page[1] == 0, "a rectangle outside the page protects nothing");
 }
 
-}
+}  // namespace
 
 int main() {
     whitePageShowsBackgroundExactly();

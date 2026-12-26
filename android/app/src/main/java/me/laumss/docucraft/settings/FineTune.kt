@@ -4,6 +4,7 @@ import me.laumss.docucraft.convert.Mode
 import me.laumss.docucraft.convert.usesBookSpread
 import kotlin.math.abs
 
+/** Settings inside the fine-tune matrix. */
 enum class FineTuneItem(val labelKey: String) {
     MARGIN_H("margin_h"),
     MARGIN_V("margin_v"),
@@ -33,6 +34,7 @@ enum class FineTuneItem(val labelKey: String) {
     COMIC_DITHER("comic_dither"),
 }
 
+/** Layout changes use the active preset. Shared font size and main font use the app defaults. */
 object FineTune {
     private val spreadItems = listOf(FineTuneItem.SPREAD_GAP, FineTuneItem.SPREAD_TOP)
 

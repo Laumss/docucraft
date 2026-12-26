@@ -5,6 +5,8 @@
 #include <filesystem>
 
 namespace docucraft {
+// A job owns only the directory it successfully created. Keeping temporary
+// files next to their destination also makes the publication rename atomic.
 class StagingArea {
 public:
     StagingArea() = default;
@@ -31,4 +33,4 @@ public:
     std::filesystem::path dir;
 };
 
-}
+}  // namespace docucraft

@@ -36,21 +36,23 @@ FtLibrary& ft() {
     return g;
 }
 
-}
+}  // namespace
 
 struct FontFace::Impl {
     FT_Face   face = nullptr;
     double    pxCurrent = 0.0;
     std::unordered_map<int, hb_font_t*> hbCache;
+    // Kept alive for FT_New_Memory_Face; may be shared with other faces.
     std::shared_ptr<const std::vector<uint8_t>> ownedData;
+    // Rendered glyph bitmaps keyed by glyph/size/style (see cachedGlyph).
     std::unordered_map<uint64_t, Glyph> glyphCache;
     size_t glyphCacheBytes = 0;
-    uint64_t glyphRenders = 0;
-    uint64_t glyphRenderUs = 0;
-    static constexpr size_t kGlyphCacheBudget = 24u << 20;
+    uint64_t glyphRenders = 0;     // cache misses = FreeType rasterisations
+    uint64_t glyphRenderUs = 0;    // time spent in those rasterisations
+    static constexpr size_t kGlyphCacheBudget = 24u << 20;   // per face
 
     ~Impl() {
-        HbGuard hbGuard;
+        HbGuard hbGuard;  // hb_font_destroy frees via fz allocator (no-op otherwise)
         for (auto& kv : hbCache) {
             if (kv.second) hb_font_destroy(kv.second);
         }
@@ -63,6 +65,7 @@ FontFace::~FontFace() = default;
 
 bool FontFace::open(const std::string& path) {
 #ifdef _WIN32
+    // FreeType's narrow fopen cannot represent every Windows filename.
     std::ifstream file(std::filesystem::u8path(path), std::ios::binary | std::ios::ate);
     const std::streamsize size = file.tellg();
     if (size <= 0 || size > LONG_MAX) return false;
@@ -113,7 +116,15 @@ void* FontFace::freetypeFace() const { return impl_->face; }
 
 void* FontFace::harfbuzzFont(double px) {
     if (!impl_->face) return nullptr;
-    HbGuard hbGuard;
+    HbGuard hbGuard;  // hb_ft_font_create_referenced allocs via fz (no-op otherwise)
+    // Every cached hb_font_t shares this single FT_Face, and hb-ft reads
+    // glyph metrics from the face's *current* size — so the size must be
+    // (re)applied on every call, cache hit or miss. It must also go through
+    // setPixelSize so pxCurrent stays truthful: an out-of-band
+    // FT_Set_Pixel_Sizes here used to leave pxCurrent stale, and a later
+    // glyphHMetrics(px) with pxCurrent == px would skip resizing and read
+    // metrics at whatever size the last shaping run left behind (e.g. body
+    // punctuation measured at heading size → mis-centred glyphs).
     if (impl_->pxCurrent != px) setPixelSize(px);
     int key = static_cast<int>(px * 64.0 + 0.5);
     auto it = impl_->hbCache.find(key);
@@ -131,6 +142,9 @@ bool FontFace::renderGlyph(uint32_t glyphIndex, double px, Glyph* out,
     if (impl_->pxCurrent != px) setPixelSize(px);
 
     if (rotateCw) {
+        // FreeType y grows up: (x, y) -> (y, -x) is a 90° clockwise turn, so
+        // text that advanced rightward now runs downward with glyph tops
+        // facing right. Hinting is unreliable under rotation; skip it.
         FT_Matrix m;
         m.xx = 0;        m.xy = 0x10000L;
         m.yx = -0x10000L; m.yy = 0;
@@ -160,6 +174,7 @@ const FontFace::Glyph* FontFace::cachedGlyph(uint32_t glyphIndex, double px,
                                              bool embolden, bool oblique,
                                              bool rotateCw) {
     if (!impl_->face) return nullptr;
+    // px in 1/16 px steps (16 bits), glyph index (32 bits), style bits.
     const uint64_t pxKey = (uint64_t)std::min<long>(0xFFFF, std::lround(px * 16.0));
     const uint64_t key = ((uint64_t)glyphIndex << 32) | (pxKey << 3)
                        | (embolden ? 4u : 0u) | (oblique ? 2u : 0u) | (rotateCw ? 1u : 0u);
@@ -226,4 +241,4 @@ double FontFace::lineGap(double px) const {
     return upem ? (gap * px / upem) : 0;
 }
 
-}
+}  // namespace docucraft

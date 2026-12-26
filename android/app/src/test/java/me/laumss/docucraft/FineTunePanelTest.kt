@@ -225,6 +225,7 @@ class FineTunePanelTest : ConversionPanelFixture() {
         val singleThumb = rect(split.image)
         assertTrue(singleThumb.width() > rect(split.preview).width() * .9)
 
+        // Magnifier in More Parameters overlays the magnified detail pane on the right over the full thumbnail.
         split.loupeButton.performClick()
         layout()
         assertEquals(View.VISIBLE, loupe.visibility)
@@ -236,9 +237,11 @@ class FineTunePanelTest : ConversionPanelFixture() {
         assertTrue(detailRect.left >= overviewRect.centerX() - 16)
         assertTrue(detailRect.right <= overviewRect.right)
         assertTrue(detailRect.top >= overviewRect.top && detailRect.bottom <= overviewRect.bottom)
+        // Overlay crop matches ~2x magnification relative to the full thumbnail width.
         val vp = loupe.currentViewport()
         assertTrue("Expected overlay crop narrower than half page, got ${vp.width}", vp.width < 0.45f)
 
+        // Rotating to landscape in More Parameters keeps single thumbnail and right-side overlay loupe.
         setField(panel, "surfaceLandscape", true)
         split.orient(true)
         controller.rerenderCurrent()
@@ -252,6 +255,7 @@ class FineTunePanelTest : ConversionPanelFixture() {
         assertTrue(landDetail.left >= landOverview.centerX() - 16)
         assertTrue(landDetail.right <= landOverview.right)
 
+        // Exiting More Parameters in landscape uses non-overlapping side-by-side loupe.
         root.tap("‹ ${Strings.t("back")}")
         repeat(2) { drain(getField(queue, "executor")) }
         layout(2048, 1536)

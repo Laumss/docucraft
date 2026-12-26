@@ -31,8 +31,11 @@ object IppPrinterDiscovery {
         val model: String,
         val path: String = "/ipp/print",
         val formats: String = "",
+        /** Use Color=T/F from the mDNS TXT record, falling back to URF capabilities. */
         val color: Boolean? = null,
+        /** URF capability string from the mDNS TXT record. */
         val urf: String = "",
+        /** Track advertised TLS support for connection fallback. */
         val tlsSupported: Boolean = false,
     ) {
         val key: String get() = "$host:$port"
@@ -84,6 +87,7 @@ object IppPrinterDiscovery {
                 enqueueResolve(info)
             }
             override fun onServiceLost(info: NsdServiceInfo) {
+                // Keep the last resolved result so a transient mDNS loss does not empty the UI.
                 AppLog.d(TAG, "lost (retained): ${info.serviceName}")
             }
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
@@ -136,8 +140,10 @@ object IppPrinterDiscovery {
     fun getPrinters(): List<DiscoveredPrinter> =
         printers.values.sortedWith(compareBy({ it.name.lowercase() }, { it.host }))
 
+    /** Use discovery hints if the preflight IPP query fails. */
     fun colorHint(host: String, port: Int): Boolean? = printers["$host:$port"]?.color
 
+    /** Collect format, URF, color and path hints from this discovery pass. */
     fun hintsFor(host: String, port: Int): DiscoveryHints? {
         val p = printers["$host:$port"] ?: return null
         val formats = p.formats.split(',')
@@ -159,6 +165,7 @@ object IppPrinterDiscovery {
         if (!subnetProbeRunning.compareAndSet(false, true)) return
         val appCtx = ctx.applicationContext
         Thread {
+            // Restore DocuCraft's identity before creating the worker pool.
             PluginIdentity.claim()
             val localAddress = findLocalIpv4(appCtx)
             if (localAddress == null) {
@@ -195,7 +202,7 @@ object IppPrinterDiscovery {
                         printers.putIfAbsent(printer.key, printer)
                         AppLog.i(TAG, "subnet probe found: $printer")
                     } catch (_: java.io.IOException) {
-                        return@execute
+                        return@execute // No printer answered at this address.
                     } catch (error: SecurityException) {
                         AppLog.w(TAG, "Printer permission expired", error)
                     }
@@ -211,7 +218,7 @@ object IppPrinterDiscovery {
         }.start()
     }
 
-    @Suppress("DEPRECATION")
+    @Suppress("DEPRECATION") // API 27 firmware exposes interfaces via ConnectivityManager.allNetworks.
     private fun findLocalIpv4(ctx: Context): Inet4Address? {
         return try {
             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -238,7 +245,7 @@ object IppPrinterDiscovery {
         }
     }
 
-    @Suppress("DEPRECATION")
+    @Suppress("DEPRECATION") // Supernote API 27 needs the serial ResolveListener API.
     private fun resolveNext() {
         val token = lifecycleToken
         val mgr = nsdManager ?: run {
@@ -320,6 +327,7 @@ object IppPrinterDiscovery {
         }
     }
 
+    // --- Default printer persistence ---
     private const val PREFS_NAME = AppSettings.NAME
     private const val KEY_DEFAULT_HOST = "default_printer_host"
     private const val KEY_DEFAULT_PORT = "default_printer_port"

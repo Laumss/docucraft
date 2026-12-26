@@ -16,6 +16,8 @@ struct OrderCtx {
     ReadingOrder* out;
 };
 
+// Top to bottom; boxes on one visual line (vertical overlap over half the
+// smaller height) left to right.
 void emitLeaf(OrderCtx& c, std::vector<int> ids) {
     if (ids.empty()) return;
     const auto& bx = c.boxes;
@@ -45,6 +47,8 @@ void emitLeaf(OrderCtx& c, std::vector<int> ids) {
     c.out->regions.push_back(bounds);
 }
 
+// Width that three quarters of the boxes stay under: the line width of a
+// text column even with many short last lines.
 float typicalWidth(const OrderCtx& c, std::vector<int> ids) {
     if (ids.empty()) return 0;
     std::vector<float> w;
@@ -54,6 +58,10 @@ float typicalWidth(const OrderCtx& c, std::vector<int> ids) {
     return w[k];
 }
 
+// A vertical corridor at least minGutter wide between boxes left and right
+// of it, crossed by boxes holding at most 40% of the text height, with text
+// columns (not narrow table cells) on both sides. Boxes crossing it must span
+// the page there: column text beside one means another column layout.
 bool findGutter(const OrderCtx& c, const std::vector<int>& ids, float* gutter) {
     float x0 = 1e9f, x1 = -1e9f, total = 0;
     for (int id : ids) {
@@ -78,7 +86,7 @@ bool findGutter(const OrderCtx& c, const std::vector<int>& ids, float* gutter) {
         const float corridor = rmin - lmax;
         if (corridor < c.minGutter || left < 0.1f * total || right < 0.1f * total) continue;
         if (cross > 0.4f * total) continue;
-        if (!candidates.empty() && lmax == lastL && rmin == lastR) continue;
+        if (!candidates.empty() && lmax == lastL && rmin == lastR) continue;   // same corridor
         lastL = lmax;
         lastR = rmin;
         candidates.push_back({x, cross, corridor});
@@ -115,6 +123,10 @@ bool findGutter(const OrderCtx& c, const std::vector<int>& ids, float* gutter) {
     return false;
 }
 
+// The page head (title, authors side by side, affiliations) ends at a wide
+// blank band in the upper part of the page; cut there before looking for
+// the body's columns, or the second author would be read after the left
+// column. Returns the index into byY where the body starts, or 0.
 size_t headCut(const OrderCtx& c, const std::vector<int>& byY, float lineH) {
     const auto& bx = c.boxes;
     float top = 1e9f, bottom = -1e9f;
@@ -171,6 +183,8 @@ void orderRegion(OrderCtx& c, std::vector<int> ids, int depth) {
         flush();
         return;
     }
+    // No gutter: cut at the widest blank band (at least a line high), so
+    // the parts above and below may find gutters of their own.
     std::vector<int> byY = ids;
     std::stable_sort(byY.begin(), byY.end(), [&](int a, int b) { return bx[a].y0 < bx[b].y0; });
     std::vector<float> heights;
@@ -189,7 +203,7 @@ void orderRegion(OrderCtx& c, std::vector<int> ids, int depth) {
     orderRegion(c, std::vector<int>(byY.begin() + (long)cut, byY.end()), depth + 1);
 }
 
-}
+}  // namespace
 
 ReadingOrder readingOrder(const std::vector<ReadingBox>& boxes, float minGutter) {
     ReadingOrder out;
@@ -229,6 +243,8 @@ std::vector<ReadingFraction> inlineFractions(const std::vector<ReadingLine>& lin
                 return r.y0 >= a.baseline && r.y1 < b.baseline && r.y1 - r.y0 < 0.2f * em &&
                        r.x0 <= left + 1 && r.x1 >= right - 1 && boxWidth(r) <= right - left + 2 * em;
             });
+            // Without a bar, require compact, centered pieces sharing a
+            // baseline with adjacent text of a larger size.
             if (!ruled && (std::fabs(a.x0 + a.x1 - b.x0 - b.x1) > 0.6f * em ||
                            dy > 1.65f * size)) continue;
             const float mid = (a.baseline + b.baseline) * 0.5f;
@@ -263,9 +279,10 @@ float median(std::vector<float> v) {
     return v[v.size() / 2];
 }
 
+// Footnotes and captions are usually 10-20% smaller than the body.
 bool similarSize(float a, float b) { return std::fabs(a - b) <= 0.07f * std::max(a, b); }
 
-}
+}  // namespace
 
 std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
                               std::vector<ReadingParagraph>* paragraphs) {
@@ -274,6 +291,8 @@ std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
     paragraphs->clear();
     if (n == 0) return paraOf;
 
+    // Per region: the usual left edge (most frequent x0), the right edge
+    // (85th percentile of x1) and the line pitch (median baseline step).
     std::map<int, std::vector<size_t>> byRegion;
     for (size_t i = 0; i < n; ++i) byRegion[lines[i].region].push_back(i);
     std::map<int, RegionMetrics> metrics;
@@ -307,6 +326,8 @@ std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
         m.pitch = pitches.size() >= 3 ? median(pitches) : 0;
         metrics[entry.first] = m;
     }
+    // Body size: the most common line size. Only body text continues
+    // across columns and pages; headings and captions do not.
     std::map<int, int> sizeCount;
     for (const auto& l : lines) ++sizeCount[(int)std::lround(l.size * 2)];
     int bodyKey = 0, bodyCount = 0;
@@ -326,6 +347,8 @@ std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
         return lm > 2 * em && rm > 2 * em && std::fabs(lm - rm) < 1.5f * em;
     };
 
+    // contX: left edge of continuation lines, relative to the region's left
+    // edge (a paragraph resumed in the next column keeps its indent).
     struct Para { size_t last = 0; int lines = 0; float contX = -1; };
     std::vector<Para> paras;
     auto start = [&](size_t i, bool item) {
@@ -346,8 +369,10 @@ std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
     };
 
     start(0, lines[0].itemTextX >= 0);
+    // The previous visual line: pieces on one baseline (MuPDF splits a line
+    // at a wide gap, e.g. after a sentence) count as one line.
     ReadingLine prev = lines[0];
-    std::vector<size_t> fragments;
+    std::vector<size_t> fragments;   // since the last real line
     for (size_t i = 1; i < n; ++i) {
         ReadingLine l = lines[i];
         const ReadingLine piece = lines[i - 1];
@@ -356,7 +381,7 @@ std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
                 prev.x0 = std::min(prev.x0, l.x0);
                 prev.x1 = std::max(prev.x1, l.x1);
                 prev.sentenceEnd = l.sentenceEnd;
-                prev.bold = prev.bold && l.bold;
+                prev.bold = prev.bold && l.bold;   // a bold run-in title does not make the line bold
             } else {
                 prev = l;
             }
@@ -376,6 +401,9 @@ std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
             if (opens) { start(i, true); advance(false); continue; }
         }
         if (l.region != prev.region) {
+            // Column or page change. Resume the last paragraph of this size
+            // when it ran to its column edge without ending a sentence;
+            // footnotes (another size) may sit between.
             size_t q = i;
             for (size_t k = i; k-- > 0 && i - k <= 40;) {
                 if (lines[k + 1].breakBefore) break;
@@ -386,6 +414,8 @@ std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
                 const ReadingLine& last = lines[q];
                 const int para = paraOf[q];
                 const RegionMetrics& lm = metrics[last.region];
+                // A body line (not a heading alone in its region) that ran
+                // to the column edge.
                 resume = paras[para].last == q && !last.sentenceEnd &&
                          last.x1 - last.x0 >= 15 * std::max(1.0f, last.size) &&
                          last.x1 >= lm.right - 2 * std::max(1.0f, last.size) &&
@@ -401,8 +431,15 @@ std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
         Para& open = paras[cur];
         const float step = l.baseline - prev.baseline;
         const float pitch = pitchFor(l);
+        // Off the baseline grid and narrow: a fraction's numerator or
+        // denominator, a sub- or superscript MuPDF set apart. It stays in
+        // the paragraph; the next line is judged against the real line.
+        // Not a fragment: the start of a line that goes on (a run-in title
+        // after a paragraph gap) or a bold label.
         const bool lineGoesOn = i + 1 < n && std::fabs(lines[i + 1].baseline - l.baseline) < 0.3f * em &&
                                 lines[i + 1].x0 >= l.x1 - 1.0f;
+        // Body-size pieces count only between two lines (a numerator); a
+        // short line after a paragraph gap is a line of its own.
         const bool small = l.size < 0.9f * prev.size;
         if (pitch > 0 && l.x1 - l.x0 <= 6 * em && step > -1.5f * em && step < 1.5f * pitch &&
             !lineGoesOn && l.bold == prev.bold && (small || std::fabs(step) < 0.75f * pitch) &&
@@ -412,23 +449,28 @@ std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
             fragments.push_back(i);
             continue;
         }
+        // A fraction at the start of this line: the line starts there.
         for (size_t k : fragments)
             if (std::fabs(lines[k].baseline - l.baseline) < 0.75f * em && lines[k].x1 <= l.x0 + 1.0f)
                 l.x0 = std::min(l.x0, lines[k].x0);
         fragments.clear();
+        // Pieces of one visual line (a bold run-in title and its text, a gap).
         if (std::fabs(l.baseline - piece.baseline) < 0.3f * em && l.x0 >= piece.x1 - 1.0f) {
-            paraOf[i] = cur;
+            paraOf[i] = cur;   // not a new line: the indent of line two stays unset
             open.last = i;
             advance(true);
             continue;
         }
         if (!similarSize(l.size, prev.size) || l.bold != prev.bold) { start(i, false); advance(false); continue; }
         if (step < 0.3f * em || (pitch > 0 && step > 1.4f * pitch)) { start(i, false); advance(false); continue; }
+        // A sentence ends and the next line's first word would have fitted
+        // after it: the line ended on purpose (justified or ragged).
         if (prev.sentenceEnd && prev.x1 + l.firstWordW + 0.3f * em < m.right) {
             start(i, false);
             advance(false);
             continue;
         }
+        // A display formula (or other strongly indented line) stands alone.
         if (prev.x0 > m.left + 3 * em && l.x0 <= m.left + 0.5f * em) { start(i, false); advance(false); continue; }
         const bool cl = centered(l), cp = centered(prev);
         if (cl || cp) {
@@ -444,6 +486,8 @@ std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
             advance(false);
             continue;
         }
+        // Second line of the paragraph. A first line far short of the
+        // column edge was a paragraph of its own.
         if (prev.x1 < m.left + 0.6f * (m.right - m.left) &&
             (prev.x0 <= m.left + 0.5f * em || l.x0 > m.left + 0.8f * em)) {
             start(i, false);
@@ -456,4 +500,4 @@ std::vector<int> segmentLines(const std::vector<ReadingLine>& lines,
     return paraOf;
 }
 
-}
+}  // namespace docucraft

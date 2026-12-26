@@ -39,12 +39,14 @@ fun SupernoteSdkBridge.getCurrentFilePath(callback: (String?, String?) -> Unit) 
     }
 }
 
+/** Background grid preloading must not wait for foreground access or retry denied requests. */
 fun SupernoteSdkBridge.getCurrentFilePathQuiet(callback: (String?) -> Unit) {
     callHost("getCurrentFilePath", emptyList(), retryForeground = false) { pathValue, _ ->
         callback((pathValue as? String)?.takeIf { it.isNotBlank() })
     }
 }
 
+/** Zero-based PDF pages containing ink or shape annotations, for the grid and printing. */
 fun SupernoteSdkBridge.getMarkPagesQuiet(pdfPath: String, callback: (Set<Int>?) -> Unit) {
     callHost("getMarkPages", listOf(pdfPath), retryForeground = false) { value, error ->
         if (error != null) AppLog.w(TAG, "getMarkPages(${File(pdfPath).name}): $error")
@@ -52,6 +54,7 @@ fun SupernoteSdkBridge.getMarkPagesQuiet(pdfPath: String, callback: (Set<Int>?) 
     }
 }
 
+/** Render the annotation layer for zero-based [page] from the mark file at [width]. */
 fun SupernoteSdkBridge.exportMarkLayer(markPath: String, page: Int, pngPath: String, width: Int, callback: (Boolean, String?) -> Unit) {
     File(pngPath).parentFile?.mkdirs()
     callHost("getPageSize", listOf(markPath, page), retryForeground = false) { sizeValue, _ ->
@@ -69,6 +72,7 @@ fun SupernoteSdkBridge.exportMarkLayer(markPath: String, page: Int, pngPath: Str
     }
 }
 
+/** Render zero-based [page] of the PDF open in the reader, including text annotations. */
 fun SupernoteSdkBridge.exportCurrentDocPage(
     pdfPath: String,
     page: Int,
@@ -105,6 +109,7 @@ fun SupernoteSdkBridge.exportCurrentDocPage(
     }
 }
 
+/** Quietly request the current zero-based page as in [getCurrentFilePathQuiet]. */
 fun SupernoteSdkBridge.getCurrentPageNumQuiet(callback: (Int?) -> Unit) {
     callHost("getCurrentPageNum", emptyList(), retryForeground = false) { pageValue, _ ->
         callback(when (pageValue) {
@@ -115,6 +120,7 @@ fun SupernoteSdkBridge.getCurrentPageNumQuiet(callback: (Int?) -> Unit) {
     }
 }
 
+/** Verify the global reader position against the file that opened conversion. */
 internal fun SupernoteSdkBridge.readPreviewPosition(path: String, done: (Int?, Int?) -> Unit) {
     getCurrentPageNumQuiet { page ->
         if (page == null) return@getCurrentPageNumQuiet done(null, null)
@@ -132,6 +138,7 @@ internal fun SupernoteSdkBridge.readPreviewPosition(path: String, done: (Int?, I
     }
 }
 
+/** Ask the host for the page count of the current document [path]. */
 fun SupernoteSdkBridge.getCurrentTotalPagesQuiet(path: String, callback: (Int?) -> Unit) {
     getCurrentFilePathQuiet { current ->
         if (current == null || !sameDocumentPath(current, path)) {
@@ -166,6 +173,10 @@ fun SupernoteSdkBridge.getCurrentDocumentDetails(
         }
         callHost("getCurrentPageNum", emptyList()) { pageValue, _ ->
             val page = (pageValue as? Number)?.toInt() ?: 0
+            // getCurrentTotalPages/getCurrentPageNum are host-global calls. Re-read
+            // the current path before pairing their result with the path captured
+            // at panel open; a file switch during IPC must not mix page metadata
+            // from the new document with the old source.
             getCurrentFilePath { currentPath, currentError ->
                 if (currentPath == null) {
                     callback(0, 0, currentError ?: Strings.t("current_file_empty"))
@@ -185,6 +196,7 @@ fun SupernoteSdkBridge.getNoteTotalPageNum(path: String, callback: (Int?, String
     }
 }
 
+/** Use getPageSize to determine note orientation. Width greater than height means landscape. */
 fun SupernoteSdkBridge.getPageLandscape(path: String, page: Int, callback: (Boolean?, String?) -> Unit) {
     callHost("getPageSize", listOf(path, page)) { value, error ->
         val size = value as? android.util.SizeF
@@ -230,6 +242,11 @@ fun SupernoteSdkBridge.exportRasterPage(
     }
 }
 
+/**
+ * Host-rendered page for a picker thumbnail. .mark renders at [width];
+ * generateNotePng has no size parameter, so .note pages come out full size
+ * and the caller scales them down.
+ */
 fun SupernoteSdkBridge.exportThumbnailPage(
     path: String,
     page: Int,
@@ -322,6 +339,7 @@ private fun SupernoteSdkBridge.enqueueLinkElements(
     }
 }
 
+/** Keep link areas for note page [page] so fast rendering can preserve their colors. */
 fun SupernoteSdkBridge.noteLinkAreas(path: String, page: Int, callback: (List<android.graphics.RectF>) -> Unit) {
     NoteLinkAreas.get(path, page)?.let {
         callback(it)
@@ -348,6 +366,8 @@ fun SupernoteSdkBridge.scanLinks(
     var pausedAt = -1
     fun scan(page: Int, cacheRetries: Int = 0) {
         if (closed || page >= total || !isCurrent(generation)) return
+        // Pause during printing and conversion. Fetching elements may require the host to process
+        // thousands of strokes per page.
         if (isPaused()) {
             if (pausedAt != page) {
                 pausedAt = page
@@ -361,11 +381,13 @@ fun SupernoteSdkBridge.scanLinks(
             pausedAt = -1
         }
         enqueueLinkElements(path, page, highPriority = false, isCurrent = { isCurrent(generation) }) { elements, error, release ->
+            // Give interactive jobs the queue between attempts, retaining the original page during cache pressure.
             if (elements == null && error == Strings.t("elements_releasing") && cacheRetries < 7) {
                 release()
                 mainHandler.postDelayed({ scan(page, cacheRetries + 1) }, 1_000L)
                 return@enqueueLinkElements
             }
+            // Cache link bounds here to avoid fetching elements again when recoloring.
             if (elements != null) NoteLinkAreas.put(path, page, NoteLinkAreas.fromElements(elements))
             if (elements != null && isCurrent(generation)) {
                 elements.forEach { element ->
@@ -385,6 +407,12 @@ fun SupernoteSdkBridge.scanLinks(
     scan(0)
 }
 
+/**
+ * Collect document handwriting into lightweight page-pixel data before
+ * releasing the Host trail cache. Read the companion mark directly when
+ * available so annotation pages use mark metadata rather than the document
+ * reader's current pagination cache.
+ */
 fun SupernoteSdkBridge.collectDocumentAnnotations(
     documentPath: String,
     callback: (List<PdfAnnotationExporter.Page>?, String?) -> Unit,

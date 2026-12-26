@@ -44,6 +44,8 @@ int hexVal(char c) {
     return -1;
 }
 
+// EPUB hrefs are URLs: percent-escapes must be decoded before matching a zip
+// entry name, and backslashes (seen in malformed books) normalised to '/'.
 std::string urlDecode(const std::string& in) {
     std::string out;
     out.reserve(in.size());
@@ -61,13 +63,21 @@ std::string urlDecode(const std::string& in) {
     return out;
 }
 
+// Resolve `href` (relative or absolute-in-container) against `baseDir`,
+// collapsing "." and ".." segments. `baseDir` must end in '/' or be empty.
+//
+// Without this, "../images/a.jpg" inside OEBPS/text/ch1.xhtml was pasted onto
+// the OPF dir verbatim and never matched a zip entry — images silently
+// vanished from the output.
 std::string resolvePath(const std::string& baseDir, const std::string& hrefIn) {
     std::string href = urlDecode(hrefIn);
 
+    // Strip URL fragment and query.
     size_t cut = href.find_first_of("#?");
     if (cut != std::string::npos) href = href.substr(0, cut);
     if (href.empty()) return "";
 
+    // A leading '/' means container-root-relative.
     std::string combined;
     if (href[0] == '/') combined = href.substr(1);
     else                combined = baseDir + href;
@@ -171,6 +181,11 @@ void registerFontsFromCss(const std::string& css, const std::string& baseDir,
                           Document* out, ZipReader* zip, Logger* log) {
     std::vector<FontFaceDecl> faces;
     collectFontFaces(css, &faces);
+    // The legacy layout has no italic slot (<em> uses synthetic oblique) and
+    // FamilyFontSlots keys only on bold, so an italic face registered under
+    // the family name would replace the upright one and set the whole book in
+    // italic. Register upright faces first; an italic face only stands in for
+    // a family that declares no upright face at all.
     std::stable_partition(faces.begin(), faces.end(),
                           [](const FontFaceDecl& f) { return !f.italic; });
     std::vector<std::string> uprightFamilies;
@@ -200,6 +215,8 @@ void registerFontsFromCss(const std::string& css, const std::string& baseDir,
         }
     }
 
+    // Sloppy EPUBs may put a font in the zip and reference its file-stem family
+    // without declaring @font-face. Bind those names explicitly.
     std::vector<std::string> refs;
     collectFamilyRefsLegacy(css, &refs);
     for (const auto& family : refs) {
@@ -224,6 +241,7 @@ bool readContainerOpfPath(ZipReader& zip, std::string* opfPath) {
     return !opfPath->empty();
 }
 
+// Iterate children whose local name matches, ignoring any prefix.
 std::vector<pugi::xml_node> childrenNamed(const pugi::xml_node& parent,
                                           const char* local) {
     std::vector<pugi::xml_node> out;
@@ -348,7 +366,7 @@ void parseEpubNcx(const std::string& rawXml, const std::string& ncxPath,
     if (map) collectNcxPoints(map, 1, ncxPath, out, spineByPath);
 }
 
-}
+}  // namespace
 
 bool epubContainsMath(const std::filesystem::path& path) {
     ZipReader zip;
@@ -406,6 +424,7 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
         return false;
     }
 
+    // Metadata
     auto md = opfDoc.select_node("//*[local-name()='metadata']").node();
     if (md) {
         for (auto t : md.children()) {
@@ -418,10 +437,15 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
         }
     }
 
+    // Actual font entries are authoritative. OPF manifests in real-world EPUBs
+    // commonly contain stale font records whose files are absent.
     std::vector<std::string> fontEntries;
     for (const auto& e : zip.entries())
         if (isFontPath(e)) fontEntries.push_back(e);
 
+    // The manifest inventories resources. Only stylesheets linked by a
+    // chapter participate in its cascade (see appendHtmlToDocument).
+    // Keep the font pre-scan for books with separate font declarations.
     std::string opfDir = parentPath(opfPath);
     std::map<std::string, std::string> idToHref;
     std::string navPath;
@@ -431,6 +455,8 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
             std::string href  = item.attribute("href").as_string();
             std::string media = item.attribute("media-type").as_string();
             if (id.empty() || href.empty()) continue;
+            // Read the nav property in this pass. A separate XPath lookup per
+            // asset makes the manifest scan quadratic for illustrated books.
             if (navPath.empty()) {
                 std::istringstream props(item.attribute("properties").as_string());
                 for (std::string prop; props >> prop;)
@@ -451,6 +477,10 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
             idToHref.emplace(std::move(id), std::move(href));
         }
     }
+    // The cover page is very often marked linear="no" (Calibre and Kindle
+    // exports both do it) even though every reader still shows it. Identify it
+    // from <guide><reference type="cover"> and <meta name="cover"> so the
+    // non-linear skip below can make an exception for it.
     std::string coverHref, coverId;
     if (auto guide = opfDoc.select_node("//*[local-name()='guide']").node()) {
         for (auto ref : childrenNamed(guide, "reference")) {
@@ -470,18 +500,23 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
         }
     }
 
+    // Spine: order of itemrefs.
     auto spine = opfDoc.select_node("//*[local-name()='spine']").node();
     if (!spine) {
         if (log) log->log(LogLevel::Warn, "epub", "OPF has no spine");
-        return true;
+        return true;  // empty doc, no content
     }
     bool firstItemref = true;
     std::vector<std::string> spinePaths;
     EpubFootnoteStats footnotes;
     for (auto ir : childrenNamed(spine, "itemref")) {
+        // Cancelled job: stop reading chapters, the pipeline discards the
+        // partial document.
         if (currentJobCancelled()) break;
         std::string idref = ir.attribute("idref").as_string();
 
+        // Is this the cover page? Match by guide href, by the meta cover id,
+        // or by being the very first spine entry (the usual cover slot).
         auto href_it = idToHref.find(idref);
         bool isCover = false;
         if (href_it != idToHref.end()) {
@@ -490,6 +525,9 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
                    || (!coverId.empty() && idref == coverId);
         }
 
+        // linear="no" marks non-linear content (copyright pages, note
+        // collections, ad pages): reachable only by explicit link, and not
+        // part of the reading flow. The cover is the standard exception.
         const char* linear = ir.attribute("linear").as_string();
         bool nonLinear = linear && (std::strcmp(linear, "no") == 0
                                     || std::strcmp(linear, "No") == 0
@@ -502,6 +540,7 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
 
         if (href_it == idToHref.end()) continue;
 
+        // Resolve (and URL-decode / strip fragment) against the OPF dir.
         std::string docPath = resolvePath(opfDir, href_it->second);
         if (docPath.empty()) continue;
 
@@ -514,6 +553,9 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
     }
     if (currentJobCancelled()) return false;
 
+    // EPUB 3 stores the navigable table of contents in the manifest item's
+    // properties="nav" XHTML file. EPUB 2 uses spine@toc and an NCX file.
+    // Read both formats so image-only chapters still receive real bookmarks.
     std::map<std::string, int> spineByPath;
     for (size_t i = 0; i < spinePaths.size(); ++i)
         spineByPath.emplace(spinePaths[i], (int)i);
@@ -522,6 +564,8 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
         if (zip.readText(navPath, &navXml))
             parseEpub3Nav(navXml, navPath, out, spineByPath, log);
     }
+    // Books carrying both read the NCX only when the nav gave nothing;
+    // reading both duplicated every bookmark.
     const std::string tocId = spine.attribute("toc").as_string();
     auto tocIt = idToHref.find(tocId);
     if (tocIt != idToHref.end() && out->epubToc.empty()) {
@@ -540,6 +584,8 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
 
     int first = 0, end = (int)spinePaths.size();
     if (scoped) {
+        // A chapter may span several files or share both boundaries with other chapters.
+        // Read the following spine file only if its first anchor ends this chapter.
         bool found = preview->chapter == "front";
         for (size_t i = 0; i < out->epubToc.size(); ++i) {
             const auto& entry = out->epubToc[i];
@@ -565,6 +611,7 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
         }
         const auto docDir = parentPath(docPath);
         HtmlToDocContext ctx{docPath, sourceSpineIndex, log, nullptr, &footnotes};
+        // Match MuPDF: the resolved reader margins already define the page box.
         ctx.useBodyPageMargins = false;
         ctx.deferImages = imagePaths != nullptr;
         ctx.readImage = [&](const auto& src, auto* data) {
@@ -587,6 +634,8 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
         for (size_t bi = blocksBefore; bi < out->blocks.size(); ++bi) {
             if (currentJobCancelled()) return false;
             auto& block = out->blocks[bi];
+            // Match the reader CSS in the MuPDF path. Body paragraphs follow
+            // the chosen spacing, while headings and quotes retain their gaps.
             if (block.kind == BlockKind::Paragraph && block.quoteDepth == 0) {
                 block.cssLineHeightMul = -1;
                 block.cssMarginTopEm = block.cssMarginBottomEm = -1;
@@ -621,6 +670,11 @@ bool parseEpub(const std::filesystem::path& path, Document* out, Logger* log,
         log->log(LogLevel::Info, "epub", msg);
     }
 
+    // Books converted from plain text (common for Chinese web novels and
+    // Gutenberg's CJK texts) carry chapter titles as bare <p>第一回…</p>.
+    // When such paragraphs outnumber the real headings (a title page and a
+    // licence <h2> do not count for much), promote them by the TXT chapter
+    // rule — at least three, so a stray match is ignored.
     {
         size_t headings = 0;
         std::vector<std::pair<size_t, int>> candidates;
@@ -679,6 +733,7 @@ bool parseEpubComic(const std::filesystem::path& path, ComicDocument* doc, Logge
             imageEntries.push_back(e);
     }
 
+    // Natural order, not lexicographic: page10.jpg must follow page2.jpg.
     std::sort(imageEntries.begin(), imageEntries.end(), natsort::less);
 
     doc->title = path.stem().u8string();
@@ -704,4 +759,4 @@ bool parseEpubComic(const std::filesystem::path& path, ComicDocument* doc, Logge
     return true;
 }
 
-}
+}  // namespace docucraft

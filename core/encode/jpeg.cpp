@@ -22,11 +22,13 @@ bool encodeJpegGray(const Bitmap8& src, int quality, std::vector<uint8_t>* out) 
     out->clear();
 
 #if DOCUCRAFT_JPEG_DIRECT
+    // Baseline + fast DCT through that libjpeg directly (see jpeg_libjpeg.cpp).
     if (detail::encodeGrayBaseline(src.pixels.data(), src.width, src.height,
                                    src.width, quality, out))
         return true;
     out->clear();
 #endif
+    // Fallback: MuPDF's writer (progressive JPEG, slower to encode and decode).
     fz_context* ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
     if (!ctx) return false;
 
@@ -70,4 +72,4 @@ bool encodeJpegGray(const Bitmap8& src, int quality, std::vector<uint8_t>* out) 
     return ok;
 }
 
-}
+}  // namespace docucraft

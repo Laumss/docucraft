@@ -24,8 +24,8 @@ struct EvidenceDevice {
 
 EvidenceDevice* evd(fz_device* dev) { return reinterpret_cast<EvidenceDevice*>(dev); }
 
-constexpr float kThinRule = 2.5f;
-constexpr float kMinRule = 4.0f;
+constexpr float kThinRule = 2.5f;   // thickest filled rectangle read as a rule, pt
+constexpr float kMinRule = 4.0f;    // shortest rule, pt
 
 bool nearWhite(fz_context* ctx, fz_colorspace* cs, const float* color) {
     if (!cs || !color) return false;
@@ -39,6 +39,8 @@ bool nearWhite(fz_context* ctx, fz_colorspace* cs, const float* color) {
     } fz_catch(ctx) {}
     return ok && gray >= 0.95f;
 }
+
+// ---- Ruling lines ---------------------------------------------------------
 
 struct SubPath {
     std::vector<fz_point> pts;
@@ -121,12 +123,14 @@ void recordFill(fz_context* ctx, PdfTableEvidence* ev, const fz_path* path, fz_m
         const fz_rect b = pointsBounds(s.pts);
         const float w = b.x1 - b.x0, h = b.y1 - b.y0;
         if (hasDiagonal(s)) {
+            // Glyph-sized outlines are drawn text (ticks, math), not artwork.
             if (std::max(w, h) >= 6.0f) ev->artwork.push_back(b);
             continue;
         }
         if (std::min(w, h) <= kThinRule && std::max(w, h) >= kMinRule) {
             addRule(ev, b.x0, b.y0, b.x1, b.y1);
         } else if (isAxisRect(s) && w >= kMinRule && h >= kMinRule) {
+            // Shaded cell or header band: its edges are cell boundaries.
             addRule(ev, b.x0, b.y0, b.x1, b.y0);
             addRule(ev, b.x0, b.y1, b.x1, b.y1);
             addRule(ev, b.x0, b.y0, b.x0, b.y1);
@@ -140,7 +144,7 @@ void recordStroke(fz_context* ctx, PdfTableEvidence* ev, const fz_path* path,
                   fz_colorspace* cs, const float* color, float alpha) {
     if (alpha <= 0.05f || nearWhite(ctx, cs, color)) return;
     const float width = stroke ? stroke->linewidth * fz_matrix_expansion(ctm) : 1.0f;
-    if (width > 4.0f) return;
+    if (width > 4.0f) return;   // highlighter strokes, not rules
     for (const auto& s : subpaths(ctx, path, ctm)) {
         if (s.pts.size() >= 2 && hasDiagonal(s)) {
             const fz_rect b = pointsBounds(s.pts);
@@ -158,6 +162,8 @@ void recordStroke(fz_context* ctx, PdfTableEvidence* ev, const fz_path* path,
         }
     }
 }
+
+// ---- Tagged structure -----------------------------------------------------
 
 int currentSegment(PdfTableEvidence* ev) {
     if (ev->newSegment || ev->segments.empty()) {
@@ -183,7 +189,7 @@ void recordText(fz_context* ctx, PdfTableEvidence* ev, const fz_text* text, fz_m
     for (const fz_text_span* span = text->head; span; span = span->next) {
         for (int i = 0; i < span->len; ++i) {
             const fz_text_item& item = span->items[i];
-            if (item.ucs < 0) continue;
+            if (item.ucs < 0) continue;   // second glyph of one character
             if (item.ucs > 32) {
                 ++ev->textChars;
                 ev->invisibleChars += invisible;
@@ -214,6 +220,8 @@ void recordImage(PdfTableEvidence* ev, fz_matrix ctm) {
     mark.segment = currentSegment(ev);
     ev->images.push_back(mark);
 }
+
+// ---- Forwarding device ----------------------------------------------------
 
 void dFillPath(fz_context* ctx, fz_device* dev, const fz_path* path, int evenOdd, fz_matrix ctm,
                fz_colorspace* cs, const float* color, float alpha, fz_color_params cp) {
@@ -314,7 +322,9 @@ void dBeginMetatext(fz_context* ctx, fz_device* dev, fz_metatext meta, const cha
 }
 void dEndMetatext(fz_context* ctx, fz_device* dev) { fz_end_metatext(ctx, evd(dev)->target); }
 
-struct Seg { float pos, a, b; };
+// ---- Grid reconstruction --------------------------------------------------
+
+struct Seg { float pos, a, b; };   // H: y, x0, x1; V: x, y0, y1
 
 std::vector<Seg> mergeSegments(std::vector<Seg> segs) {
     std::sort(segs.begin(), segs.end(), [](const Seg& l, const Seg& r) {
@@ -407,6 +417,8 @@ void ruledTables(const PdfTableEvidence& ev, fz_rect page, std::vector<PdfTable>
         for (const auto& s : cv) { xs.push_back(s.pos); vy0 = std::min(vy0, s.a); vy1 = std::max(vy1, s.b); }
         ys = clusterPositions(ys, 3.0f);
         xs = clusterPositions(xs, 3.0f);
+        // Open tables: no outer vertical (or horizontal) border. The rules
+        // of the other direction still mark where the table ends.
         if (hx0 < xs.front() - 3.0f) xs.insert(xs.begin(), hx0);
         if (hx1 > xs.back() + 3.0f) xs.push_back(hx1);
         if (vy0 < ys.front() - 3.0f) ys.insert(ys.begin(), vy0);
@@ -449,7 +461,11 @@ void ruledTables(const PdfTableEvidence& ev, fz_rect page, std::vector<PdfTable>
             for (int r = 0; r + 1 < R; ++r)
                 if (cells.find(r * C + c) != cells.find((r + 1) * C + c)) { multiCol = true; break; }
         if (regions.size() < 3 || !multiRow || !multiCol) continue;
+        // Plot axes with grid lines and block diagrams also form grids; the
+        // curves and arrows drawn inside them give them away.
         const fz_rect gridBox{xs.front(), ys.front(), xs.back(), ys.back()};
+        // A single diagonal (a split header cell in Chinese tables) is fine;
+        // two long curves across the grid are plotted data.
         const float span = 0.15f * std::min(gridBox.x1 - gridBox.x0, gridBox.y1 - gridBox.y0);
         int art = 0, longArt = 0;
         for (const auto& a : ev.artwork) {
@@ -463,6 +479,8 @@ void ruledTables(const PdfTableEvidence& ev, fz_rect page, std::vector<PdfTable>
         PdfTable table;
         table.source = "ruled";
         table.bbox = {xs.front(), ys.front(), xs.back(), ys.back()};
+        // Rows wholly covered by spans from above are dropped; row spans
+        // count the rows that stay.
         std::vector<int> keptBefore(R + 1, 0);
         for (int r = 0; r < R; ++r) {
             bool real = false;
@@ -492,12 +510,17 @@ void ruledTables(const PdfTableEvidence& ev, fz_rect page, std::vector<PdfTable>
     }
 }
 
+// ---- Rule-only (booktabs) tables ------------------------------------------
+
 struct TextRow {
     float baseline = 0;
+    // Words joined across gaps under 0.45 em: tight numeric columns stay
+    // apart, words of one cell stay together.
     std::vector<fz_rect> segments;
-    int wide = 1;
+    int wide = 1;                    // parts separated by gaps of 1 em or more
 };
 
+// Text rows of the glyphs whose centers lie in box, top to bottom.
 std::vector<TextRow> textRows(const PdfTableEvidence& ev, fz_rect box, float* em) {
     std::vector<const PdfGlyph*> gs;
     std::vector<float> sizes;
@@ -518,6 +541,7 @@ std::vector<TextRow> textRows(const PdfTableEvidence& ev, fz_rect box, float* em
         if (clusters.empty() || g->y - clusters.back().front()->y > 0.35f * *em) clusters.emplace_back();
         clusters.back().push_back(g);
     }
+    // A footnote mark or superscript on its own baseline joins its row.
     for (size_t k = 0; k < clusters.size() && clusters.size() > 1;) {
         if (clusters[k].size() > 3) { ++k; continue; }
         const float y = clusters[k].front()->y;
@@ -551,6 +575,11 @@ std::vector<TextRow> textRows(const PdfTableEvidence& ev, fz_rect box, float* em
     return rows;
 }
 
+// Tables drawn with horizontal rules only (top, mid and bottom rules):
+// rules sharing their left and right ends frame bands of text; bands whose
+// rows split into cells are table bands, and runs of them form a table.
+// Columns are the gaps that the body rows (the band with most rows) leave
+// open; a segment crossing gaps spans columns.
 void booktabsTables(const PdfTableEvidence& ev, fz_rect page, const std::vector<PdfTable>& existing,
                     std::vector<PdfTable>* out, int* candidates) {
     std::vector<Seg> hs;
@@ -580,8 +609,9 @@ void booktabsTables(const PdfTableEvidence& ev, fz_rect page, const std::vector<
             Band b;
             b.top = g[k].pos;
             b.bottom = g[k + 1].pos;
-            if (b.bottom - b.top < 4.0f) continue;
+            if (b.bottom - b.top < 4.0f) continue;   // double rule
             b.rows = textRows(ev, {x0 - 2, b.top + 0.5f, x1 + 2, b.bottom - 0.5f}, &b.em);
+            // A caption or paragraph between two tables has no wide gaps.
             int split = 0;
             for (const auto& row : b.rows) split += row.wide >= 2;
             b.table = !b.rows.empty() && split * 2 >= (int)b.rows.size();
@@ -592,6 +622,8 @@ void booktabsTables(const PdfTableEvidence& ev, fz_rect page, const std::vector<
             size_t end = k;
             while (end < bands.size() && bands[end].table) ++end;
             ++*candidates;
+            // Header: the first band, when rules divide the table; the
+            // other bands are the body.
             const size_t body = end - k >= 2 ? k + 1 : k;
             const float em = bands[body].em;
             const fz_rect box{x0, bands[k].top, x1, bands[end - 1].bottom};
@@ -608,6 +640,9 @@ void booktabsTables(const PdfTableEvidence& ev, fz_rect page, const std::vector<
                     std::fprintf(stderr, "  booktabs rejected %s %.0f,%.0f,%.0f,%.0f\n", why, box.x0, box.y0, box.x1, box.y1);
             };
             if (clash) { reject("overlap or artwork"); continue; }
+            // Column gaps: x ranges at most 15% of the body rows cover.
+            // Rows of one segment (group labels across the table: "Ours",
+            // "Published") do not count.
             const int steps = std::max(1, (int)std::ceil((x1 - x0) * 2));
             std::vector<int> cover(steps + 1, 0);
             float lo = 1e9f, hi = -1e9f;
@@ -626,7 +661,7 @@ void booktabsTables(const PdfTableEvidence& ev, fz_rect page, const std::vector<
                 }
             }
             const int allowed = (int)(0.15f * splitRows);
-            std::vector<float> cuts;
+            std::vector<float> cuts;   // gap centers
             int runStart = -1;
             for (int i = 0; i <= steps; ++i) {
                 const float x = x0 + i * 0.5f;
@@ -648,6 +683,8 @@ void booktabsTables(const PdfTableEvidence& ev, fz_rect page, const std::vector<
                 while (c + 1 < C && x > colX[c + 1]) ++c;
                 return c;
             };
+            // Rows of all table bands, with row boundaries halfway between
+            // baselines (the rules close the first and last rows).
             struct RowRef { const TextRow* row; bool header; };
             std::vector<RowRef> rows;
             for (size_t j = first; j < end; ++j)
@@ -664,8 +701,10 @@ void booktabsTables(const PdfTableEvidence& ev, fz_rect page, const std::vector<
                                    : (rows[r].row->baseline + rows[r + 1].row->baseline) * 0.5f;
                 std::vector<PdfTableCell> cells(C);
                 std::vector<int> spanEnd(C, -1);
-                std::vector<float> textX0(C, 1e9f), textX1(C, -1e9f);
+                std::vector<float> textX0(C, 1e9f), textX1(C, -1e9f);   // extent of the cell's text
                 for (const auto& s : rows[r].row->segments) {
+                    // Columns the segment really covers: a header a little
+                    // wider than its column does not span the neighbour.
                     int a = -1, z = -1;
                     const float need = std::max(0.5f * em, 0.25f * (s.x1 - s.x0));
                     for (int c = 0; c < C; ++c) {
@@ -686,6 +725,7 @@ void booktabsTables(const PdfTableEvidence& ev, fz_rect page, const std::vector<
                     cell.header = rows[r].header;
                     const int z = std::max(c, spanEnd[c]);
                     cell.colspan = z - c + 1;
+                    // Text running past the column line stays in this cell.
                     cell.rect = {std::min(colX[c], textX0[c] - 0.5f), top,
                                  std::max(colX[z + 1], textX1[c] + 0.5f), bottom};
                     filled += spanEnd[c] >= 0;
@@ -738,6 +778,9 @@ int spanAttribute(fz_context* ctx, pdf_obj* elem, const char* name) {
 
 struct CellBox { fz_rect box = fz_empty_rect; bool th = false; };
 
+// Rebuild a tagged table from the structure tree: every TR (also under
+// THead/TBody/TFoot) and every TD/TH, empty ones included, placed on a grid
+// with ColSpan/RowSpan. Glyph evidence supplies each cell's page rectangle.
 bool treeTable(fz_context* ctx, pdf_document* pdf, const std::vector<std::pair<int, int>>& path,
                const std::map<std::string, CellBox>& boxes, PdfTable* out) {
     bool ok = false;
@@ -786,7 +829,8 @@ bool treeTable(fz_context* ctx, pdf_document* pdf, const std::vector<std::pair<i
                 }
             };
             visit(node);
-            std::vector<std::vector<int>> slot;
+            // HTML table placement: each cell takes the first free grid slot.
+            std::vector<std::vector<int>> slot;   // -1 free, -2 covered, >=0 cell start
             std::vector<std::vector<const TagCell*>> starts;
             int cols = 0;
             for (size_t r = 0; r < rows.size(); ++r) {
@@ -826,7 +870,7 @@ bool treeTable(fz_context* ctx, pdf_document* pdf, const std::vector<std::pair<i
                         cell.colspan = std::min(tc->colspan, cols - c);
                         cell.rowspan = std::min(tc->rowspan, (int)(gridRows - r));
                         auto it = boxes.find(tc->key);
-                        if (it == boxes.end()) continue;
+                        if (it == boxes.end()) continue;   // tagged but empty
                         cell.rect = fz_expand_rect(it->second.box, 0.8f);
                         out->bbox = fz_is_empty_rect(out->bbox) ? it->second.box
                                                                 : fz_union_rect(out->bbox, it->second.box);
@@ -861,6 +905,10 @@ void taggedTables(const PdfTableEvidence& ev, fz_context* ctx, fz_document* doc,
             out->push_back(std::move(table));
             continue;
         }
+        // No usable structure tree: rows and cells from the glyph paths.
+        // Kid indices are not columns (TRs may hold Artifacts, empty cells
+        // draw nothing), so the cell indices seen anywhere in the table
+        // become the columns, in order.
         std::map<std::vector<int>, std::map<int, const CellBox*>> rows;
         std::vector<int> cellIdx;
         std::map<std::string, std::vector<int>> keyPath;
@@ -897,6 +945,11 @@ void taggedTables(const PdfTableEvidence& ev, fz_context* ctx, fz_document* doc,
     }
 }
 
+
+// ---- Structure resolution -------------------------------------------------
+
+// Index of elem in its parent's K, as MuPDF reports it (get_struct_index in
+// pdf-op-run.c).
 int structIndex(fz_context* ctx, pdf_obj* elem) {
     pdf_obj* p = pdf_dict_get(ctx, elem, PDF_NAME(P));
     if (!p) return 0;
@@ -918,6 +971,8 @@ PdfStructPath elementPath(fz_context* ctx, pdf_obj* roleMap, pdf_obj* root, pdf_
     return PdfStructPath(rev.rbegin(), rev.rend());
 }
 
+// Elements owning MCIDs of the page's own content stream, with the number of
+// MCIDs each owns.
 std::map<PdfStructPath, int> directMcids(fz_context* ctx, fz_document* doc, int pageNumber) {
     std::map<PdfStructPath, int> out;
     pdf_document* pdf = ctx && doc ? pdf_specifics(ctx, doc) : nullptr;
@@ -964,6 +1019,7 @@ bool isInlineStructure(int t) {
     }
 }
 
+// Block-level element owning content drawn under owner; -1 for artifacts.
 int resolveElement(PdfTableEvidence* ev, const PdfStructPath& owner, bool* label) {
     *label = false;
     if (owner.empty()) return -1;
@@ -976,6 +1032,8 @@ int resolveElement(PdfTableEvidence* ev, const PdfStructPath& owner, bool* label
         if (t == FZ_STRUCTURE_LABEL) { *label = true; continue; }
         if (t == FZ_STRUCTURE_LISTBODY) continue;
         if (t != FZ_STRUCTURE_LISTITEM) {
+            // The label and first body paragraph share the LI. Later P
+            // children own their text, even if they start on another page.
             int j = i - 1;
             while (j >= 0 && isInlineStructure(owner[j].first)) --j;
             if (j >= 0 && owner[j].first == FZ_STRUCTURE_LISTBODY &&
@@ -991,6 +1049,7 @@ int resolveElement(PdfTableEvidence* ev, const PdfStructPath& owner, bool* label
         break;
     }
     if (end < 0) {
+        // Only inline elements (or a lone Lbl/LBody): use the innermost one.
         end = (int)owner.size() - 1;
         *label = false;
     }
@@ -1013,6 +1072,7 @@ int resolveElement(PdfTableEvidence* ev, const PdfStructPath& owner, bool* label
     return id;
 }
 
+// Table cell evidence for a glyph drawn under owner (TD/TH below a Table).
 void recordCellGlyph(PdfTableEvidence* ev, const PdfStructPath& st, const PdfGlyph& glyph) {
     int t = -1;
     for (int i = (int)st.size() - 1; i >= 0; --i)
@@ -1053,7 +1113,7 @@ bool isPrefix(const PdfStructPath& prefix, const PdfStructPath& path) {
     return prefix.size() <= path.size() && std::equal(prefix.begin(), prefix.end(), path.begin());
 }
 
-}
+}  // namespace
 
 fz_device* newPdfTableEvidenceDevice(fz_context* ctx, fz_device* target, PdfTableEvidence* evidence) {
     auto* d = fz_new_derived_device(ctx, EvidenceDevice);
@@ -1085,6 +1145,7 @@ fz_device* newPdfTableEvidenceDevice(fz_context* ctx, fz_device* target, PdfTabl
     d->super.end_structure = dEndStructure;
     d->super.begin_metatext = dBeginMetatext;
     d->super.end_metatext = dEndMetatext;
+    // The interpreter reads hints (e.g. skip images) from the device it runs.
     d->super.hints = target->hints;
     d->super.flags = target->flags;
     d->target = target;
@@ -1135,6 +1196,8 @@ struct MathLine {
     bool fragment = false, symbol = false, operand = false, raised = false;
 };
 
+// A variable or a number can be part of a formula, but never enough to
+// start one. Reject words, including prose mentioning an equation.
 MathLine inspectMath(fz_context* ctx, const fz_stext_line* line) {
     MathLine m;
     m.line = line;
@@ -1189,6 +1252,8 @@ MathLine inspectMath(fz_context* ctx, const fz_stext_line* line) {
     return m;
 }
 
+// Do not serialize a flattened exponent, private glyph, synthetic space
+// or reordered glyph stream as the original mathematical expression.
 std::string formulaSource(const fz_stext_line* line, const PdfTableEvidence& ev,
                           const PdfGlyphLookup& lookup) {
     std::string text;
@@ -1204,7 +1269,7 @@ std::string formulaSource(const fz_stext_line* line, const PdfTableEvidence& ev,
     }
     return text;
 }
-}
+}  // namespace
 
 bool pdfMathFragment(fz_context* ctx, const fz_stext_line* line) {
     return inspectMath(ctx, line).fragment;
@@ -1242,6 +1307,8 @@ std::vector<PdfFormulaBlock> findPdfFormulaBlocks(fz_context* ctx, const PdfTabl
             if (dx > 1.6f * em) continue;
             if (dy < 0.85f * em) groups.unite((int)i, (int)j);
             if (dx >= 0 || dy < 0.45f * em) continue;
+            // A fraction bar must actually separate two overlapping
+            // pieces. Underlines, table rules and page dividers do not.
             for (const auto& r : ev.rules) {
                 if (r.y1 - r.y0 > 0.2f * em || r.y0 < math[i].baseline ||
                     r.y1 >= math[j].baseline || r.x0 > std::min(a.x0, b.x0) + 1 ||
@@ -1277,6 +1344,8 @@ std::vector<PdfFormulaBlock> findPdfFormulaBlocks(fz_context* ctx, const PdfTabl
         const float offset = std::fabs(box.x0 + box.x1 - media.x0 - media.x1) / 2;
         if (!operand || !(symbol || raised) || box.x1 - box.x0 > 0.8f * width ||
             offset > std::max(1.5f * em, 0.05f * width)) continue;
+        // Reject inline math even if MuPDF split the prose and the
+        // expression into separate text blocks at a wide space.
         bool blocked = false;
         for (const auto& r : other)
             blocked |= std::min(r.y1, box.y1) - std::max(r.y0, box.y0) > 0.4f * em;
@@ -1303,9 +1372,14 @@ std::vector<fz_rect> findPdfFigures(const PdfTableEvidence& ev, fz_rect page,
         score.push_back(std::max(r.x1 - r.x0, r.y1 - r.y0) >= 3 * bodySize ? 2 : 1);
     for (const auto& r : seeds) { items.push_back(r); score.push_back(3); }
     const float near = std::max(4.0f, 0.6f * bodySize);
+    // Box diagrams drawn only with axis-aligned lines (network diagrams,
+    // flow charts): a connected cluster of 12 or more rules, about three
+    // boxes. Ruled tables are in exclude; rules of a booktabs table are
+    // a text row apart and do not connect.
     if (ev.rules.size() >= 12) {
         UnionFind ru((int)ev.rules.size());
         std::vector<fz_rect> rr;
+        // Stroked lines are zero-width rectangles, which never intersect.
         for (const auto& r : ev.rules) rr.push_back(fz_expand_rect({r.x0, r.y0, r.x1, r.y1}, 0.5f));
         for (size_t a = 0; a < rr.size(); ++a)
             for (size_t b = a + 1; b < rr.size(); ++b)
@@ -1319,6 +1393,7 @@ std::vector<fz_rect> findPdfFigures(const PdfTableEvidence& ev, fz_rect page,
         for (const auto& c : clusters) {
             if (c.second.first < 12) continue;
             const fz_rect r = c.second.second;
+            // A page frame or a full-width rule set is layout, not a figure.
             if (r.x1 - r.x0 > 0.9f * (page.x1 - page.x0) || r.y1 - r.y0 > 0.9f * (page.y1 - page.y0)) continue;
             items.push_back(r);
             score.push_back(3);
@@ -1340,14 +1415,16 @@ std::vector<fz_rect> findPdfFigures(const PdfTableEvidence& ev, fz_rect page,
     for (const auto& entry : groups) {
         fz_rect r = entry.second.second;
         if (entry.second.first < 3) continue;
+        // Figure sized: not a square-root sign or an arrow in running text.
         if (r.x1 - r.x0 < 4 * bodySize || r.y1 - r.y0 < 2 * bodySize) continue;
+        // Axis lines, frames and ticks touching the drawing.
         for (int pass = 0; pass < 2; ++pass)
             for (const auto& rule : ev.rules) {
                 const fz_rect rr = fz_expand_rect({rule.x0, rule.y0, rule.x1, rule.y1}, 0.5f);
                 if (fz_is_empty_rect(fz_intersect_rect(fz_expand_rect(r, std::max(4.0f, bodySize)), rr)))
                     continue;
                 if ((rr.x1 - rr.x0) > 1.5f * (r.x1 - r.x0) + 20 || (rr.y1 - rr.y0) > 1.5f * (r.y1 - r.y0) + 20)
-                    continue;
+                    continue;   // a page-wide rule passing by
                 r = fz_union_rect(r, rr);
             }
         r = fz_intersect_rect(r, page);
@@ -1355,6 +1432,7 @@ std::vector<fz_rect> findPdfFigures(const PdfTableEvidence& ev, fz_rect page,
         for (const auto& t : exclude) table |= overlapShare(r, t) > 0.3f;
         if (!table && !fz_is_empty_rect(r)) regions.push_back(r);
     }
+    // Overlapping regions are one figure.
     bool merged = true;
     while (merged) {
         merged = false;
@@ -1380,6 +1458,7 @@ void preparePdfStructure(fz_context* ctx, fz_document* doc) {
             if (!pdf_is_dict(ctx, roleMap)) {
                 roleMap = pdf_dict_put_dict(ctx, root, PDF_NAME(RoleMap), 4);
             }
+            // Custom tags mapped to /L follow the same fix.
             for (int i = 0; i < pdf_dict_len(ctx, roleMap); ++i)
                 if (pdf_name_eq(ctx, pdf_dict_get_val(ctx, roleMap, i), PDF_NAME(L)))
                     pdf_dict_put(ctx, roleMap, pdf_dict_get_key(ctx, roleMap, i), PDF_NAME(List));
@@ -1417,6 +1496,10 @@ void resolvePdfStructure(PdfTableEvidence* ev, fz_context* ctx, fz_document* doc
         lineH = std::max(2.0f, heights[heights.size() / 2]);
     }
 
+    // Owner of each segment: the open element for fresh text. Stale text
+    // goes to the open element only while that element still owns more
+    // MCIDs on this page than fresh segments showed, and only next to the
+    // element's other content; the rest is artifacts.
     std::vector<int> owner(nseg, -1);
     std::map<PdfStructPath, int> fresh;
     bool stale = false;
@@ -1500,7 +1583,7 @@ bool pdfStructPathLess(const PdfStructPath& a, const PdfStructPath& b) {
 
 namespace {
 uint64_t gridKey(int qx, int qy) { return ((uint64_t)(uint32_t)qx << 32) | (uint32_t)qy; }
-}
+}  // namespace
 
 PdfGlyphLookup::PdfGlyphLookup(const PdfTableEvidence& evidence) : ev_(evidence) {
     for (size_t i = 0; i < ev_.textGlyphs.size(); ++i) {
@@ -1528,4 +1611,4 @@ int PdfGlyphLookup::find(fz_point origin, int ucs) const {
     return best;
 }
 
-}
+}  // namespace docucraft

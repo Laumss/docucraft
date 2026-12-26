@@ -23,6 +23,7 @@ import me.laumss.docucraft.ui.widgets.VerticalSpacing
 import me.laumss.docucraft.ui.widgets.tabCards
 import kotlin.math.roundToInt
 
+/** Parameter cells share a single slider or choice strip below the matrix. */
 internal object FineTuneMatrix {
     private sealed class ControlSpec(val item: FineTuneItem, val label: String) {
         class Range(
@@ -111,6 +112,7 @@ internal object FineTuneMatrix {
             })
         }
 
+        // 2. Single Full-Width Shared Supernote Precision Slider (or Choice Bar)
         val stacked = colCount == 1
         sharedHost?.removeAllViews()
         if (activeSpec != null) {

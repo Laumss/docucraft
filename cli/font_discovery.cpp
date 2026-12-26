@@ -36,6 +36,8 @@ void resolveFonts(Args& a) {
             if (!a.fontFallback.empty()) break;
         }
     }
+    // Explicit file paths always take precedence. On a desktop without the
+    // requested system font, try a usable local face before giving up.
     if (a.font.empty() && a.preview == Preview::None) {
         a.font = a.fontFallback;
         for (const char* family : {"DejaVu Sans", "Segoe UI", "Arial", "Liberation Sans"}) {
@@ -45,4 +47,4 @@ void resolveFonts(Args& a) {
         if (!a.font.empty()) std::fprintf(stderr, "using system font: %s\n", a.font.c_str());
     }
 }
-}
+}  // namespace cli

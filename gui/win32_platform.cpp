@@ -108,6 +108,7 @@ void updateScale(int percent) {
     style.Colors[ImGuiCol_PlotHistogram] = {.21f,.63f,.54f,1};
     style.ScaleAllSizes(scale);
     auto fonts = ImGui::GetIO().Fonts;
+    // The backend only uploads the atlas automatically on its first frame.
     const bool reloading = fonts->TexID != nullptr;
     if (reloading) ImGui_ImplOpenGL3_DestroyFontsTexture();
     fonts->Clear();
@@ -138,6 +139,7 @@ struct Window {
         if (window) DestroyWindow(window);
     }
     void init() {
+        // docucraft.manifest sets process-wide PerMonitorV2 before OpenGL starts.
         WNDCLASSW cls{};
         cls.lpfnWndProc = messages;
         cls.lpszClassName = L"DocuCraft";

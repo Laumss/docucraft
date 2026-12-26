@@ -21,6 +21,7 @@ import java.io.File
 class BilingualPreviewTest {
     private val ctx get() = RuntimeEnvironment.getApplication()
 
+    /** Three chapters: a0; b1 b2 b3; c0. */
     private val book = JSONObject().put("title","T").put("pages",0).put("chars",10)
         .put("sections", JSONArray()
             .put(JSONObject().put("title","A").put("level",1).put("firstBlock",0).put("lastBlock",0))

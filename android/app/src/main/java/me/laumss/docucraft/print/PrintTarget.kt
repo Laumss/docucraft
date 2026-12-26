@@ -19,6 +19,7 @@ internal fun mediaPaperName(keyword: String): String? {
     }
 }
 
+/** Print target derived from the printer's driverless capabilities. */
 internal class PrintTarget(
     val endpoint: IppPrintClient.PrinterConfig,
     val caps: IppPrintClient.PrinterCaps?,
@@ -71,6 +72,7 @@ internal fun printTargetFor(
     requestedDpi: Int = PrintSession.PRINT_DPI_FAST,
     allowPdfPromotion: Boolean = false,
 ): PrintTarget {
+    // Validate-Job can succeed for a stopped, paperless printer. Check before rendering.
     caps?.requireAcceptingJobs()
     val hints = discoveryHintsWithSaved(ctx, config)
     val endpoint = caps?.endpoint ?: config
@@ -78,6 +80,7 @@ internal fun printTargetFor(
         ?: listOf(IppPrintClient.PrintDocFormat.PWG_RASTER)).first()
     val fromIpp = caps?.acceptsColorFor(primaryFormat, hints)
     val fromTxt = hints?.color
+    // Use monochrome when no source reports color support.
     val color = fromIpp ?: fromTxt ?: false
     val target = PrintTarget(
         endpoint = endpoint,

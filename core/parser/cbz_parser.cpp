@@ -21,6 +21,7 @@ bool isImageExt(const std::string& name) {
         || ext == ".gif" || ext == ".bmp"  || ext == ".webp";
 }
 
+// Skip macOS resource fork entries and hidden files
 bool shouldSkip(const std::string& name) {
     if (name.find("__MACOSX") != std::string::npos) return true;
     auto slash = name.rfind('/');
@@ -29,7 +30,7 @@ bool shouldSkip(const std::string& name) {
     return false;
 }
 
-}
+}  // namespace
 
 bool parseCbz(const std::filesystem::path& path, ComicDocument* doc, Logger* log,
               bool allowEmpty) {
@@ -48,6 +49,7 @@ bool parseCbz(const std::filesystem::path& path, ComicDocument* doc, Logger* log
             imageEntries.push_back(e);
     }
 
+    // Natural order, not lexicographic: page10.jpg must follow page2.jpg.
     std::sort(imageEntries.begin(), imageEntries.end(), natsort::less);
 
     doc->title = path.stem().u8string();
@@ -79,4 +81,4 @@ bool parseCbz(const std::filesystem::path& path, ComicDocument* doc, Logger* log
     return true;
 }
 
-}
+}  // namespace docucraft

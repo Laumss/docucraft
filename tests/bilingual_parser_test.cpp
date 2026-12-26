@@ -1,3 +1,9 @@
+// parser/bilingual_parser.cpp: pairing, markers, missing translations,
+// tables with rowsDst, image paths, outline.
+// g++ -std=c++17 -I core -I third_party/stb
+//     -I third_party/nlohmann-json/include
+//     tests/bilingual_parser_test.cpp core/parser/bilingual_parser.cpp
+//     core/image/image_decoder.cpp core/image/stb_impl.cpp -o /tmp/t
 #include "parser/bilingual_parser.h"
 
 #include <cstdio>
@@ -19,13 +25,14 @@ std::string runText(const Block& b) {
     return s;
 }
 
+// 1x1 gray PNG.
 const unsigned char kPng[] = {
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x00, 0x00, 0x00, 0x00, 0x3A, 0x7E, 0x9B,
     0x55, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0x00, 0x00, 0x00,
     0x02, 0x00, 0x01, 0x48, 0xAF, 0xA4, 0x71, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
     0x42, 0x60, 0x82};
-}
+}  // namespace
 
 int main() {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "bilingual_parser_test";
@@ -50,6 +57,7 @@ int main() {
     Document doc;
     check(parseBilingualText(json, dir, &doc, nullptr), "parse ok");
     check(doc.title == "T" && doc.author == "A", "title/author");
+    // h1 pair, p pair, li pair, oli pair, code, image, table, hr = 12 blocks
     check(doc.blocks.size() == 12, "block count");
     if (doc.blocks.size() == 12) {
         const Block& h0 = doc.blocks[0];

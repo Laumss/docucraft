@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import me.laumss.docucraft.host.HcScale
 
+/** A row of paper samples shared by typography and print imposition. */
 internal class PaperCards(
     ctx: Context,
     labels: List<String>,
@@ -56,6 +57,7 @@ internal class PaperCards(
         }
     }
 
+    /** Cap each 3:4 sheet at 252 × 336 design pixels and leave the outer selection gap. */
     private class Paper(ctx: Context, drawing: View) : FrameLayout(ctx) {
         private val gap = HcScale.px(ctx,16)
         private val edge = Paint().apply {

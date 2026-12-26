@@ -14,6 +14,7 @@ import me.laumss.docucraft.grid.PageImages
 import me.laumss.docucraft.host.PanelSurfaceHost
 import me.laumss.docucraft.settings.AppSettings
 
+/** Cleanup precedes rendering on the same worker, including batches with page saving disabled. */
 internal class ConversionWorker(private val module: PanelSurfaceHost, private val handler: Handler) {
     private val worker = Executors.newSingleThreadExecutor { work ->
         Thread({ PluginIdentity.claim(); work.run() }, "DocuCraft-convert").apply { isDaemon = true }

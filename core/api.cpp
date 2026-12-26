@@ -42,7 +42,7 @@ std::filesystem::path pathFromUtf8(const char* s) {
     return s ? std::filesystem::u8path(s) : std::filesystem::path{};
 }
 
-}
+}  // namespace
 
 extern "C" {
 
@@ -77,6 +77,7 @@ ink_status_t ink_convert(const char*      input_path,
                                 &cbLog);
 }
 
+
 ink_status_t ink_extract(const char*      input_path,
                          const char*      options_json,
                          const char*      out_dir,
@@ -104,6 +105,7 @@ ink_status_t ink_extract(const char*      input_path,
                                &cbLog);
 }
 
+
 ink_status_t ink_detect_mobi_mode(const char* input_path, const char* job_id, int* out_comic) try {
     if (!input_path || !job_id || !out_comic) return INK_ERR_INVALID_OPTIONS;
 #ifdef DOCUCRAFT_HAS_MOBI
@@ -124,6 +126,7 @@ void ink_cancel(const char* job_id) {
     if (!job_id) return;
     docucraft::CancelRegistry::instance().cancel(job_id);
 }
+
 
 ink_status_t ink_preview_text(const char* json, const char* locale, int width, int height,
                               uint8_t* gray, size_t stride) {
@@ -185,6 +188,7 @@ ink_status_t ink_export_pdf_annotations(const char* input_path,
 #endif
 }
 
+
 ink_status_t ink_export_pdf_annotations_mapped(const char* input_path,
                                                 const char* output_path,
                                                 const char* annotation_packet,
@@ -243,6 +247,7 @@ uint8_t* ink_jpeg_encode_rgba_gray(const uint8_t* rgba, size_t stride, int width
         const uint8_t* src = rgba + static_cast<size_t>(y) * stride;
         uint8_t* dst = gray.pixels.data() + static_cast<size_t>(y) * width;
         for (int x = 0; x < width; ++x, src += 4) {
+            // Premultiplied RGBA over white: luma(rgb) + (255 - alpha).
             const int luma = (77 * src[0] + 150 * src[1] + 29 * src[2] + 128) >> 8;
             const int v = luma + 255 - src[3];
             dst[x] = static_cast<uint8_t>(v > 255 ? 255 : v);
@@ -283,4 +288,4 @@ void ink_free(void* ptr) {
     std::free(ptr);
 }
 
-}
+}  // extern "C"

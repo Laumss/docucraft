@@ -48,6 +48,8 @@ bool argument(View tex, size_t& i, View& out) {
     return false;
 }
 
+// Compose common display structures directly from shaped text. Do not
+// invoke an external TeX process or turn a live formula into a bitmap.
 MathBox compose(View tex, const FontSet& fonts, float px, int depth,
                 InlineKind style = InlineKind::Text) {
     MathBox box;
@@ -60,6 +62,8 @@ MathBox compose(View tex, const FontSet& fonts, float px, int depth,
     for (size_t i = 0; depth < 16 && i < tex.size(); ++i) {
         if (currentJobCancelled()) return {};
         if (tex[i] == '^' || tex[i] == '_') {
+            // Consume the entire script before looking for fractions or
+            // radicals. Their rules and both parts move with the script.
             size_t end = i + 1;
             View group;
             if (!argument(tex, end, group)) continue;
@@ -75,6 +79,7 @@ MathBox compose(View tex, const FontSet& fonts, float px, int depth,
                 add(box, term, x, shift);
             };
             script(tex[i], group);
+            // Superscript and subscript of one base share their left edge.
             if (end < tex.size() && tex[end] == (tex[i] == '^' ? '_' : '^')) {
                 size_t next = end + 1;
                 if (argument(tex, next, group)) {
@@ -92,10 +97,12 @@ MathBox compose(View tex, const FontSet& fonts, float px, int depth,
         if (tex[i] == '\\') {
             ++end;
             while (end < tex.size() && std::isalpha((unsigned char)tex[end])) ++end;
-            if (end == i+1) { ++i; continue; }
+            if (end == i+1) { ++i; continue; } // escaped brace or other literal
             command = tex.substr(i+1, end-i-1);
         }
         View a, b;
+        // Only split a text run at a complete group boundary. Styles
+        // apply to the whole subtree, including scripts and fractions.
         if (command.empty() || command == "mathbf" || command == "mathit" ||
             command == "mathrm" || command == "text" || command == "operatorname") {
             if (!argument(tex, end, a)) continue;
@@ -111,6 +118,8 @@ MathBox compose(View tex, const FontSet& fonts, float px, int depth,
         }
         const bool root = command == "sqrt";
         if (!root && command != "frac" && command != "dfrac" && command != "tfrac") {
+            // Other macros (accents, etc.) belong to the inline shaper.
+            // Keep their arguments intact, even if they contain scripts.
             while (argument(tex, end, a)) i = end - 1;
             continue;
         }
@@ -144,7 +153,7 @@ MathBox compose(View tex, const FontSet& fonts, float px, int depth,
     plain(tex.size());
     return box;
 }
-}
+}  // namespace
 
 void MathBox::place(PageGlyphs& page, float x, float y) {
     moveInk(*this, x, y + above, page.glyphs, page.hRules);
@@ -153,7 +162,8 @@ void MathBox::place(PageGlyphs& page, float x, float y) {
 MathBox displayMathBox(const Block& block, const FontSet& fonts, float px, float width, float height) {
     if (block.runs.empty() || block.runs[0].mathSource.empty()) return {};
     auto box = compose(block.runs[0].mathSource, fonts, px, 0);
+    // Keep the existing line-wrapping path for very long expressions.
     if (box.width > width || box.height() > height) return {};
     return box;
 }
-}
+}  // namespace docucraft

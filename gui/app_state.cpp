@@ -98,6 +98,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Pdf, stroke, ink, picture, fill,
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Comic, dither, tone, margin, spread, split,
     skipBlank, resize, width, height)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Print, paper, layout, dpi)
+// Never restore source paths, outputs, job state or a previous book's detected mode.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Form, main, sans, kai, background, pageWidth,
     pageHeight, quality, fontSize, preset, indent, ruling, zh, contrast, stroke, picture,
     horizontal, vertical, leading, verticalLeading, gap, rtl, spread, reverse, night, bookmarks,
@@ -109,7 +110,7 @@ Settings::Settings(fs::path directory) : root(std::move(directory)), data_(json:
     std::ifstream in(root / "gui_settings.json", std::ios::binary);
     if (in) {
         auto parsed = json::parse(in, nullptr, false);
-        in.close();
+        in.close(); // MoveFileEx needs all readers closed before replacing a partial config.
         if (parsed.is_object()) data_ = std::move(parsed);
     }
     if (!data_["deviceId"].is_string() || data_["deviceId"] == "") {
@@ -141,6 +142,7 @@ void Settings::save(json next) {
     }
 }
 
+// Check numeric ranges before nlohmann converts values to narrower fields.
 bool validNumbers(const json& object) {
     for (const auto& field : object) {
         if (!field.is_number()) continue;

@@ -165,10 +165,15 @@ class PrintInteractionTest {
     private fun hostFile(panel: PrintPanel, path: String) =
         panel.onCurrentFilePath(getField(panel, "currentFileRequestId"), path)
 
+    /**
+     * Follow openExternalPrint order. Record the request, let the panel consume it, then deliver the
+     * host file.
+     */
     private fun openExternal(host: PanelSurfaceHost, panel: PrintPanel, request: MosaicLink.PrintRequest, section: Int): View {
         setField(host, "externalPrint", request)
         entry(panel, section)
         val root = mount(panel)
+        // Stub a three-page PDF because PdfRenderer is unavailable in unit tests.
         val countPages: (String, (Int) -> Unit) -> Unit = { _, done -> done(3) }
         setField(panel, "countExternalPages", countPages)
         hostFile(panel, "/x/当前.note")
@@ -212,6 +217,7 @@ class PrintInteractionTest {
         val host = PanelSurfaceHost(ctx, {}) { _, _, _ -> error("Unexpected panel") }
         val panel = PrintPanel(ctx, host, PanelHost.NOTE)
         try {
+            // Fall back to the filename when the request has no title.
             val root = openExternal(host, panel, MosaicLink.PrintRequest("print-1", "/x/board-selection.pdf", ""), 0)
             assertTrue(root.labels().any { it.text.toString() == "board-selection" })
             val sources = getField<MutableList<PrintSource>>(panel, "sources")
@@ -223,6 +229,8 @@ class PrintInteractionTest {
             panel.hide(notifyHost = false)
             assertNull(panel.externalSource)
             assertTrue(sources.isEmpty())
+            // A normal open binds the current host file. Disable the SDK bridge so page-count
+            // requests cannot call back.
             host.sdkBridge.shutdown()
             entry(panel, 0)
             mount(panel)
@@ -244,17 +252,21 @@ class PrintInteractionTest {
         val panel = PrintPanel(ctx, host, PanelHost.NOTE)
         val main = shadowOf(Looper.getMainLooper())
         try {
+            // Disable the SDK bridge to simulate a missing host during grid polling and page-count requests.
             host.sdkBridge.shutdown()
             val request = MosaicLink.PrintRequest("print-1", "/x/board-selection.pdf", "Board")
+            // Record the request and entry 0, then simulate a visible plugin window whose Surface never attaches.
             callInstanceMethod<Unit>(host, "holdExternalPrint",
                 ClassParameter.from(MosaicLink.PrintRequest::class.java, request),
                 ClassParameter.from(Int::class.javaPrimitiveType, 0))
             main.idleFor(Duration.ofSeconds(9))
             assertSame(request, getField<MosaicLink.PrintRequest?>(host, "externalPrint"))
             assertEquals(0, getField<Int?>(host, "requestedEntrySection"))
+            // The timeout is ten seconds.
             main.idleFor(Duration.ofSeconds(2))
             assertNull(getField<MosaicLink.PrintRequest?>(host, "externalPrint"))
             assertNull(getField<Int?>(host, "requestedEntrySection"))
+            // A subsequent normal print action uses the current host file.
             entry(panel, 0)
             mount(panel)
             hostFile(panel, "/x/当前.note")

@@ -16,14 +16,18 @@ import android.widget.ScrollView
 import kotlin.math.abs
 import me.laumss.docucraft.host.HcScale
 
+/** Scroll vertical lists one screen at a time, aligned to row boundaries. */
 @SuppressLint("ViewConstructor")
 class HcInkScrollView(ctx: Context) : FrameLayout(ctx) {
 
     companion object {
+        /** Width reserved for the scroll indicator in InkHub pixels. */
         const val LANE = 24
         private const val BAR_WIDTH = 10
         private const val BAR_MIN_LENGTH = 48
+        /** Require six times the touch slop for a page turn. */
         private const val PAGE_SLOP = 6
+        /** Design units per InkHub pixel. */
         private const val INKHUB_PX = 131.59f / 113f
 
         fun inkHubPx(ctx: Context, v: Number): Int = HcScale.px(ctx, v.toFloat() * INKHUB_PX)
@@ -31,8 +35,10 @@ class HcInkScrollView(ctx: Context) : FrameLayout(ctx) {
 
     val content = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
+    /** Run after scrolling or laying out the viewport or content. */
     var onScrolled: (() -> Unit)? = null
 
+    /** Align page turns to these rows, defaulting to direct children of [content]. */
     var pageItems: (() -> List<View>)? = null
 
     private val pageSlop = ViewConfiguration.get(ctx).scaledTouchSlop * PAGE_SLOP
@@ -49,6 +55,7 @@ class HcInkScrollView(ctx: Context) : FrameLayout(ctx) {
             sync()
             onScrolled?.invoke()
         }
+        // Defer sync until after layout because changing indicator visibility can trigger layout again.
         val relayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             post {
                 if (pendingOffset >= 0) scroll.scrollTo(0, pendingOffset)
@@ -67,6 +74,7 @@ class HcInkScrollView(ctx: Context) : FrameLayout(ctx) {
 
     val scrollOffset: Int get() = scroll.scrollY
 
+    /** Scroll to [offset] immediately or wait for the first layout. */
     fun scrollToOffset(offset: Int) {
         pendingOffset = offset.coerceAtLeast(0)
         scroll.scrollTo(0, pendingOffset)
@@ -74,6 +82,7 @@ class HcInkScrollView(ctx: Context) : FrameLayout(ctx) {
 
     private val maxOffset: Int get() = (content.height - scroll.height).coerceAtLeast(0)
 
+    /** Find the top of [view] in [content] coordinates. */
     fun topInContent(view: View): Int? {
         var top = 0
         var v: View? = view
@@ -91,6 +100,7 @@ class HcInkScrollView(ctx: Context) : FrameLayout(ctx) {
         }
     }
 
+    /** Start the next screen with the first row clipped at the bottom. */
     fun nextPage(): Boolean {
         val y = scroll.scrollY
         val h = scroll.height
@@ -107,6 +117,7 @@ class HcInkScrollView(ctx: Context) : FrameLayout(ctx) {
         return true
     }
 
+    /** Align the previous screen to its topmost row. */
     fun prevPage(): Boolean {
         val y = scroll.scrollY
         val h = scroll.height
@@ -127,6 +138,7 @@ class HcInkScrollView(ctx: Context) : FrameLayout(ctx) {
         bar.set(extent.toFloat() / range, scroll.scrollY.toFloat() / (range - extent))
     }
 
+    /** Handle vertical page gestures explicitly while preserving taps on child controls. */
     @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
     private inner class PagedScroll(ctx: Context) : ScrollView(ctx) {
         private var downX = 0f
@@ -186,6 +198,7 @@ class HcInkScrollView(ctx: Context) : FrameLayout(ctx) {
         private var share = 1f
         private var position = 0f
 
+        /** [share] is the fraction of content visible. [position] gives the normalized scroll position. */
         fun set(share: Float, position: Float) {
             this.share = share.coerceIn(0f, 1f)
             this.position = position.coerceIn(0f, 1f)

@@ -37,6 +37,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
+/** Each successful bake owns a fresh image until its enclosing form is confirmed. */
 internal class BackgroundEdit(
     val file: File, val tone: Int, val blackWhite: Boolean, val transparency: Int, val showLayout: Boolean,
 ) {
@@ -54,6 +55,7 @@ internal class BackgroundEdit(
     }
 }
 
+/** Edit the page background image using a crop frame like Notipal's CropPanel. */
 internal class BackgroundImageEditor(
     private val ctx: Context,
     private val handler: Handler,
@@ -68,6 +70,7 @@ internal class BackgroundImageEditor(
     private fun dp(v: Int) = HcScale.dp(ctx, v)
     private fun t(key: String, vararg args: Any): String = Strings.t(key, *args)
 
+    /** Reuse the last confirmed settings for the next image. */
     private val prefs = AppSettings.store(ctx)
     private var toneLevel = initial?.tone ?: prefs.getInt("tone", 0).coerceIn(-TONE_MAX, TONE_MAX)
     private var blackWhite = initial?.blackWhite ?: prefs.getBoolean("blackWhite", false)
@@ -76,6 +79,7 @@ internal class BackgroundImageEditor(
     private val invertPage = pageOptions?.optBoolean("whiteText") == true
 
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        // Restore DocuCraft's thread identity before reading shared storage.
         Thread({ PluginIdentity.claim(); r.run() }, "hc-bg-editor").apply { isDaemon = true }
     }
     private lateinit var handle: HcPanelBar.Handle
@@ -95,6 +99,10 @@ internal class BackgroundImageEditor(
     }
 
     private data class Tone(val level: Int, val blackWhite: Boolean, val transparency: Int) {
+        /**
+         * Map grayscale to pixels using gamma to adjust midtones while keeping black and white
+         * fixed.
+         */
         fun lut(invert: Boolean = false): IntArray {
             val gamma = 3.0.pow(level.toDouble() / TONE_MAX)
             val opacity = 1.0 - transparency / 100.0
@@ -108,12 +116,14 @@ internal class BackgroundImageEditor(
         }
     }
 
+    /** Transparent text overlay and the page region covered by the background. */
     private class LayoutSample(val layer: Bitmap, val region: Rect)
 
     private class Preview(val gray: ByteArray, val width: Int, val height: Int, val bitmap: Bitmap) {
         val pixels = IntArray(width * height)
         private var flat: ByteArray? = null
 
+        /** Call only on a worker thread. */
         fun flattened(): ByteArray = flat ?: ByteArray(gray.size).also {
             flattenLighting(gray, width, height, it)
             flat = it
@@ -160,6 +170,7 @@ internal class BackgroundImageEditor(
         if (!released) onCancel()
     }
 
+    /** Call after detaching the page from its parent. */
     fun release() {
         if (released) return
         released = true
@@ -294,6 +305,7 @@ internal class BackgroundImageEditor(
         }
     }
 
+    /** Lay out the sample on a separate thread so preview controls remain responsive. */
     private fun loadLayoutSample() {
         val options = pageOptions ?: return
         Thread({
@@ -315,6 +327,7 @@ internal class BackgroundImageEditor(
         }, "hc-bg-sample").apply { isDaemon = true }.start()
     }
 
+    /** Process only the latest slider position and keep pixel access on this path. */
     private fun schedulePreview() {
         val target = preview ?: return
         if (released) return
@@ -361,6 +374,7 @@ internal class BackgroundImageEditor(
         }
     }
 
+    /** A unique path keeps preview cancellation independent of existing backgrounds and cache keys. */
     private fun bake(crop: RectF, tone: Tone): File {
         val started = SystemClock.elapsedRealtime()
         val source = File(sourcePath)
@@ -386,6 +400,7 @@ internal class BackgroundImageEditor(
             }
             val base = source.nameWithoutExtension.ifBlank { "background" }
                 .replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60)
+            // Save bilevel output as PNG to avoid JPEG ringing around edges.
             val format = if (tone.blackWhite) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
             val extension = if (tone.blackWhite) "png" else "jpg"
             outputDir.mkdirs()
@@ -405,11 +420,13 @@ internal class BackgroundImageEditor(
         }
     }
 
+    // Enable automatic full-screen refresh while dragging the crop frame and restore it after release.
     private enum class DragMode {
         MOVE, TOP, BOTTOM, LEFT, RIGHT,
         TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT,
     }
 
+    /** Use a dashed crop frame with L-shaped handles at the four corners. */
     private inner class CropView : View(ctx) {
         private var image: Bitmap? = null
         private val imagePad = dp(48).toFloat()
@@ -465,6 +482,7 @@ internal class BackgroundImageEditor(
             textSize = dp(16).toFloat()
         }
 
+        /** Start with the full image selected. Preserve the selection when replacing pixels. */
         fun setImage(bitmap: Bitmap) {
             val first = image == null
             image = bitmap
@@ -483,6 +501,7 @@ internal class BackgroundImageEditor(
             sample = null
         }
 
+        /** Store normalized coordinates so the crop applies at both preview and output resolutions. */
         fun cropFraction(): RectF? {
             if (image == null || imageRect.width() <= 0f || imageRect.height() <= 0f) return null
             return RectF(
@@ -539,6 +558,7 @@ internal class BackgroundImageEditor(
             drawMidCap(canvas, cropBox.right, cropBox.centerY(), horizontal = false)
         }
 
+        /** Match the core by scaling to cover the page and cropping excess around the center. */
         private fun drawLayoutSample(canvas: Canvas) {
             val current = sample ?: return
             if (!showLayout) return
@@ -628,6 +648,7 @@ internal class BackgroundImageEditor(
         private fun applyDrag(mode: DragMode, dx: Float, dy: Float) {
             val start = dragStartBox
             if (mode == DragMode.MOVE) {
+                // Rounding can make right minus width slightly negative for a full-image crop.
                 val left = max(imageRect.left, min(start.left + dx, imageRect.right - start.width()))
                 val top = max(imageRect.top, min(start.top + dy, imageRect.bottom - start.height()))
                 cropBox.set(left, top, left + start.width(), top + start.height())
@@ -637,6 +658,7 @@ internal class BackgroundImageEditor(
             val movesRight = mode == DragMode.RIGHT || mode == DragMode.TOP_RIGHT || mode == DragMode.BOTTOM_RIGHT
             val movesTop = mode == DragMode.TOP || mode == DragMode.TOP_LEFT || mode == DragMode.TOP_RIGHT
             val movesBottom = mode == DragMode.BOTTOM || mode == DragMode.BOTTOM_LEFT || mode == DragMode.BOTTOM_RIGHT
+            // Move only the dragged edge and stop at the image boundary.
             cropBox.set(
                 if (movesLeft) max(imageRect.left, min(start.left + dx, start.right - minCropSize)) else start.left,
                 if (movesTop) max(imageRect.top, min(start.top + dy, start.bottom - minCropSize)) else start.top,
@@ -652,15 +674,19 @@ internal class BackgroundImageEditor(
         private const val TONE_PROGRESS_STEP = 5f
         private const val TRANSPARENCY_MAX = 90
         private const val TRANSPARENCY_STEP = 5
+        // Allow headroom beyond the maximum page length of 2560 pixels.
         private const val OUTPUT_MAX_LONG = 3200
         private const val PREVIEW_MAX_LONG = 1600
 
+        // Use the same parameters as Notipal's bilevel text filter.
         private const val BLACK_WHITE_THRESHOLD = 200.0
         private const val BACKGROUND_DILATE_RADIUS = 3
         private const val BACKGROUND_BLUR_RADIUS = 4
         private const val BACKGROUND_FLOOR = 32
+        // Choose the downsampling factor from the image size instead of using a fixed factor of eight.
         private const val BACKGROUND_LONG_SIDE = 256
 
+        // Render a built-in page directly. The crop preview supplies the background.
         private fun renderLayoutSample(options: JSONObject): LayoutSample? {
             val width = options.getInt("pageWidth")
             val height = options.getInt("pageHeight")
@@ -718,6 +744,7 @@ internal class BackgroundImageEditor(
             return upright
         }
 
+        /** Match the core's stb_image luminance weights and composite transparent pixels on white. */
         private fun readGray(source: Bitmap, left: Int, top: Int, width: Int, height: Int): ByteArray {
             val gray = ByteArray(width * height)
             val row = IntArray(width)
@@ -735,6 +762,7 @@ internal class BackgroundImageEditor(
             return gray
         }
 
+        /** Correct uneven lighting before thresholding by dilating and blurring the reduced image. */
         private fun flattenLighting(gray: ByteArray, width: Int, height: Int, output: ByteArray) {
             val cell = max(1, (max(width, height) + BACKGROUND_LONG_SIDE - 1) / BACKGROUND_LONG_SIDE)
             val smallW = (width + cell - 1) / cell
@@ -783,6 +811,7 @@ internal class BackgroundImageEditor(
 
             init {
                 for (i in 0 until fullLength) {
+                    // Locate pixel centers in the reduced image in units of 1/256 pixel.
                     val position = max(0, (2 * i + 1 - cell) * 128 / cell)
                     var index = position shr 8
                     var part = position and 0xFF

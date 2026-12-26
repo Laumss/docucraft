@@ -1,5 +1,6 @@
 package me.laumss.docucraft.host
 
+/** Never infer stacking from a layer ID. The host can reorder even the main layer. */
 internal class NoteLayers private constructor(
     val templateVisible: Boolean,
     private val bottomToTop: List<Int>,
@@ -17,6 +18,8 @@ internal class NoteLayers private constructor(
             fun visible(layer: Any) = HostProperties.get(layer, "visible") as Boolean
             val background = layers.firstOrNull { id(it) == -1 }
             val content = layers.filter { id(it) >= 0 }
+            // sortLayers specifies top first. Native move flags also identify hosts
+            // that return the reverse order. Check before dropping hidden layers.
             val first = content.firstOrNull()
             val bottomFirst = first != null && HostProperties.get(first, "allowUp") == true &&
                 HostProperties.get(first, "allowDown") == false
@@ -39,6 +42,7 @@ internal fun SupernoteSdkBridge.loadNoteLayers(
         return
     }
     callHost("getLayers", listOf(path, page)) { raw, error ->
+        // Do not print potentially hidden ink when visibility cannot be read.
         val layers = try {
             NoteLayers.read(raw)
         } catch (failure: Exception) {

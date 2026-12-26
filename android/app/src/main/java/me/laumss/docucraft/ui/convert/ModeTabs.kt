@@ -3,6 +3,7 @@ package me.laumss.docucraft.ui.convert
 import me.laumss.docucraft.convert.Mode
 import me.laumss.docucraft.convert.Modes
 
+/** Show conversion modes in a single row of tabs, grouping bilingual options together. */
 internal enum class Tab(val label: String) {
     RASTER("tab_raster"), REFLOW("tab_reflow"), COMIC("tab_comic"), IMAGES("tab_images"), BILINGUAL("tab_bilingual")
 }
@@ -10,6 +11,7 @@ internal enum class Tab(val label: String) {
 internal object ModeTabs {
     private val all = listOf(Tab.REFLOW, Tab.RASTER, Tab.COMIC, Tab.IMAGES, Tab.BILINGUAL)
 
+    /** The tabs a selection of [paths] offers, in order; every tab before a file is chosen. */
     fun tabs(paths: List<String>, translatable: (String) -> Boolean = { Modes.choices(it, true).isNotEmpty() }): List<Tab> {
         val path = paths.firstOrNull() ?: return all
         val tabs = Modes.choices(path).map(::tabOf)

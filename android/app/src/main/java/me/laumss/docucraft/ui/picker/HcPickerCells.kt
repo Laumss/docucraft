@@ -24,6 +24,7 @@ import me.laumss.docucraft.common.Strings
 import me.laumss.docucraft.host.HcScale
 import me.laumss.docucraft.ui.widgets.HcSelectionArtwork
 
+/** Folder cards, file cards and breadcrumbs for the picker. */
 object HcPickerCells {
     const val COVER_ASPECT = 450f / 350f
     private const val DOCUMENT_FOLD_RATIO = 0.18f
@@ -32,10 +33,12 @@ object HcPickerCells {
     private const val FILE_CARD_SELECTED_STROKE = 4f
     private val fileCardStroke = Color.rgb(184, 184, 184)
 
+    /** Position and size of the selection mark in design units. */
     const val SELECTION_BADGE_INSET = 10f
     const val SELECTION_BADGE_SIZE = 58f
     private val previewImageExts = PickerFormats.images
     private val documentPreviewExts = PickerCovers.EXTENSIONS
+    /** Document types with cover support in [PickerCovers]. */
 
     fun hasDocumentCover(name: String): Boolean =
         name.substringAfterLast('.', "").lowercase(Locale.ROOT) in documentPreviewExts
@@ -183,6 +186,7 @@ object HcPickerCells {
         } else {
             addExtensionLabel(ctx, card, extension)
             if (extension in documentPreviewExts) {
+                // Keep the extension visible beneath the transparent cover until loading succeeds.
                 val image = ImageView(ctx).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
@@ -260,6 +264,7 @@ object HcPickerCells {
             style = Paint.Style.STROKE
         }
         private var cardSelected = selected
+        /** Draw a rectangular card without a folded corner when displaying a cover. */
         private var showingCover = false
 
         init {
@@ -286,6 +291,7 @@ object HcPickerCells {
             invalidate()
         }
 
+        /** Show the one-based selection order inside the mark. */
         var selectionOrder = 0
             set(value) {
                 if (field == value) return
@@ -344,6 +350,7 @@ object HcPickerCells {
             if (cardSelected) drawSelectionBadge(canvas)
         }
 
+        /** Match the black square in the upper left of selected Supernote sync cards. */
         private fun drawSelectionBadge(canvas: Canvas) {
             val left = SELECTION_BADGE_INSET * scale
             val top = SELECTION_BADGE_INSET * scale
@@ -388,6 +395,10 @@ object HcPickerCells {
             }
     }
 
+    /**
+     * Folder silhouette: rounded body with a tab on the top-left that eases
+     * into the body edge through an S-curve instead of a hard diagonal.
+     */
     private fun folderPath(
         path: Path,
         left: Float, top: Float, right: Float, bottom: Float,
@@ -410,6 +421,7 @@ object HcPickerCells {
         path.close()
     }
 
+    /** Draw a tabbed back and front panel for the home folder icon. */
     private class CompactFolderIconView(
         context: Context,
         private val scale: Float,
@@ -430,6 +442,7 @@ object HcPickerCells {
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
+            // Keep the glyph slightly wider than tall regardless of the cell box.
             val iconW = minOf(w, h * 1.2f)
             val iconH = iconW / 1.2f
             val left = (w - iconW) / 2f
@@ -488,6 +501,7 @@ object HcPickerCells {
                         setColor(Color.WHITE)
                         setStroke(slotStroke, Color.rgb(35, 35, 35))
                     }
+                    // Inset the thumbnail so it cannot obscure the border drawn on the background.
                     setPadding(slotStroke, slotStroke, slotStroke, slotStroke)
                     cropToPadding = true
                     tag = path
@@ -529,6 +543,8 @@ object HcPickerCells {
                 tabEnd, tabSlope, bodyTop, radius = w * 0.045f,
             )
             canvas.drawPath(outline, fillPaint)
+            // Close the tab with the body's top edge and tint it, so the
+            // tab reads as a separate flap rather than a bump on the outline.
             val checkpoint = canvas.save()
             canvas.clipPath(outline)
             canvas.drawRect(0f, 0f, tabEnd + tabSlope, bodyTop, tabPaint)

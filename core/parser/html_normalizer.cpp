@@ -12,6 +12,8 @@ namespace docucraft {
 namespace {
 using View = std::string_view;
 
+// XHTML's five predefined entities and numeric references can pass through
+// to pugixml. The other HTML 4 names become numeric character references.
 void escape(std::string& out, View text, bool markup, bool attribute = false) {
     static const std::map<View, uint32_t> kEnts = {
         {"nbsp",0xA0},{"iexcl",0xA1},{"cent",0xA2},{"pound",0xA3},{"curren",0xA4},
@@ -113,7 +115,7 @@ std::string nameAt(View html, size_t& i) {
 bool oneOf(View tag, std::initializer_list<View> tags) {
     return std::find(tags.begin(), tags.end(), tag) != tags.end();
 }
-}
+}  // namespace
 
 std::string expandHtmlEntities(const std::string& text) {
     if (text.find('&') == std::string::npos) return text;
@@ -231,4 +233,4 @@ std::string normalizeHtmlToXhtml(const std::string& html) {
     }
     return out;
 }
-}
+}  // namespace docucraft

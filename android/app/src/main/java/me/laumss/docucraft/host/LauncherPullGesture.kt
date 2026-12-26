@@ -1,5 +1,6 @@
 package me.laumss.docucraft.host
 
+/** Top edge and trigger distances are physical pixels, independent of Android density. */
 internal class LauncherPullGesture(private val touchSlop: Float) {
     data class Result(
         val started: Boolean = false,
@@ -17,6 +18,7 @@ internal class LauncherPullGesture(private val touchSlop: Float) {
         captured = false
     }
 
+    // After cancelling the child, consume the remainder of this finger stream.
     fun onPenNear(): Result = interrupt(end = false)
 
     private fun interrupt(end: Boolean): Result {

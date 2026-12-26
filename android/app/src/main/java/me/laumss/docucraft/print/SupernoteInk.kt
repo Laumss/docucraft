@@ -2,7 +2,9 @@ package me.laumss.docucraft.print
 
 import me.laumss.docucraft.host.Element
 
+/** Shared page-pixel geometry for print rendering and editable PDF annotations. */
 object SupernoteInk {
+    /** Convert contours to page pixels using [scale] from [PageContourFrame.resolve]. */
     fun contours(
         element: Element,
         scale: PageContourFrame.Scale = PageContourFrame.Scale.IDENTITY,

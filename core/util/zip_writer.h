@@ -17,6 +17,8 @@ public:
 
     bool open(const std::filesystem::path& path);
 
+    // Add an entry with raw data. Uses STORE (no compression) by default,
+    // which is correct for already-compressed image data (JPEG/PNG).
     bool addEntry(const std::string& entryName, const uint8_t* data, size_t len);
 
     bool close();
@@ -26,6 +28,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-}
+}  // namespace docucraft
 
 #endif

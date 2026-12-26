@@ -10,6 +10,7 @@ import android.view.View
 import android.widget.LinearLayout
 import me.laumss.docucraft.host.HcScale
 
+/** Selection uses the same footprint as an ordinary tile, with a check in the upper corner. */
 internal class PresetTile(ctx: Context, private val framed: Boolean) : LinearLayout(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val corner = Path()
@@ -23,6 +24,7 @@ internal class PresetTile(ctx: Context, private val framed: Boolean) : LinearLay
         setWillNotDraw(false)
     }
 
+    // Cap the space above the caption on tall screens. Let the drawing shrink first on short ones.
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val glyph = getChildAt(0)
         if (glyph is PresetGlyph) {
@@ -60,6 +62,7 @@ internal class PresetTile(ctx: Context, private val framed: Boolean) : LinearLay
     }
 }
 
+/** Small line drawings for the built-in layouts. Use the same strokes in both selection states. */
 internal class PresetGlyph(ctx: Context, private val key: String) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val limit = HcScale.dp(ctx, 46).toFloat()

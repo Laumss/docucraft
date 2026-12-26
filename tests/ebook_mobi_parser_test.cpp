@@ -118,6 +118,8 @@ int main() {
     std::vector<uint8_t> image;
     assert(encodeJpegGray(Bitmap8{32, 16, std::vector<uint8_t>(512, 128)}, 90, &image));
     Bytes jpeg(image.begin(), image.end());
+    // A fixed-layout combination book has a shared cover, a small auxiliary
+    // icon before RESC and an EXTH 202 thumbnail. Keep even a tiny body page.
     {
         std::vector<uint8_t> iconBytes;
         assert(encodeJpegGray(Bitmap8{48, 48, std::vector<uint8_t>(48*48, 90)}, 90, &iconBytes));
@@ -142,6 +144,7 @@ int main() {
     writeBook(navigation,{header(prose,8), prose, jpeg, jpeg, jpeg});
     assert(!isMobiComicBook(navigation));
 
+    // MOBI6 points at its generated navigation page using a guide reference.
     Bytes guide = "<html><head><guide><reference type=toc filepos=0000000000 /></guide></head>"
                   "<body><img recindex=1><img recindex=2><mbp:pagebreak/>";
     auto tocPos = std::to_string(guide.size());
@@ -179,6 +182,8 @@ int main() {
     auto records = kf8(jpeg, font);
     writeBook(standalone, records);
     checkKf8(standalone, font);
+    // Some KF8 producers count only the HTML flow in the PalmDOC header.
+    // The remaining text records still contain the stylesheet and font link.
     auto htmlOnlyLength = records;
     htmlOnlyLength[0].replace(4, 4, records[4], 16, 4);
     writeBook(navigation, htmlOnlyLength);
@@ -205,6 +210,8 @@ int main() {
     writeBook(navigation, {header(classic).substr(0, 16), classic});
     assert(parseEbookMobi(navigation, &doc) == INK_OK);
     assert(doc.blocks.size() == 2 && doc.blocks[1].runs.front().text == "Evening");
+    // The compound book shares the first part's resources. Section indexes
+    // in the second header are relative to that header.
     std::vector<Bytes> both{header(body,6,2,exth(121,number(5)),1), body, jpeg, records[3], "BOUNDARY"};
     records[2] = records[3] = "padding";
     both.insert(both.end(), records.begin(), records.end());

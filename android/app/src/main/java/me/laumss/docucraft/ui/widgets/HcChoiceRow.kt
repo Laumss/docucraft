@@ -8,6 +8,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import me.laumss.docucraft.host.HcScale
 
+/** One line of plain-text choices sharing the width. The selected one is bold and underlined; no boxes. */
 internal fun choiceRow(ctx: Context, labels: List<String>, selected: Int, onSelect: (Int) -> Unit): LinearLayout {
     val row = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL

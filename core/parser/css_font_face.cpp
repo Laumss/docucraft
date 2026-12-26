@@ -46,11 +46,15 @@ std::string toLowerAscii(const std::string& s) {
     return r;
 }
 
+// Parse a src: value — a comma-separated list of url(...) [format(...)] and
+// local(...) terms. format() terms are skipped.
 void parseSrc(const std::string& value, FontFaceDecl* decl) {
     size_t i = 0;
     while (i < value.size()) {
+        // find next identifier( ... )
         size_t open = value.find('(', i);
         if (open == std::string::npos) break;
+        // identifier runs backwards from '('
         size_t idStart = open;
         while (idStart > i && (std::isalnum((unsigned char)value[idStart - 1])
                                || value[idStart - 1] == '-')) --idStart;
@@ -60,6 +64,7 @@ void parseSrc(const std::string& value, FontFaceDecl* decl) {
         std::string arg = unquote(value.substr(open + 1, close - open - 1));
         if (fn == "url" && !arg.empty())        decl->urls.push_back(arg);
         else if (fn == "local" && !arg.empty()) decl->localNames.push_back(arg);
+        // format(...) and unknown functions: ignore
         i = close + 1;
     }
 }
@@ -68,6 +73,7 @@ void parseFaceBlock(const std::string& body, std::vector<FontFaceDecl>* out) {
     FontFaceDecl decl;
     size_t pos = 0;
     while (pos < body.size()) {
+        // src values contain ';'-free url() lists, so splitting on ';' is safe
         size_t semi = body.find(';', pos);
         std::string d = body.substr(pos, semi == std::string::npos
                                           ? std::string::npos : semi - pos);
@@ -96,7 +102,7 @@ void parseFaceBlock(const std::string& body, std::vector<FontFaceDecl>* out) {
     if (!decl.family.empty()) out->push_back(std::move(decl));
 }
 
-}
+}  // namespace
 
 void collectFontFaces(const std::string& rawCss, std::vector<FontFaceDecl>* out) {
     if (!out) return;
@@ -105,6 +111,7 @@ void collectFontFaces(const std::string& rawCss, std::vector<FontFaceDecl>* out)
     while (i < css.size()) {
         size_t at = css.find('@', i);
         if (at == std::string::npos) break;
+        // match "@font-face" case-insensitively
         static const char kw[] = "font-face";
         size_t k = at + 1;
         size_t m = 0;
@@ -114,6 +121,7 @@ void collectFontFaces(const std::string& rawCss, std::vector<FontFaceDecl>* out)
 
         size_t open = css.find('{', k);
         if (open == std::string::npos) break;
+        // @font-face bodies don't nest, but scan balanced anyway
         int depth = 1;
         size_t j = open + 1;
         while (j < css.size() && depth > 0) {
@@ -127,11 +135,14 @@ void collectFontFaces(const std::string& rawCss, std::vector<FontFaceDecl>* out)
 }
 
 std::string fileStemKey(const std::string& zipEntryName) {
+    // basename
     size_t slash = zipEntryName.find_last_of("/\\");
     std::string name = (slash == std::string::npos)
                        ? zipEntryName : zipEntryName.substr(slash + 1);
+    // strip extension
     size_t dot = name.rfind('.');
     if (dot != std::string::npos) name = name.substr(0, dot);
+    // %XX decode, then normalize like a family name
     std::string dec;
     dec.reserve(name.size());
     for (size_t i = 0; i < name.size(); ++i) {
@@ -151,4 +162,4 @@ std::string fileStemKey(const std::string& zipEntryName) {
     return normalizeFamilyKey(dec);
 }
 
-}
+}  // namespace docucraft

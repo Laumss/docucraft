@@ -80,6 +80,7 @@ class DragFullAutoTest {
         fun enableFullUiAuto(on: Boolean, fast: Boolean) { calls += "two=$on,$fast" }
     }
 
+    // Kernel logs show that the single argument enables fast_auto and (true, false) disables it.
     @Test fun fullUiAutoUsesTheOneArgFastAuto() {
         val eink = FakeEink()
         EinkRefresh.enableFullUiAuto(eink, true)

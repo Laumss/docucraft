@@ -5,6 +5,14 @@
 
 namespace docucraft {
 
+// Where to cut a band of dense text or a scan that has no fully blank rows.
+// rowInk[i] counts the ink pixels of row i in a band `width` columns wide.
+// Returns a row in the last gap between text lines, or -1 unless the band looks
+// like text: at least three gaps, each below a row with ink across 5% of the
+// width. Up to 1% of a gap row may have ink (specks, descender tips), but a gap
+// with a clean row (0.2%) wins: in two columns the 1% can be one column's
+// descenders. Runs much taller than the usual gap are skipped: sparse line art
+// is not a gap. Inside the gap the cut takes the rows with the least ink.
 inline int findPdfTextLineGap(const std::vector<int>& rowInk, int width) {
     const int low = width / 100;
     const int high = width / 20;
@@ -41,4 +49,4 @@ inline int findPdfTextLineGap(const std::vector<int>& rowInk, int width) {
     return least[least.size() / 2];
 }
 
-}
+} // namespace docucraft

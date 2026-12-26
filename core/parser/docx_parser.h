@@ -11,6 +11,6 @@ namespace docucraft {
 
 ink_status_t parseDocx(const std::filesystem::path& path, Document* out, Logger* log = nullptr);
 
-}
+}  // namespace docucraft
 
 #endif

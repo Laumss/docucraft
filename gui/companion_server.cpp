@@ -203,6 +203,8 @@ CompanionServer::CompanionServer(CompanionProtocol& api, ListenScope scope)
 }
 
 void CompanionServer::retry() {
+    // A failed TCP bind owns no sockets or worker threads. A live server must
+    // never be restarted here, even if UDP discovery could not be opened.
     if (!tcpPort) status = impl_->start(scope_, tcpPort);
 }
 CompanionServer::~CompanionServer() = default;

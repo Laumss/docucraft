@@ -8,6 +8,7 @@
 
 namespace docucraft {
 
+// Centre a whole number of marks inside the available row width.
 inline void paintRulingPattern(uint8_t* pixels, int width, int height,
                               int left, int right, int y, int dot, int gap,
                               uint8_t gray, bool roundDots, bool dashed) {
@@ -20,6 +21,7 @@ inline void paintRulingPattern(uint8_t* pixels, int width, int height,
     const int count = (right - left + gap) / (markW + gap);
     const int used = count * markW + (count - 1) * gap;
     const int startX = left + (right - left - used) / 2;
+    // Keep the corners of even a small 3 px dot clear.
     const float radius = markH * 0.5f - (dashed ? 0.f : 0.15f);
     const float cy = (markH - 1) * 0.5f;
     for (int i = 0; i < count; ++i) {
@@ -38,6 +40,8 @@ inline void paintRulingPattern(uint8_t* pixels, int width, int height,
     }
 }
 
+// Both layout engines use the same light, widely spaced dots. Scale with
+// the baseline distance and centre the marks in the gap between text rows.
 inline void paintDottedRuling(uint8_t* pixels, int width, int height, int left, int right,
                               int centreY, float step) {
     const int diameter = std::clamp((int)std::lround(step * 0.05f), 3, 7);
@@ -46,5 +50,5 @@ inline void paintDottedRuling(uint8_t* pixels, int width, int height, int left, 
                        diameter, gap, 204, true, false);
 }
 
-}
+}  // namespace docucraft
 #endif

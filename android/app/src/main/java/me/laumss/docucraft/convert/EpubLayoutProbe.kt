@@ -3,6 +3,11 @@ package me.laumss.docucraft.convert
 import java.io.File
 import java.util.zip.ZipFile
 
+/**
+ * Check container.xml and the OPF for rendition:layout = pre-paginated. Default fixed-layout EPUBs
+ * to comic mode because reflow can clip absolutely positioned artwork. Cache by path, modification
+ * time and size.
+ */
 object EpubLayoutProbe {
     private val cache = LinkedHashMap<String, Boolean>()
 
@@ -30,7 +35,9 @@ object EpubLayoutProbe {
         val opfPath = Regex("""full-path\s*=\s*["']([^"']+)["']""")
             .find(container)?.groupValues?.get(1) ?: return false
         val opf = read(opfPath) ?: return false
+        // EPUB 3: <meta property="rendition:layout">pre-paginated</meta>
         val epub3 = Regex("""property\s*=\s*["']rendition:layout["'][^>]*>\s*pre-paginated""")
+        // Legacy Kindle/iBooks syntax: <meta name="fixed-layout" content="true"/>
         val legacy = Regex("""name\s*=\s*["']fixed-layout["'][^>]*content\s*=\s*["']true["']""")
         epub3.containsMatchIn(opf) || legacy.containsMatchIn(opf)
     }

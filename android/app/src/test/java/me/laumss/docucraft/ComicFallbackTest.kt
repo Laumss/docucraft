@@ -57,6 +57,7 @@ class ComicFallbackTest : ConversionPanelFixture() {
         assertTrue(Strings.t("pick_doc_or_image") in texts())
         assertTrue(Strings.t("comic_no_images") in texts())
         assertNotEquals(Mode.COMIC, SourceHistory(ctx).preference(pdfPath))
+        // Switching to another sample tab clears the notice.
         tab("tab_reflow")
         assertFalse(Strings.t("comic_no_images") in texts())
     }

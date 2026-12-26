@@ -9,12 +9,17 @@ import me.laumss.docucraft.convert.PreviewUnit
 import org.json.JSONObject
 import java.io.File
 
+/**
+ * Bilingual preview data without a translator: the conversion's translation memory is only read, untranslated
+ * paragraphs keep their source text, and nothing is written outside [previewRoot].
+ */
 internal class BilingualPreview(
     private val ctx: Context,
     private val previewRoot: File,
     private val extract: (File, File, JSONObject, ConversionSession.Ticket) -> Unit =
         { input, dir, options, ticket -> DocConverter.extract(input, dir, options, ticket) },
 ) {
+    /** A null unit asks for the outline. EPUB chapters and individual PDF pages stay in preview storage. */
     fun source(item: ConversionItem, options: JSONObject, unit: Int?, ticket: ConversionSession.Ticket): BilingualSource {
         val scoped = JSONObject(options.toString())
             .put("ocrCacheDir", Dirs.cache(ctx, "ocr").absolutePath)
@@ -26,6 +31,7 @@ internal class BilingualPreview(
             val index = try {
                 load(JSONObject(scoped.toString()).put("epubIndexOnly", true))
             } catch (e: IllegalStateException) {
+                // Unsupported XHTML may still be readable by the full extraction's PDF fallback.
                 Dirs.checkActive(ticket.cancelled)
                 null
             }
@@ -40,6 +46,7 @@ internal class BilingualPreview(
         return load(scoped)
     }
 
+    /** One locator unit per chapter, or one for a book without chapters. */
     fun units(source: BilingualSource, cancelled: () -> Boolean = { false }): List<PreviewUnit> {
         val chapters = source.chapters.chapters
         if (source.indexOnly) return chapters.map { PreviewUnit(it.title, it.level, -1) }
@@ -50,6 +57,7 @@ internal class BilingualPreview(
         }
     }
 
+    /** The texts [chapter] would translate, to look up in the translation memory. */
     fun texts(source: BilingualSource, unit: Int, pages: Boolean = false,
               cancelled: () -> Boolean = { false }): Set<String> = linkedSetOf<String>().apply {
         for (index in blocks(source, unit, pages)) {
@@ -58,6 +66,10 @@ internal class BilingualPreview(
         }
     }
 
+    /**
+     * One chapter (with [pages], one PDF source page) as bilingual JSON, and how many of its paragraphs are not
+     * translated yet. Their translation is the source text.
+     */
     fun chapter(source: BilingualSource, unit: Int, target: String, pages: Boolean = false,
                 memory: (String) -> String?): Pair<JSONObject, Int> {
         var missing = 0
@@ -67,6 +79,7 @@ internal class BilingualPreview(
         return book to missing
     }
 
+    /** A chapter's own blocks: up to where the next chapter, which may be its own subsection, starts. */
     private fun blocks(source: BilingualSource, unit: Int, pages: Boolean): List<Int> {
         if (pages) return source.select(Scope.Pages(setOf(unit)))
         val chapters = source.chapters.chapters
@@ -90,6 +103,7 @@ internal class BilingualPreview(
     }
 }
 
+/** Reuse the preview's non-PDF data. A PDF page count doesn't need extraction or OCR. */
 internal fun readTranslationScope(ctx: Context, item: ConversionItem, options: JSONObject, pages: Boolean,
                                   ticket: ConversionSession.Ticket): Pair<TranslateScopePages, Int> {
     if (pages) {

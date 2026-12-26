@@ -16,6 +16,7 @@ namespace {
 #include "zh_convert_table.inc"
 #include "zh_phrase_table.inc"
 
+// A byte that does not start a valid UTF-8 sequence, kept as is (never part of a phrase).
 constexpr char32_t kRawByte = 0x80000000u;
 
 uint32_t lookup(const ZhPair* table, size_t n, uint32_t cp) {
@@ -76,14 +77,15 @@ void encodeUnits(const char32_t* p, size_t n, std::string* out) {
     }
 }
 
+// OpenCC phrases; a key and its value have the same length (gen_zh_phrases.py checks).
 struct PhraseDict {
     std::u32string pool;
     std::unordered_map<std::u32string_view, std::u32string_view> map;
-    std::unordered_map<char32_t, uint8_t> firstMax;
+    std::unordered_map<char32_t, uint8_t> firstMax;  // longest phrase starting with this character
 
     PhraseDict(const ZhPhrase* phrases, size_t n) {
         std::u32string tmp;
-        std::vector<std::pair<size_t, size_t>> spans;
+        std::vector<std::pair<size_t, size_t>> spans;  // offset in pool, length
         for (size_t i = 0; i < n; ++i) {
             for (const char* s : {phrases[i].from, phrases[i].to}) {
                 tmp.clear();
@@ -92,6 +94,7 @@ struct PhraseDict {
                 pool += tmp;
             }
         }
+        // Views only after the pool stops growing.
         map.reserve(n);
         for (size_t i = 0; i + 1 < spans.size(); i += 2) {
             const std::u32string_view from(pool.data() + spans[i].first, spans[i].second);
@@ -110,6 +113,7 @@ const PhraseDict& phrases(ZhConvert mode) {
     return mode == ZhConvert::S2T ? s2t : t2s;
 }
 
+// In place: the longest phrase at each position, else the character table (OpenCC's order).
 void convertUnits(std::u32string* units, ZhConvert mode) {
     const ZhPair* table = (mode == ZhConvert::S2T) ? kS2T : kT2S;
     const size_t n = (mode == ZhConvert::S2T) ? kS2TCount : kT2SCount;
@@ -139,6 +143,8 @@ void convertUnits(std::u32string* units, ZhConvert mode) {
     }
 }
 
+// Converts the runs as one text, so a phrase split across runs (bold 头 + 发) still matches;
+// conversion keeps the character count, so every run keeps its characters.
 void convertRuns(std::vector<InlineRun>* runs, ZhConvert mode) {
     std::u32string units;
     std::vector<size_t> ends;
@@ -155,7 +161,7 @@ void convertRuns(std::vector<InlineRun>* runs, ZhConvert mode) {
     }
 }
 
-}
+}  // namespace
 
 std::string convertZhUtf8(const std::string& utf8, ZhConvert mode) {
     if (mode == ZhConvert::None || utf8.empty()) return utf8;
@@ -186,4 +192,4 @@ void convertDocumentZh(Document* doc, ZhConvert mode) {
     for (auto& e : doc->epubToc) conv(&e.title);
 }
 
-}
+}  // namespace docucraft

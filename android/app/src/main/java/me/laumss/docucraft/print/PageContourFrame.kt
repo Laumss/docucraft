@@ -13,6 +13,7 @@ import kotlin.math.min
 import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.host.Element
 
+/** Identify the coordinate space of the page's ink contours (Element.contoursSrc). */
 object PageContourFrame {
     private const val TAG = "PageContourFrame"
     private const val SNAP_TOLERANCE = 0.03
@@ -31,6 +32,7 @@ object PageContourFrame {
         val display = expectedDisplay(ctx, pageW.toFloat(), pageH.toFloat())
         val displayScale = Scale(pageW / display.width, pageH / display.height, "display")
 
+        // Fit page = k × contour by least squares through the origin, allowing for pen width.
         var sxx = 0.0; var sxy = 0.0; var syy = 0.0; var syx = 0.0
         var measured = 0
         var minPx = Float.POSITIVE_INFINITY; var maxPx = Float.NEGATIVE_INFINITY
@@ -85,6 +87,7 @@ object PageContourFrame {
         return result
     }
 
+    /** Use the page orientation to choose the host's reference dimensions. */
     fun expectedDisplay(ctx: Context, pageW: Float, pageH: Float): SizeF {
         val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         val (w, h) = try {

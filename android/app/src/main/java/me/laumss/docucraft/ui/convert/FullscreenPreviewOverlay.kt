@@ -21,6 +21,7 @@ import me.laumss.docucraft.host.HcScale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** Navigation state for the fullscreen bottom pager bar. */
 internal data class FullscreenNavState(
     val visible: Boolean,
     val label: String = "",
@@ -30,6 +31,7 @@ internal data class FullscreenNavState(
     val canNextUnit: Boolean = false,
 )
 
+/** Canvas-drawn Ratta pagination arrow (`|<`, `<`, `>`, `>|`) matching the Loominary/Ratta bottom pager style. */
 internal class FullscreenPagerArrow(ctx: Context, key: String) : View(ctx) {
     private val direction = if (key == "first" || key == "pre") -1f else 1f
     private val edge = key == "first" || key == "last"
@@ -60,6 +62,11 @@ internal class FullscreenPagerArrow(ctx: Context, key: String) : View(ctx) {
     }
 }
 
+/**
+ * Top-right close button, same as the Mosaic whiteboard's (`chrome/Toolbar.kt` CloseButton): a transparent 64dp
+ * touch area, 8dp from the top and 24dp from the right, with a white-filled black circle and a thin cross drawn in
+ * the middle 56% (24-unit glyph: circle r 8.6, cross 8.7–15.3, stroke 2dp × 0.65). Sizes use plain density, as Mosaic does.
+ */
 private class FullscreenCloseButton(ctx: Context) : View(ctx) {
     companion object {
         const val SIZE_DP = 64f
@@ -97,6 +104,12 @@ private class FullscreenCloseButton(ctx: Context) : View(ctx) {
     }
 }
 
+/**
+ * Full-screen preview overlay:
+ * - Portrait shows 1 full page; Landscape shows 2 pages side-by-side when available.
+ * - Supports horizontal left/right finger swipe to turn pages, plus the clean 4-arrow Ratta/Loominary bottom pager bar.
+ * - No tap-to-zoom or tap-to-hide surprises; top-right × or Back exits cleanly.
+ */
 @SuppressLint("ClickableViewAccessibility")
 internal class FullscreenPreviewOverlay(
     private val ctx: Context,

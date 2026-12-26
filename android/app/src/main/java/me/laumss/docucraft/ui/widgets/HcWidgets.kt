@@ -23,6 +23,7 @@ import me.laumss.docucraft.host.HcScale
 
 object HcWidgets {
 
+    /** Action label with its underline below the glyphs. */
     private class UnderlinedActionLabel(ctx: Context) : TextView(ctx) {
         private val underlinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -41,17 +42,20 @@ object HcWidgets {
         }
     }
 
+    /** Draw plus and minus controls as in [textStepperRow]. */
     fun stepperButton(ctx: Context, plus: Boolean, onClick: () -> Unit): View =
         DrawnStepperButton(ctx, plus).apply {
             contentDescription = Strings.t(if (plus) "increase" else "decrease")
             setOnClickListener { if (isEnabled) onClick() }
         }
 
+    /** Invalidate custom buttons after enabled-state changes so onDraw reflects the new state. */
     fun setDrawnEnabled(view: View, enabled: Boolean) {
         view.isEnabled = enabled
         view.invalidate()
     }
 
+    /** Reuse the [ArrowRightView] path for page navigation. */
     private class ChevronButton(ctx: Context, private val left: Boolean) : View(ctx) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -83,6 +87,7 @@ object HcWidgets {
             setOnClickListener { if (isEnabled) onClick() }
         }
 
+    /** Match [radioRow] and store the dot in the view tag. */
     fun radioMark(ctx: Context): FrameLayout {
         fun d(v: Int) = HcScale.dp(ctx, v)
         val dot = View(ctx).apply {
@@ -108,6 +113,7 @@ object HcWidgets {
         (mark.tag as? View)?.visibility = if (checked) View.VISIBLE else View.INVISIBLE
     }
 
+    /** Rounded white panel base with a 1 dp black outline. */
     fun applyPanelCard(view: View, radiusDp: Int = 12) {
         val cr = HcScale.dp(view.context, radiusDp).toFloat()
         view.background = GradientDrawable().apply {
@@ -125,6 +131,7 @@ object HcWidgets {
         }
     }
 
+    /** Scale the 23 sp panel title by ScreenScale.factor. */
     fun panelTitle(ctx: Context, title: String): TextView {
         return TextView(ctx).apply {
             text = title
@@ -145,6 +152,7 @@ object HcWidgets {
         }
     }
 
+    /** Pair a radio indicator with a label as in the native email dialog. */
     fun radioRow(ctx: Context, label: String, onClick: () -> Unit): LinearLayout {
         fun d(v: Int) = HcScale.dp(ctx, v)
         val ring = FrameLayout(ctx).apply {
@@ -188,8 +196,10 @@ object HcWidgets {
         (row.tag as? View)?.visibility = if (checked) View.VISIBLE else View.INVISIBLE
     }
 
+    /** Place the label and pill switch on one row. */
     fun checkRow(ctx: Context, label: String, onClick: () -> Unit): LinearLayout {
         fun d(v: Int) = HcScale.dp(ctx, v)
+        // Match the dimensions of SupernoteNote's SideBarSwitch.
         val toggle = HcSwitchMark(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(HcScale.px(ctx, 120), HcScale.px(ctx, 60))
         }
@@ -197,6 +207,7 @@ object HcWidgets {
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, HcScale.px(ctx, 30).toFloat())
             setTextColor(Color.BLACK)
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            // Reserve space for the wider OFF label so the switch stays fixed.
             minWidth = kotlin.math.ceil(paint.measureText("OFF")).toInt()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -206,6 +217,7 @@ object HcWidgets {
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            // Align the field's right edge with the plus button below.
             setPadding(0, 0, d(40), 0)
             minimumHeight = d(42)
             layoutParams = LinearLayout.LayoutParams(
@@ -233,6 +245,7 @@ object HcWidgets {
         (row.tag as? HcSwitchMark)?.checked = checked
     }
 
+    /** Use discrete minus and plus steps for e-ink. */
     fun stepperRow(
         ctx: Context,
         label: String,
@@ -274,11 +287,13 @@ object HcWidgets {
         else -> null
     }
 
+    /** Update the slider position without invoking the row's adjustment callbacks. */
     fun setStepperProgress(row: LinearLayout?, progress: Int) {
         val slider = (row?.tag as? StepperRefs)?.slider ?: return
         slider.progress = progress.coerceIn(0, slider.max)
     }
 
+    /** Place the label and value above the slider. */
     fun textStepperRow(
         ctx: Context,
         label: String = "",
@@ -288,6 +303,7 @@ object HcWidgets {
         onTracking: ((Boolean) -> Unit)? = null,
     ): LinearLayout = buildTextStepper(ctx, label, onMinus, onPlus, onSliderProgress, onTracking)
 
+    /** Action row with a circled plus. */
     fun plusRow(ctx: Context, label: String, onClick: () -> Unit): LinearLayout {
         fun d(v: Int) = HcScale.dp(ctx, v)
         val row = LinearLayout(ctx).apply {
@@ -328,6 +344,7 @@ object HcWidgets {
 
     fun plusRowLabel(row: LinearLayout): TextView? = row.tag as? TextView
 
+    /** Bold black section title. */
     fun colHeader(ctx: Context, text: String): TextView =
         TextView(ctx).apply {
             this.text = text
@@ -337,6 +354,7 @@ object HcWidgets {
             setPadding(0, 0, 0, HcScale.dp(ctx, 10))
         }
 
+    /** Bold text button using the shared sp_px_34 size. */
     fun textLink(ctx: Context, label: String, onClick: () -> Unit): TextView =
         buildTextLink(ctx, label, onClick, false)
 
@@ -358,6 +376,7 @@ object HcWidgets {
             setOnClickListener { onClick() }
         }
 
+    /** Navigation link styled like the note app's View All action. */
     fun viewAllLink(ctx: Context, label: String, onClick: () -> Unit): LinearLayout =
         LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -371,6 +390,7 @@ object HcWidgets {
             setOnClickListener { onClick() }
         }
 
+    /** Add variant of [viewAllLink] with an underlined label and plus icon. */
     fun plusLink(ctx: Context, label: String, onClick: () -> Unit): LinearLayout =
         LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -389,22 +409,25 @@ object HcWidgets {
     private fun linkLabel(ctx: Context, label: String): TextView =
         UnderlinedActionLabel(ctx).apply {
             text = label
-            textSize = HcScale.sp(ctx, 15f)
+            textSize = HcScale.sp(ctx, 15f)   // Slightly smaller than the 16f colHeader title.
             setTextColor(Color.BLACK)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setPadding(0, 0, 0, HcScale.px(ctx, 10))
             maxLines = 1
         }
 
+    /** Expose the text in [viewAllLink] so callers can update it. */
     fun viewAllLinkLabel(link: View?): TextView? =
         (link as? LinearLayout)?.getChildAt(0) as? TextView
 
+    /** Toggle interaction and opacity for the label and arrow together. */
     fun setLinkEnabled(link: View?, enabled: Boolean) {
         link ?: return
         setEnabledTree(link, enabled)
         link.alpha = if (enabled) 1f else 0.4f
     }
 
+    /** Place [colHeader] on the left and optional actions on the right. */
     fun sectionHeader(
         ctx: Context,
         title: String,
@@ -422,6 +445,7 @@ object HcWidgets {
             if (action != null) addView(action)
         }
 
+    /** Draw the note app's right arrow in a 32-unit viewport. */
     private class ArrowRightView(ctx: Context) : View(ctx) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
@@ -505,6 +529,7 @@ object HcWidgets {
             setBackgroundColor(if (dark) Color.BLACK else Color.parseColor("#555555"))
         }
 
+    /** Use dark gray (#555555) for section dividers. */
     fun sectionDivider(ctx: Context, spacing: Int = HcScale.dp(ctx, 26)): View =
         View(ctx).apply {
             setBackgroundColor(Color.parseColor("#555555"))
@@ -547,6 +572,8 @@ object HcWidgets {
             setPadding(HcScale.dp(ctx, 28), HcScale.dp(ctx, 12), HcScale.dp(ctx, 28), HcScale.dp(ctx, 4))
         }
 
+    // Outlined dropdown fields
+
     class SelectFieldRefs(
         val box: LinearLayout,
         val value: TextView,
@@ -558,6 +585,7 @@ object HcWidgets {
         var popup: PopupWindow? = null,
     )
 
+    /** Track active dropdowns for dismissal on panel close or switch. */
     fun dismissAllSelectPopups() = dismissSelectPopups()
 
     fun selectField(
@@ -583,6 +611,7 @@ object HcWidgets {
         refs.options.getOrNull(index)?.let { refs.value.text = it }
     }
 
+    /** Set the display label directly when the current value is absent from the options. */
     fun setSelectFieldText(field: LinearLayout, text: String) {
         val refs = selectFieldRefs(field) ?: return
         refs.value.text = text
@@ -599,6 +628,7 @@ object HcWidgets {
         var selected: Int,
     )
 
+    /** Lay out mutually exclusive choices in a single row. */
     fun toggleRow(
         ctx: Context,
         options: List<String>,
@@ -636,6 +666,7 @@ object HcWidgets {
     fun toggleRowValue(row: LinearLayout): Int =
         (row.tag as? ToggleRowRefs)?.selected ?: 0
 
+    /** Arrange mutually exclusive [radioRow] choices in [columns] columns. */
     fun toggleGrid(
         ctx: Context,
         options: List<String>,
@@ -675,6 +706,7 @@ object HcWidgets {
         return grid
     }
 
+    /** Display folders as a row of chips. */
     class FolderChips(
         private val ctx: Context,
         private val keys: List<String>,
@@ -750,6 +782,12 @@ object HcWidgets {
         private fun d(v: Int) = HcScale.dp(ctx, v)
     }
 
+    /**
+     * File-picker format filters.  Unlike [FolderChips], these chips are a
+     * multi-select set: selecting more than one format keeps files matching
+     * any selected extension, while the current folder remains the scope.
+     * With no chips selected the picker shows every allowed format.
+     */
     class FormatChips(
         private val ctx: Context,
         keys: List<String>,
@@ -766,6 +804,7 @@ object HcWidgets {
             container = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                // Leave a little air below the bubbles before the file grid.
                 setPadding(d(26), d(12), d(26), d(16))
             }
             rebuild()

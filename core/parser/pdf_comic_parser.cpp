@@ -13,6 +13,9 @@ namespace docucraft {
 
 namespace {
 
+// Map a compressed-image filter to a directly-usable file extension.
+// Returns nullptr for encodings we can't hand to a comic reader as-is
+// (JPEG2000 / JBIG2 / CCITT / Flate-of-raw-samples), signalling "re-encode".
 const char* directExt(int type) {
     switch (type) {
         case FZ_IMAGE_JPEG: return ".jpg";
@@ -21,6 +24,8 @@ const char* directExt(int type) {
     }
 }
 
+// Pull one image XObject out as self-contained image bytes and append it as a
+// page. Failures are swallowed so a single bad image doesn't abort the book.
 void appendImage(fz_context* ctx, pdf_document* pdf, pdf_obj* imgObj,
                  ComicDocument* doc, int* counter) {
     fz_image*  img = nullptr;
@@ -35,11 +40,15 @@ void appendImage(fz_context* ctx, pdf_document* pdf, pdf_obj* imgObj,
     fz_try(ctx) {
         img = pdf_load_image(ctx, pdf, imgObj);
 
+        // Fast path: the stored stream is already a viewable JPEG/PNG → copy it
+        // out verbatim, no decode/recompress.
         fz_compressed_buffer* cb = fz_compressed_image_buffer(ctx, img);
         if (cb && cb->buffer && directExt(cb->params.type)) {
             ext = directExt(cb->params.type);
             buf = fz_keep_buffer(ctx, cb->buffer);
         } else {
+            // Slow path: decode to a pixmap and re-encode as PNG (lossless,
+            // universally readable).
             pix = fz_get_pixmap_from_image(ctx, img, nullptr, nullptr,
                                            nullptr, nullptr);
             buf = fz_new_buffer_from_pixmap_as_png(ctx, pix,
@@ -64,9 +73,13 @@ void appendImage(fz_context* ctx, pdf_document* pdf, pdf_obj* imgObj,
         fz_drop_image(ctx, img);
     }
     fz_catch(ctx) {
+        // Skip this image; the loop continues with the rest of the document.
     }
 }
 
+// Walk a page/form Resources dict, emitting image XObjects in order and
+// recursing into nested form XObjects. `seen` dedups by object number so a
+// shared image isn't emitted twice and form cycles can't loop forever.
 void walkResources(fz_context* ctx, pdf_document* pdf, pdf_obj* res,
                    ComicDocument* doc, int* counter, std::set<int>& seen,
                    int depth, bool indexOnly) {
@@ -106,7 +119,7 @@ void walkResources(fz_context* ctx, pdf_document* pdf, pdf_obj* res,
     }
 }
 
-}
+}  // namespace
 
 bool readPdfComicImage(const std::filesystem::path& path, const ComicPage& ref,
                        std::vector<uint8_t>* data) {
@@ -204,4 +217,4 @@ bool parsePdfComic(const std::filesystem::path& path, ComicDocument* doc,
     return ok;
 }
 
-}
+}  // namespace docucraft

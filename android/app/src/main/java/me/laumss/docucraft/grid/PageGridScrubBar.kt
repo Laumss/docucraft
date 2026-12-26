@@ -12,7 +12,9 @@ import android.util.TypedValue
 import android.view.View
 import me.laumss.docucraft.host.HcScale
 
+/** Show the grid scrub indicator on the side of the active slider. */
 internal class PageGridScrubBar(ctx: Context) : View(ctx) {
+    /** Draw on the same side as the slider. */
     var rightSide = true
 
     private var pageCount = 1
@@ -48,6 +50,7 @@ internal class PageGridScrubBar(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    /** Zero-based page indices for the visible screen. */
     fun setRange(first: Int, last: Int) {
         this.first = first
         this.last = last.coerceAtLeast(first)
@@ -69,6 +72,7 @@ internal class PageGridScrubBar(ctx: Context) : View(ctx) {
         val top = dp(40)
         val bottom = h - dp(40)
         val trackH = (bottom - top).coerceAtLeast(1f)
+        // The track runs from the first page at the top to the last at the bottom.
         fun y(page: Float) = top + trackH * page / pageCount
 
         val half = dp(9) / 2f
@@ -81,6 +85,7 @@ internal class PageGridScrubBar(ctx: Context) : View(ctx) {
         rect.inset(line / 2f, line / 2f)
         canvas.drawRoundRect(rect, radius, radius, stroke)
 
+        // Place small markers for the starting page and jump history outside the track near the screen edge.
         val dotX = trackX + dir * dp(19)
         val dotR = dp(4)
         for (page in history) {

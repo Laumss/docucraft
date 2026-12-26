@@ -18,6 +18,7 @@ import me.laumss.docucraft.host.exportPdfPageWithAnnotations
 import me.laumss.docucraft.host.exportThumbnailPage
 import me.laumss.docucraft.host.renderPlainPdf
 
+/** Only one host render in flight. Skip detached cells before opening files and again at delivery. */
 internal class PrintThumbnails(
     private val module: PanelSurfaceHost,
     private val renderHost: (String, Int, String, Int, Boolean, (Boolean, String) -> Unit) -> Unit =
@@ -75,6 +76,8 @@ internal class PrintThumbnails(
         val request = Request(file, page, view, ThumbnailCodec.widthFor(width), priority)
         view.tag = request
         outstanding.add(request)
+        // Scope cards are attached as a batch. Every visible cell gets a cache lookup,
+        // even while the host is processing a different file.
         handler.post { if (request.visible()) lookup(request) else outstanding.remove(request) }
     }
 
@@ -107,6 +110,8 @@ internal class PrintThumbnails(
         }
     }
 
+    // Store the provisional PDF only under the plain key. A failed annotation request
+    // keeps that image on screen and leaves the annotated key available for a retry.
     private fun localPdf(request: Request) = with(request) {
         val sdk = module.sdkBridge
         pdf.execute {

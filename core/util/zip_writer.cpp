@@ -19,6 +19,7 @@ ZipWriter::ZipWriter() : impl_(std::make_unique<Impl>()) {
 }
 
 ZipWriter::~ZipWriter() {
+    // Deleting the writer also closes an abandoned archive.
     if (impl_->writer) mz_zip_writer_delete(&impl_->writer);
 }
 
@@ -59,6 +60,9 @@ bool ZipWriter::close() {
         impl_->isOpen = false;
         if (rc != MZ_OK) return false;
 
+        // minizip-ng can lose the final buffered flush error. Check the
+        // on-disk central directory without recovering from local headers
+        // or loading the image payloads into memory.
         void* reader = mz_zip_reader_create();
         if (!reader) return false;
         void* zip = nullptr;
@@ -74,4 +78,4 @@ bool ZipWriter::close() {
     return true;
 }
 
-}
+}  // namespace docucraft

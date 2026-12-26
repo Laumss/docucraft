@@ -15,6 +15,7 @@ internal object PanelActions {
     fun controls(mode: Mode) = Controls(mode)
 
     fun persistParameters(current: AppSettings, draft: AppSettings): AppSettings {
+        // Keep the columns snapshot without replacing the preset selected in ordinary reflow.
         val layout = if (draft.convert.preset == BILINGUAL_COLUMNS) {
             val previous = current.convert
             draft.convert.switchPreset(if (previous.isColumnStyle()) "publish" else previous.activePresetKey())
@@ -28,12 +29,15 @@ internal object PanelActions {
         if (item?.ignoreText == true) add("pdf_ignore_text")
     }
 
+    /** Recognition belongs to this selection, not to persisted preferences. */
     fun resetExport(item: ConversionItem): ConversionItem {
         val mode = if (item.mode == Mode.BILINGUAL_TXT) Mode.BILINGUAL_PDF else item.mode
         if (mode == item.mode && !item.ocr && !item.ignoreText) return item
         return ConversionItem(item.paths, mode, item.scope)
     }
 
+
+    /** Run identification before displaying the selection. Preview never reopens these files. */
     fun select(paths: List<String>, translation: Boolean,
                detect: (String) -> Boolean = { DocConverter.detectComic(it) }): List<ConversionItem> {
         val result = mutableListOf<ConversionItem>()

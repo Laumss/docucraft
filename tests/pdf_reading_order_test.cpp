@@ -1,3 +1,6 @@
+// Reading order and paragraph segmentation of parser/pdf_reading_order.cpp.
+// g++ -std=c++17 -I core tests/pdf_reading_order_test.cpp
+//     core/parser/pdf_reading_order.cpp -o /tmp/t && /tmp/t
 #include "parser/pdf_reading_order.h"
 
 #include <cstdio>
@@ -11,6 +14,7 @@ void check(bool ok, const char* what) {
     if (!ok) { std::printf("FAIL: %s\n", what); ++failures; }
 }
 
+// Lines of a text column: n lines from y, 12pt pitch, 10pt tall.
 void column(std::vector<ReadingBox>* boxes, std::vector<std::string>* names, const char* tag,
             float x0, float x1, float y, int n) {
     for (int i = 0; i < n; ++i) {
@@ -36,10 +40,10 @@ ReadingLine line(float x0, float x1, float baseline, int region = 0, bool end = 
     l.firstWordW = 25;
     return l;
 }
-}
+}  // namespace
 
 int main() {
-    {
+    {   // Title over two columns; the left column is read first.
         std::vector<ReadingBox> b;
         std::vector<std::string> n;
         b.push_back({50, 40, 550, 60});
@@ -48,7 +52,7 @@ int main() {
         column(&b, &n, "R", 310, 550, 100, 3);
         check(sequence(readingOrder(b, 9), n) == "T L0 L1 L2 R0 R1 R2 ", "title + two columns");
     }
-    {
+    {   // Paragraph gaps at the same height in both columns do not interleave.
         std::vector<ReadingBox> b;
         std::vector<std::string> n;
         column(&b, &n, "L", 50, 290, 100, 3);
@@ -58,7 +62,7 @@ int main() {
         check(sequence(readingOrder(b, 9), n) == "L0 L1 L2 M0 M1 M2 R0 R1 R2 S0 S1 S2 ",
               "aligned paragraph gaps");
     }
-    {
+    {   // Three columns.
         std::vector<ReadingBox> b;
         std::vector<std::string> n;
         column(&b, &n, "A", 50, 200, 100, 2);
@@ -66,7 +70,7 @@ int main() {
         column(&b, &n, "C", 390, 540, 100, 2);
         check(sequence(readingOrder(b, 9), n) == "A0 A1 B0 B1 C0 C1 ", "three columns");
     }
-    {
+    {   // Three columns of list items, many short last lines, under a heading.
         std::vector<ReadingBox> b;
         std::vector<std::string> n;
         b.push_back({36, 222, 154, 242});
@@ -80,7 +84,7 @@ int main() {
         check(sequence(readingOrder(b, 9), n) == "H a0 a1 a2 a3 b0 b1 b2 b3 c0 c1 c2 c3 ",
               "three list columns");
     }
-    {
+    {   // Wide figure between two-column bands.
         std::vector<ReadingBox> b;
         std::vector<std::string> n;
         column(&b, &n, "L", 50, 290, 100, 2);
@@ -93,7 +97,7 @@ int main() {
         check(sequence(o, n) == "L0 L1 R0 R1 F l0 l1 r0 r1 ", "bands around a wide figure");
         check(o.region[0] != o.region[2] && o.region[0] == o.region[1], "column regions");
     }
-    {
+    {   // Single column with short last lines stays one top-to-bottom region.
         std::vector<ReadingBox> b;
         std::vector<std::string> n;
         column(&b, &n, "P", 50, 550, 100, 3);
@@ -104,7 +108,7 @@ int main() {
         check(sequence(o, n) == "P0 P1 P2 S Q0 Q1 ", "single column");
         check(o.regions.size() == 1, "single region");
     }
-    {
+    {   // Narrow table cells are not columns: rows read left to right.
         std::vector<ReadingBox> b;
         std::vector<std::string> n;
         for (int r = 0; r < 3; ++r) {
@@ -115,7 +119,7 @@ int main() {
         }
         check(sequence(readingOrder(b, 9), n) == "a0 b0 a1 b1 a2 b2 ", "table cells by rows");
     }
-    {
+    {   // Two columns above a blank band, three below.
         std::vector<ReadingBox> b;
         std::vector<std::string> n;
         column(&b, &n, "L", 50, 290, 100, 2);
@@ -128,25 +132,25 @@ int main() {
     }
 
     std::vector<ReadingParagraph> paras;
-    {
+    {   // Justified paragraph, short last line, indented next paragraph.
         std::vector<ReadingLine> l = {line(50, 300, 100), line(50, 300, 112), line(50, 180, 124, 0, true),
                                       line(62, 300, 136), line(50, 300, 148)};
         const auto p = segmentLines(l, &paras);
         check(p == std::vector<int>({0, 0, 0, 1, 1}), "indent and short last line");
     }
-    {
+    {   // Block paragraphs separated by a blank line, no indent.
         std::vector<ReadingLine> l = {line(50, 300, 100), line(50, 300, 112, 0, true),
                                       line(50, 300, 136), line(50, 300, 148)};
         const auto p = segmentLines(l, &paras);
         check(p == std::vector<int>({0, 0, 1, 1}), "gap");
     }
-    {
+    {   // Hanging indent (references): back at the left edge starts the next.
         std::vector<ReadingLine> l = {line(50, 300, 100), line(62, 300, 112), line(62, 300, 124),
                                       line(50, 300, 136), line(62, 200, 148, 0, true)};
         const auto p = segmentLines(l, &paras);
         check(p == std::vector<int>({0, 0, 0, 1, 1}), "hanging indent");
     }
-    {
+    {   // List items: marker lines start items, continuation at the text x.
         std::vector<ReadingLine> l = {line(50, 300, 100), line(50, 300, 112, 0, true),
                                       line(50, 300, 124), line(62, 200, 136, 0, true),
                                       line(50, 300, 148), line(62, 300, 160)};
@@ -156,7 +160,7 @@ int main() {
         check(p == std::vector<int>({0, 0, 1, 1, 2, 2}), "list items");
         check(paras.size() == 3 && !paras[0].item && paras[1].item && paras[2].item, "item flags");
     }
-    {
+    {   // Column change mid-sentence resumes the paragraph, over footnotes.
         std::vector<ReadingLine> l = {line(50, 290, 100), line(50, 290, 112), line(50, 290, 124)};
         ReadingLine foot = line(50, 200, 700, 0, true);
         foot.size = 7;
@@ -166,7 +170,7 @@ int main() {
         const auto p = segmentLines(l, &paras);
         check(p == std::vector<int>({0, 0, 0, 1, 0, 0}), "resume across column and footnote");
     }
-    {
+    {   // A heading alone in its region is not resumed by the next column.
         ReadingLine h = line(50, 170, 100);
         h.size = 20;
         ReadingLine n = line(50, 230, 300, 1);
@@ -175,45 +179,45 @@ int main() {
         const auto p = segmentLines(l, &paras);
         check(p[0] != p[1], "headings stay apart");
     }
-    {
+    {   // A sentence ending at the column edge does not resume.
         std::vector<ReadingLine> l = {line(50, 290, 100), line(50, 290, 112, 0, true),
                                       line(310, 550, 100, 1), line(310, 550, 112, 1)};
         const auto p = segmentLines(l, &paras);
         check(p == std::vector<int>({0, 0, 1, 1}), "sentence end at column change");
     }
-    {
+    {   // Ragged right: a sentence ending where the next word would not fit.
         std::vector<ReadingLine> l = {line(50, 290, 100), line(50, 280, 112, 0, true),
                                       line(50, 300, 124), line(50, 120, 136, 0, true),
                                       line(50, 300, 148)};
         const auto p = segmentLines(l, &paras);
         check(p == std::vector<int>({0, 0, 0, 0, 1}), "ragged right");
     }
-    {
+    {   // Centered title lines stay together, apart from the body.
         std::vector<ReadingLine> l = {line(50, 300, 80), line(120, 230, 100), line(130, 220, 112),
                                       line(50, 300, 136), line(50, 300, 148)};
         const auto p = segmentLines(l, &paras);
         check(p[1] == p[2] && p[1] != p[0] && p[3] != p[2], "centered title");
     }
-    {
+    {   // A line split at a wide gap after a sentence: still one line.
         std::vector<ReadingLine> l = {line(50, 300, 100), line(50, 120, 112, 0, true),
                                       line(130, 300, 112), line(50, 300, 124), line(50, 300, 136)};
         const auto p = segmentLines(l, &paras);
         check(p == std::vector<int>({0, 0, 0, 0, 0}), "split visual line");
     }
-    {
+    {   // Fraction parts MuPDF set apart stay in the paragraph.
         std::vector<ReadingLine> l = {line(50, 300, 100), line(50, 300, 112), line(50, 80, 107),
                                       line(55, 62, 117), line(90, 300, 124), line(50, 300, 136)};
         const auto p = segmentLines(l, &paras);
         check(p == std::vector<int>({0, 0, 0, 0, 0, 0}), "fraction pieces");
     }
-    {
+    {   // A bold run-in title after a paragraph gap starts the next paragraph.
         std::vector<ReadingLine> l = {line(50, 300, 100), line(50, 300, 112, 0, true),
                                       line(50, 90, 128), line(92, 300, 128), line(50, 300, 140)};
         l[2].bold = true;
         const auto p = segmentLines(l, &paras);
         check(p[2] != p[1] && p[3] == p[2] && p[4] == p[2], "run-in title");
     }
-    {
+    {   // Authors side by side above two columns: the head is read first.
         std::vector<ReadingBox> b;
         std::vector<std::string> n;
         b.push_back({150, 40, 450, 56});
@@ -227,7 +231,7 @@ int main() {
         const std::string seq = sequence(readingOrder(b, 9), n);
         check(seq.compare(0, 12, "T A1 A2 L0 L") == 0, "authors before columns");
     }
-    {
+    {   // A display formula between two lines of one paragraph.
         std::vector<ReadingLine> l = {line(50, 300, 100), line(50, 200, 112, 0, true),
                                       line(120, 300, 128), line(50, 300, 144), line(50, 300, 156)};
         const auto p = segmentLines(l, &paras);

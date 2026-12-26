@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Per-preset fine-tune snapshot for reflow/bilingual typography. */
 data class LayoutSnapshot(
     val marginH: Float = 10.2f,
     val marginV: Float = 4.0f,
@@ -75,6 +76,7 @@ data class LayoutSnapshot(
     }
 }
 
+/** A user-saved custom reflow layout preset. */
 data class CustomLayoutStyle(
     val id: String,
     val name: String,
@@ -104,6 +106,7 @@ data class CustomLayoutStyle(
     }
 }
 
+/** A user-saved custom PDF raster preset. */
 data class CustomPdfStyle(
     val id: String,
     val name: String,
@@ -133,6 +136,7 @@ data class CustomPdfStyle(
     }
 }
 
+/** Per-preset fine-tune snapshot for PDF raster processing. */
 data class PdfSnapshot(
     val weight: Int = 0,
     val ink: Int = 0,
@@ -198,6 +202,7 @@ data class PdfSnapshot(
     }
 }
 
+// Only this schema is read. Source history and pairing use separate keys in the same store.
 data class ConvertPrefs(
     val preset: String = "publish",
     val vertical: Boolean = false,
@@ -340,6 +345,7 @@ data class ConvertPrefs(
 }
 
 data class PdfPrefs(
+    /** A [PdfPreset] key. */
     val preset: String = "clear",
     val weight: Int = 2,
     val ink: Int = 3,
@@ -423,6 +429,7 @@ data class PdfPrefs(
         val defaultCut = PdfPreset.of(key).defaultCut
         val savedHeader = json.optInt("header", defaultCut)
         val savedFooter = json.optInt("footer", defaultCut)
+        // Earlier versions wrote the global auto pair even when neither control was touched.
         val oldAuto = !json.optBoolean("perPresetCuts") && savedHeader == -1 && savedFooter == -1 &&
             styles.none { it.id == key }
         return copy(
@@ -433,6 +440,7 @@ data class PdfPrefs(
             picture = json.optInt("picture", picture),
             scanClarity = json.optInt("scanClarity", scanClarity).coerceIn(0, 10),
             scanClean = json.optInt("scanClean", scanClean).coerceIn(0, 10),
+            // Legacy "trim" was forced on by every preset, never an opt-in.
             standardTrim = json.optBoolean("autoTrim", standardTrim),
             compactTrim = json.optBoolean("compactAutoTrim", compactTrim),
             header = if (oldAuto) defaultCut else savedHeader,
@@ -462,6 +470,7 @@ data class ComicPrefs(
     val margin: Int = 0,
     val width: Int = 0,
     val height: Int = 0,
+    /** Reading order. Joined or split spreads also carry it in [spread] and [split]. */
     val rtl: Boolean = true,
 ) {
     internal fun json() = JSONObject().apply {
@@ -487,6 +496,7 @@ data class ComicPrefs(
         height = json.optInt("height", height),
     ).let { it.copy(rtl = json.optBoolean("rtl", it.impliedRtl ?: rtl)) }
 
+    /** The order a saved spread setting implies (spread 1 = left to right, 2 = right to left; split the reverse). */
     private val impliedRtl: Boolean? get() = when {
         spread == 1 || split == 2 -> false
         spread == 2 || split == 1 -> true

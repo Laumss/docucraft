@@ -12,4 +12,4 @@ ink_status_t extractSource(const std::filesystem::path& input,
                         void* progressUserdata,
                         Logger* log);
 
-}
+}  // namespace docucraft

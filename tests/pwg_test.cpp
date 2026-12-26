@@ -1,3 +1,8 @@
+// PWG line encoder test: the optimised encoder in print/pwg.cpp must produce
+// exactly the bytes of a straightforward transcription of the Kotlin
+// PwgRasterEncoder loop, and decodeRows(encodeRows(x)) must give x back.
+//
+//   g++ -std=c++17 -O2 -I core tests/pwg_test.cpp core/print/pwg.cpp -o /tmp/t && /tmp/t
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -13,6 +18,7 @@ bool unitsEqual(const std::vector<uint8_t>& line, int a, int b, int unit) {
     return true;
 }
 
+// Transcription of PwgRasterEncoder.encodeRows + packBitsEncodeLine (Kotlin).
 void referenceEncode(const std::vector<uint8_t>& data, int w, int h, int unit, std::vector<uint8_t>* out) {
     const size_t rowBytes = (size_t)w * unit;
     int y = 0;
@@ -43,7 +49,7 @@ void referenceEncode(const std::vector<uint8_t>& data, int w, int h, int unit, s
                     litLen++;
                     pos++;
                 }
-                out->push_back((uint8_t)(257 - litLen));
+                out->push_back((uint8_t)(257 - litLen));   // OutputStream.write(int) keeps the low byte
                 for (int i = 0; i < litLen * unit; ++i) out->push_back(current[(size_t)start * unit + i]);
             }
         }
@@ -51,7 +57,7 @@ void referenceEncode(const std::vector<uint8_t>& data, int w, int h, int unit, s
     }
 }
 
-}
+}  // namespace
 
 int main() {
     std::mt19937 rng(7);
@@ -68,10 +74,10 @@ int main() {
                         for (int x = 0; x < w * unit; ++x) {
                             uint8_t v;
                             switch (mode) {
-                                case 0:  v = (uint8_t)rng(); break;
-                                case 1:  v = (rng() % 23 == 0) ? (uint8_t)rng() : 255; break;
-                                case 2:  v = (y % 7 < 5) ? 255 : (uint8_t)((x / 9) & 0xFF); break;
-                                default: v = (uint8_t)(((x / (1 + (int)(rng() % 3))) ^ y) & 0xFF);
+                                case 0:  v = (uint8_t)rng(); break;                                   // noise
+                                case 1:  v = (rng() % 23 == 0) ? (uint8_t)rng() : 255; break;         // sparse ink
+                                case 2:  v = (y % 7 < 5) ? 255 : (uint8_t)((x / 9) & 0xFF); break;    // repeated rows + runs
+                                default: v = (uint8_t)(((x / (1 + (int)(rng() % 3))) ^ y) & 0xFF);  // short runs
                             }
                             px[(size_t)y * w * unit + x] = v;
                         }
@@ -88,9 +94,10 @@ int main() {
                     }
                 }
             }
+    // RGBA conversion against the formula.
     {
         const int w = 1234, h = 3;
-        const size_t stride = (size_t)w * 4 + 16;
+        const size_t stride = (size_t)w * 4 + 16;   // padded rows
         std::vector<uint8_t> rgba(stride * h);
         for (auto& v : rgba) v = (uint8_t)rng();
         std::vector<uint8_t> gray, rgb;

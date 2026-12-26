@@ -3,6 +3,7 @@ package me.laumss.docucraft.translate
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Decodes the small inline language emitted by core/parser/bilingual_inline.cpp. */
 object BilingualText {
     private const val syntax = "\\*`[]$"
     private fun unescape(s: String, allowed: String = syntax) = buildString {

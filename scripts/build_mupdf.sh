@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Set JOBS to tune parallelism or REBUILD_MUPDF=1 to run make on a cache hit.
 set -euo pipefail
 if [[ $# != 2 || $1 != --target || ( $2 != linux-x86_64 && $2 != android-arm64-v8a ) ]]; then
     echo "Usage: $0 --target linux-x86_64|android-arm64-v8a" >&2

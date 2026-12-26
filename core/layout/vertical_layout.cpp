@@ -79,65 +79,84 @@ bool isCjkPunctuation(uint32_t cp) {
     }
 }
 
+// Punctuation that sits centred in its cell in Chinese vertical text
+// (。，、；：！？ and the middle dot). Fonts' `vert` forms park these at the
+// top-right of the em box (Japanese convention); we re-centre the ink on
+// both axes regardless of what the font provides.
 bool isCenteredPunctuation(uint32_t cp) {
     switch (cp) {
-        case 0x3001: case 0x3002:
-        case 0xFF0C: case 0xFF0E:
-        case 0xFF1B:
-        case 0xFF01: case 0xFF1F:
-        case 0x00B7: case 0x30FB: case 0x2027:
-        case 0xFE50: case 0xFE51: case 0xFE52:
+        case 0x3001: case 0x3002:             // 、 。
+        case 0xFF0C: case 0xFF0E:             // ， ．
+        case 0xFF1B:                          // ；  (： is rotated, see below)
+        case 0xFF01: case 0xFF1F:             // ！ ？
+        case 0x00B7: case 0x30FB: case 0x2027:// · ・ ‧
+        case 0xFE50: case 0xFE51: case 0xFE52:// small forms ﹐ ﹑ ﹒
         case 0xFE54: case 0xFE55: case 0xFE56: case 0xFE57:
-        case 0xFF61: case 0xFF64:
+        case 0xFF61: case 0xFF64:             // halfwidth 。 、
             return true;
         default:
             return false;
     }
 }
 
+// Punctuation drawn as the horizontal glyph turned 90° clockwise regardless
+// of what the font's vert feature offers: colon and ellipses. Their vertical
+// alternates (if any) are often upright/centred dots (Japanese convention),
+// which look wrong in Chinese vertical text; the rotated horizontal form is
+// exactly the conventional vertical shape (dots side by side / stacked).
 bool isAlwaysRotatedPunctuation(uint32_t cp) {
     switch (cp) {
-        case 0xFF1A:
-        case 0x2026: case 0x2025:
-        case 0x22EF:
+        case 0xFF1A:                          // ：
+        case 0x2026: case 0x2025:             // … ‥
+        case 0x22EF:                          // ⋯
             return true;
         default:
             return false;
     }
 }
 
+// UAX#50 "Tr" punctuation: rotated in vertical text. Fonts normally supply
+// a vertical alternate via vert/vrt2; when they don't, the horizontal glyph
+// must be rotated by us or a bracket/dash ends up lying sideways in the
+// column.
 bool isRotatedWhenNoVertForm(uint32_t cp) {
     switch (cp) {
-        case 0x2013: case 0x2014: case 0x2015:
-        case 0x2500: case 0x2501:
-        case 0xFF0D: case 0xFF3F: case 0xFF5E:
-        case 0x301C: case 0x3030:
-        case 0xFF08: case 0xFF09:
-        case 0xFF3B: case 0xFF3D:
-        case 0xFF5B: case 0xFF5D:
-        case 0x3008: case 0x3009:
-        case 0x300A: case 0x300B:
-        case 0x300C: case 0x300D:
-        case 0x300E: case 0x300F:
-        case 0x3010: case 0x3011:
-        case 0x3014: case 0x3015:
-        case 0x3016: case 0x3017:
-        case 0x3018: case 0x3019:
-        case 0x301A: case 0x301B:
-        case 0xFF5F: case 0xFF60:
-        case 0xFF1D:
+        case 0x2013: case 0x2014: case 0x2015: // – — ―
+        case 0x2500: case 0x2501:             // ─ ━
+        case 0xFF0D: case 0xFF3F: case 0xFF5E:// － ＿ ～
+        case 0x301C: case 0x3030:             // 〜 〰
+        case 0xFF08: case 0xFF09:             // （ ）
+        case 0xFF3B: case 0xFF3D:             // ［ ］
+        case 0xFF5B: case 0xFF5D:             // ｛ ｝
+        case 0x3008: case 0x3009:             // 〈 〉
+        case 0x300A: case 0x300B:             // 《 》
+        case 0x300C: case 0x300D:             // 「 」
+        case 0x300E: case 0x300F:             // 『 』
+        case 0x3010: case 0x3011:             // 【 】
+        case 0x3014: case 0x3015:             // 〔 〕
+        case 0x3016: case 0x3017:             // 〖 〗
+        case 0x3018: case 0x3019:             // 〘 〙
+        case 0x301A: case 0x301B:             // 〚 〛
+        case 0xFF5F: case 0xFF60:             // ｟ ｠
+        case 0xFF1D:                          // ＝
             return true;
         default:
             return false;
     }
 }
 
+// True when HarfBuzz substituted a vertical-specific glyph (vert/vrt2).
+// Brackets/dashes with a vertical form are already correct; only fonts
+// lacking the form need manual horizontal re-centring.
 bool hasVertSubstitution(FontFace* face, uint32_t cp, uint32_t shapedGlyphIndex) {
     if (!face || !face->isOpen()) return false;
     uint32_t defaultGid = face->glyphIndexForChar(cp);
     return defaultGid != 0 && shapedGlyphIndex != defaultGid;
 }
 
+// Dashes and wave marks: their horizontal glyph is wide and flat, so in a
+// column it must be turned. (Brackets are the opposite: tall when
+// horizontal.)
 bool isDashLike(uint32_t cp) {
     switch (cp) {
         case 0x2013: case 0x2014: case 0x2015: case 0x2500: case 0x2501:
@@ -149,15 +168,28 @@ bool isDashLike(uint32_t cp) {
     }
 }
 
+// Whether the glyph HarfBuzz produced still has its horizontal shape and so
+// must be rotated. Decided from the ink box rather than from "was it
+// substituted": some fonts substitute U+2014 for another horizontal glyph
+// (or a locl variant), and some leave a vertical-ready glyph unsubstituted.
 bool shapedGlyphNeedsRotation(FontFace* face, uint32_t cp, uint32_t gid, float px) {
     FontFace::HMetrics hm;
     if (face && face->glyphHMetrics(gid, px, &hm) && hm.width > 0.25f && hm.height > 0.25f) {
         if (isDashLike(cp)) return hm.width > hm.height * 1.5f;
-        return hm.height > hm.width * 1.15f;
+        return hm.height > hm.width * 1.15f;   // brackets
     }
     return !hasVertSubstitution(face, cp, gid);
 }
 
+// Upright glyphs are placed on a synthetic 1em grid rather than from the
+// font's vertical metrics: full-width CJK glyphs (and their vert forms) are
+// drawn on the em box, so centring the horizontal advance and hanging the em
+// box from the cell top is right for every font, while vmtx/vhea data is
+// missing (Droid Sans Fallback), single-record, or inconsistent (WenQuanYi
+// Zen Hei) often enough that HarfBuzz's vertical origins scattered glyphs up
+// and down the column and overlapped neighbours.
+// Ascent of the ideographic em box: the typo ascender when the typo box is
+// exactly one em (true for CJK fonts), else the usual 0.88em.
 float emBoxAscent(FontFace* face, float px) {
     if (face && face->isOpen()) {
         FT_Face ft = (FT_Face)face->freetypeFace();
@@ -170,6 +202,8 @@ float emBoxAscent(FontFace* face, float px) {
     return px * 0.88f;
 }
 
+// ASCII punctuation that belongs to an adjacent sideways word: "(Apple)",
+// "U.S.", "end." — turned with the word instead of standing upright.
 bool isLatinOpener(uint32_t cp) {
     return cp == '(' || cp == '[' || cp == '{' || cp == '"' || cp == '\'' || cp == 0x2018 || cp == 0x201C;
 }
@@ -183,16 +217,20 @@ bool isLatinCloser(uint32_t cp) {
     }
 }
 
+// Script orientation of one codepoint in vertical text.
+//   Latin letters/digits (and their Cyrillic/Greek cousins) turn sideways;
+//   ASCII punctuation/space joins a sideways run only when flanked by such
+//   characters (see segmentOrientation).
 bool isSidewaysLetter(uint32_t cp) {
     if (cp < 0x80) return std::isalnum((int)cp) != 0;
     if (cp >= 0x00C0 && cp <= 0x024F) return cp != 0x00D7 && cp != 0x00F7;
-    if (cp >= 0x0370 && cp <= 0x03FF) return true;
-    if (cp >= 0x0400 && cp <= 0x04FF) return true;
+    if (cp >= 0x0370 && cp <= 0x03FF) return true;   // Greek
+    if (cp >= 0x0400 && cp <= 0x04FF) return true;   // Cyrillic
     return false;
 }
 bool isSidewaysJoiner(uint32_t cp) {
     if (cp == 0x00A0) return true;
-    if (cp == 0x2019) return true;
+    if (cp == 0x2019) return true;   // apostrophe in "don’t"
     if (cp >= 0x20 && cp < 0x7F) return !std::isalnum((int)cp);
     return false;
 }
@@ -201,10 +239,12 @@ struct VGlyph {
     PlacedGlyph g;
     bool        breakAfter   = false;
     bool        isWhitespace = false;
-    uint32_t    cp           = 0;
-    float       yoff         = 0.f;
-    float       hAdvance     = 0.f;
-    int8_t      tcyIndex     = -1;
+    uint32_t    cp           = 0;     // first codepoint of the cluster (kinsoku)
+    float       yoff         = 0.f;   // HarfBuzz y_offset (px, y-up)
+    float       hAdvance     = 0.f;   // horizontal advance (sideways / tcy / synthetic)
+    int8_t      tcyIndex     = -1;    // 縦中横 pair: 0 = right digit, 1 = left
+    // Upright glyph placed on the synthetic 1em grid: horizontally centred,
+    // em box top at the cell top.
     bool        synthetic    = false;
     float       emAscent     = 0.f;
 };
@@ -219,6 +259,9 @@ struct OrientedSegment {
 
 int utf8CharLen(const std::string& s, int off);
 
+// Split text into upright CJK runs and sideways Latin/digit runs. A pure
+// digit run of 1 character stays upright (a lone rotated "1" reads as a
+// dash); 2 digits become a 縦中横 pair sharing one cell.
 std::vector<OrientedSegment> segmentOrientation(const std::string& text) {
     std::vector<OrientedSegment> segs;
     const int len = (int)text.size();
@@ -238,6 +281,7 @@ std::vector<OrientedSegment> segmentOrientation(const std::string& text) {
         int runStart = off;
         if (!isSidewaysLetter(cp)) {
             int e = off + utf8CharLen(text, off);
+            // An opening mark directly before a Latin word turns with it.
             if (isLatinOpener(cp) && e < len && isSidewaysLetter(utf8At(text, e))) {
                 off = e;
             } else {
@@ -246,6 +290,7 @@ std::vector<OrientedSegment> segmentOrientation(const std::string& text) {
                 continue;
             }
         }
+        // Extend over letters and joiners, then trim trailing joiners.
         int lastLetterEnd = off;
         int digits = 0, letters = 0;
         while (off < len) {
@@ -260,6 +305,7 @@ std::vector<OrientedSegment> segmentOrientation(const std::string& text) {
             off = e;
         }
         int runEnd = lastLetterEnd;
+        // Closing marks right after the word ("Apple)", "end.") stay with it.
         while (runEnd < len && isLatinCloser(utf8At(text, runEnd)))
             runEnd += utf8CharLen(text, runEnd);
         const int runChars = runEnd - runStart;
@@ -269,7 +315,7 @@ std::vector<OrientedSegment> segmentOrientation(const std::string& text) {
             else if (digits == 2) o = RunOrientation::Tcy;
         }
         push(runStart, runEnd, o);
-        off = runEnd;
+        off = runEnd;   // other trailing joiners re-enter the loop as upright
     }
     return segs;
 }
@@ -278,13 +324,15 @@ void shapeSingleVertical(const std::string& text, FontFace* face, FontSlot slot,
                          double px, std::vector<VGlyph>& out) {
     if (!face || !face->isOpen() || text.empty()) return;
 
-    HbGuard hbGuard;
+    HbGuard hbGuard;  // fz_hb_lock for MuPDF's bundled HarfBuzz (no-op otherwise)
     hb_buffer_t* buf = hb_buffer_create();
     hb_buffer_add_utf8(buf, text.c_str(), (int)text.size(), 0, (int)text.size());
     hb_buffer_set_direction(buf, HB_DIRECTION_TTB);
     hb_buffer_guess_segment_properties(buf);
 
     hb_font_t* hbf = (hb_font_t*)face->harfbuzzFont(px);
+    // Vertical glyph forms: vert/vrt2 give upright CJK punctuation and
+    // rotated/vertical alternates; vkrn applies vertical kerning.
     static hb_feature_t vfeat[3];
     static const bool vfeatInit = [] {
         hb_feature_from_string("vert", -1, &vfeat[0]);
@@ -304,6 +352,8 @@ void shapeSingleVertical(const std::string& text, FontFace* face, FontSlot slot,
     for (unsigned i = 0; i < n; ++i) {
         VGlyph vg{};
         vg.g.glyphIndex = info[i].codepoint;
+        // TTB positions are relative to the glyph's vertical origin (top
+        // centre of the em box): x_offset ≈ -advance/2, y_offset ≈ -ascent.
         vg.g.x = pos[i].x_offset / 64.0f;
         vg.g.y = 0;
         vg.yoff = pos[i].y_offset / 64.0f;
@@ -329,7 +379,10 @@ void shapeSingleVertical(const std::string& text, FontFace* face, FontSlot slot,
         uint32_t cp = utf8At(text, byteStart);
         vg.cp = cp;
         vg.isWhitespace = (cp == ' ' || cp == '\t' || cp == 0x00A0);
+        // A Latin space between Chinese and a sideways word is a thin gap,
+        // not a full upright cell.
         if (cp == ' ' || cp == 0x00A0) vg.g.advance = (float)px * 0.3f;
+        // Dashes occupy one full cell each so "——" spans exactly two.
         if (cp == 0x2014 || cp == 0x2015) vg.g.advance = (float)px;
         vg.breakAfter = (vg.isWhitespace && cp != 0x00A0) || isCjk(cp)
                      || textjoin::isWideScript(cp) || (cp >= 0x2010 && cp <= 0x2027);
@@ -339,6 +392,9 @@ void shapeSingleVertical(const std::string& text, FontFace* face, FontSlot slot,
     hb_buffer_destroy(buf);
 }
 
+// Latin / digit run shaped horizontally. Sideways: every glyph is drawn
+// rotated 90° clockwise and consumes its horizontal advance down the column.
+// Tcy (縦中横): the two digits share one em cell side by side, upright.
 void shapeSingleSideways(const std::string& text, FontFace* face, FontSlot slot,
                          double px, bool tcy, std::vector<VGlyph>& out) {
     if (!face || !face->isOpen() || text.empty()) return;
@@ -377,15 +433,16 @@ void shapeSingleSideways(const std::string& text, FontFace* face, FontSlot slot,
         vg.isWhitespace = (cp == ' ' || cp == '\t' || cp == 0x00A0);
         if (tcy) {
             vg.tcyIndex = (int8_t)std::min<unsigned>(i, 1);
-            vg.g.advance = (i + 1 == n) ? (float)px : 0.0f;
+            vg.g.advance = (i + 1 == n) ? (float)px : 0.0f;   // one shared cell
             vg.breakAfter = false;
         } else {
             vg.g.advance = vg.hAdvance;
+            // Words break only at spaces and after hyphen/slash.
             vg.breakAfter = vg.isWhitespace || cp == '-' || cp == '/';
         }
         out.push_back(vg);
     }
-    if (out.size() > first) out.back().breakAfter = true;
+    if (out.size() > first) out.back().breakAfter = true;  // run end
     hb_buffer_destroy(buf);
 }
 
@@ -436,6 +493,8 @@ void shapeRunVerticalOriented(const std::string& text, FontSlot preferredSlot,
         candidates[candidateCount++] = Candidate{face, slot};
     };
 
+    // Keep explicit/embedded EPUB typography first. Missing glyphs then walk
+    // main serif → sans/heiti → kai → platform system fallback.
     add(preferredSlot);
     add(FontSlot::Regular);
     add(FontSlot::Sans);
@@ -498,6 +557,7 @@ void shapeRunVerticalOriented(const std::string& text, FontSlot preferredSlot,
                 shapeSingleSideways(piece, c.face, c.slot, px, false, out);
                 break;
             case RunOrientation::Tcy:
+                // A tcy pair split across fonts degrades to upright digits.
                 if (off - runStart == (int)text.size())
                     shapeSingleSideways(piece, c.face, c.slot, px, true, out);
                 else
@@ -524,23 +584,31 @@ double slotPx(const Options& opts, const Block& b, FontSlot s,
     return base;
 }
 
+// Vertical typesetting substitutions applied before shaping:
+//   quotes: U+201C/201D -> U+300C/300D   U+2018/2019 -> U+300E/300F
+// except U+2019 between Latin letters, which is an apostrophe ("don’t").
+// Book-title marks 《》〈〉 are kept: they have vertical forms (or are
+// rotated), and turning them into corner brackets made titles look like
+// quotations. Glyphs, text spans and kinsoku rules all see the substituted
+// characters. Horizontal layout never passes through here.
 std::string cornerBracketQuotes(const std::string& s) {
     std::string out;
     out.reserve(s.size());
     for (size_t i = 0; i < s.size();) {
         if (i + 2 < s.size()) {
+            // Curly quotes: U+201C/201D/2018/2019 (UTF-8 prefix E2 80)
             if (s[i] == '\xE2' && s[i + 1] == '\x80') {
                 const char c = s[i + 2];
                 const char* rep = nullptr;
-                if (c == '\x9C')      rep = "\xE3\x80\x8C";
-                else if (c == '\x9D') rep = "\xE3\x80\x8D";
-                else if (c == '\x98') rep = "\xE3\x80\x8E";
+                if (c == '\x9C')      rep = "\xE3\x80\x8C";  // U+201C -> U+300C
+                else if (c == '\x9D') rep = "\xE3\x80\x8D";  // U+201D -> U+300D
+                else if (c == '\x98') rep = "\xE3\x80\x8E";  // U+2018 -> U+300E
                 else if (c == '\x99') {
                     const bool letterBefore = i > 0 && std::isalpha((unsigned char)s[i - 1]);
                     const bool letterAfter = i + 3 < s.size()
                         && std::isalpha((unsigned char)s[i + 3]);
                     if (!(letterBefore && letterAfter))
-                        rep = "\xE3\x80\x8F";
+                        rep = "\xE3\x80\x8F";                    // U+2019 -> U+300F
                 }
                 if (rep) { out += rep; i += 3; continue; }
             }
@@ -569,7 +637,7 @@ FontSlot slotForRun(const Block& b, const InlineRun& r, const FontSet& fonts) {
     }
 }
 
-}
+}  // namespace
 
 struct VerticalLayout::Impl {
     Options       opts;
@@ -582,15 +650,23 @@ struct VerticalLayout::Impl {
 
     float penX;
     float penY;
-    float colTop;
-    float colWidth;
-    float curColWidth;
-    float pendingGap = 0.f;
-    bool  continueColumn = false;
+    float colTop;      // top of the current column (may sit below an image)
+    float colWidth;    // width requested by the block being laid out
+    float curColWidth; // width the current column was opened with
+    float pendingGap = 0.f; // after-gap of the last closed block (see closeBlock)
+    bool  continueColumn = false; // next block flows on below an inline image
+    // Top inset of every column of the current block (blockquote / nested
+    // list indent: in vertical text an indent lowers the column start).
     float blockTopInset = 0.f;
+    // Sentence punctuation 。，、；！？ centred in the cell (Taiwan / Hong Kong
+    // convention) instead of the top-right corner (mainland GB/T 15834 and
+    // Japanese). Chosen per document from its script; see run().
     bool  centerPunctuation = false;
     int   pageIdx0;
 
+    // Shaded note box (Block::boxId). Columns are inset from the top and
+    // bottom by the padding; each page gets one gray rect spanning the box's
+    // columns plus the padding on both sides.
     uint32_t boxId = 0;
     uint8_t  boxGray = 0;
     size_t   boxSpanAt = 0, boxImagesAt = 0, boxRectAt = 0;
@@ -623,6 +699,8 @@ struct VerticalLayout::Impl {
         currentPage.rects.insert(currentPage.rects.begin() + (ptrdiff_t)at, r);
     }
     void openBox(const Block& b) {
+        // A fresh column, clear of the previous text by the padding plus
+        // the ordinary block gap.
         if (columnDirty()) newColumn(std::max(pendingGap, boxPad() * 2.0f));
         pendingGap = 0.f;
         boxId = b.boxId;
@@ -632,6 +710,9 @@ struct VerticalLayout::Impl {
         const int pad = (int)std::lround(boxPad());
         geo.marginTop += pad;
         geo.marginBottom += pad;
+        // Columns also keep one padding clear of the left/right content
+        // edges, so the gray stays inside the content box (in landscape note
+        // mode its right edge is the divider).
         boxSavedLeft = geo.marginLeft;
         boxSavedRight = geo.marginRight;
         geo.marginLeft += pad;
@@ -660,6 +741,8 @@ struct VerticalLayout::Impl {
     Impl(const Options& o, const FontSet& fs, Logger* l)
         : opts(o), geo(geometryFromOptions(o)), fonts(fs),
           log(l), pageIdx0(0) {
+        // Keep body content clear of the fixed footer band while retaining the
+        // user's text margin as an independent minimum.
         geo.marginBottom = footerContentBottomInsetPx(o);
         colWidth = (float)opts.fontSize * (float)opts.lineHeightMul;
         resetPagePen();
@@ -669,11 +752,12 @@ struct VerticalLayout::Impl {
     FontFace* faceFor(FontSlot s) { return fonts.faceFor(s); }
 
     void resetPagePen() {
+        // Start at the rightmost column, top.
         penX = (float)(geo.width - geo.marginRight) - colWidth * 0.5f;
         curColWidth = colWidth;
         colTop = (float)geo.marginTop;
         penY = colTop;
-        pendingGap = 0.f;
+        pendingGap = 0.f;   // a page edge is all the separation a block needs
     }
 
     bool pageDirty() const {
@@ -699,6 +783,8 @@ struct VerticalLayout::Impl {
     }
 
     void newColumn(float extraGap = 0.f) {
+        // The new column's right edge is the old column's left edge; widths
+        // may differ (heading blocks widen their column).
         const float leftEdge = penX - curColWidth * 0.5f;
         penX = leftEdge - extraGap - colWidth * 0.5f;
         curColWidth = colWidth;
@@ -712,6 +798,7 @@ struct VerticalLayout::Impl {
 
     bool columnDirty() const { return penY > colTop + blockTopInset + 0.5f; }
 
+    // ── Block spacing (horizontal gaps between column groups) ────────────
     float bodyColumnWidth() const {
         return (float)opts.fontSize * (float)opts.lineHeightMul;
     }
@@ -719,6 +806,8 @@ struct VerticalLayout::Impl {
         return em >= 0 ? (float)(em * opts.fontSize) : -1.f;
     }
     float headingMinGap() const {
+        // A heading stands clear of body text by at least one blank body
+        // column (never less than the user's paragraph spacing).
         return std::max((float)opts.paragraphSpacing, bodyColumnWidth());
     }
     float blockGapBefore(const Block& b) const {
@@ -732,11 +821,16 @@ struct VerticalLayout::Impl {
         return std::max(css, (float)opts.paragraphSpacing);
     }
     float figureGap() const {
+        // Stand-alone pictures: half a body column each side at minimum.
         return std::max((float)opts.paragraphSpacing, bodyColumnWidth() * 0.5f);
     }
 
+    // Start a new block: if the current column already holds content, break
+    // to a fresh column separated by the collapsed (max) of the previous
+    // block's after-gap and this block's before-gap.
     void openBlock(float gapBefore) {
         if (continueColumn) {
+            // Text resuming right after an inline picture stays in its column.
             continueColumn = false;
             pendingGap = 0.f;
             return;
@@ -744,13 +838,21 @@ struct VerticalLayout::Impl {
         if (columnDirty()) newColumn(std::max(pendingGap, gapBefore));
         pendingGap = 0.f;
     }
+    // End a block: remember its after-gap; the column break happens lazily in
+    // the next openBlock() so a trailing block never leaves a dangling gap
+    // or an empty leading column on the following page.
     void closeBlock(float gapAfter) {
         pendingGap = std::max(pendingGap, gapAfter);
     }
 
+    // Place glyphs in [from..to] inclusive into a single column starting at
+    // (penX, penY). Updates penY. Adds a textSpan covering the column slice.
     void emitColumnSlice(std::vector<VGlyph>& glyphs, size_t from, size_t to,
                          bool centerVertically = false, bool keepLeadingSpace = false) {
         if (from > to || from >= glyphs.size()) return;
+        // Spaces (sideways Latin runs) carry no ink; drop them at the column
+        // ends so wrapped words sit flush with the column top/bottom. Code
+        // keeps its indentation.
         while (!keepLeadingSpace && from < to && glyphs[from].isWhitespace
                && glyphs[from].g.advance > 0) ++from;
         while (to > from && glyphs[to].isWhitespace && glyphs[to].g.advance > 0) --to;
@@ -764,13 +866,18 @@ struct VerticalLayout::Impl {
             const float px = vg.g.fontPx;
             const float asc  = face ? (float)face->ascender(px)  :  px * 0.88f;
             const float desc = face ? (float)face->descender(px) : -px * 0.12f;
+            // Baseline that centres the horizontal em box in a 1em cell.
             const float centredBaseline = penY + px * 0.5f + (asc + desc) * 0.5f;
             float gx, gy;
 
             if (vg.g.rotated) {
+                // Rotated origin: the horizontal baseline becomes a vertical
+                // line; centre the (ascender..descender) band on the column.
+                // HarfBuzz y_offset turns into x, x_offset into y.
                 gx = penX - (asc + desc) * 0.5f + vg.yoff;
                 gy = penY + vg.g.x;
             } else if (vg.tcyIndex >= 0) {
+                // 縦中横: both digits upright in one cell, side by side.
                 float w0 = vg.hAdvance, w1 = 0.f;
                 if (vg.tcyIndex == 0) {
                     if (i + 1 <= to && glyphs[i + 1].tcyIndex == 1) w1 = glyphs[i + 1].hAdvance;
@@ -781,12 +888,19 @@ struct VerticalLayout::Impl {
                 gx = pairLeft + (vg.tcyIndex == 0 ? 0.f : w0) + vg.g.x;
                 gy = centredBaseline - vg.yoff;
             } else {
+                // TTB shaping already offsets to the vertical origin, so the
+                // em box is centred on penX and the ascent hangs from penY.
+                // Fonts without vertical metrics use the synthetic grid.
                 gx = penX + vg.g.x;
                 if (vg.synthetic) gy = penY + vg.emAscent;
                 else gy = (vg.yoff != 0.f) ? penY - vg.yoff : centredBaseline;
 
                 FontFace::HMetrics hm;
                 if ((vg.cp == 0x2014 || vg.cp == 0x2015) && face) {
+                    // Em dash: drawn as a rule down the column centre. Font
+                    // dashes vary too much (proportional, short vert forms,
+                    // horizontal forms that need turning) and adjacent ones
+                    // must join into one unbroken line.
                     const uint32_t baseGid = face->glyphIndexForChar(vg.cp);
                     float t = px * 0.06f;
                     if (baseGid && face->glyphHMetrics(baseGid, px, &hm) && hm.height > 0.25f)
@@ -821,10 +935,17 @@ struct VerticalLayout::Impl {
                 const bool rotateHorizontalForm = face && isRotatedWhenNoVertForm(vg.cp)
                     && shapedGlyphNeedsRotation(face, vg.cp, vg.g.glyphIndex, px);
                 if (face && (forceRotate || rotateHorizontalForm)) {
+                    // Draw the horizontal glyph turned 90° clockwise and centre
+                    // its ink in the cell. Forced for ：… (the vert form of
+                    // many fonts keeps them upright, which reads wrong in
+                    // Chinese vertical text); otherwise only when the font has
+                    // no vertical alternate at all (brackets, dashes, ~).
                     const uint32_t baseGid = face->glyphIndexForChar(vg.cp);
                     if (baseGid != 0) vg.g.glyphIndex = baseGid;
                     if (face->glyphHMetrics(vg.g.glyphIndex, px, &hm)
                         && hm.width > 0.25f && hm.height > 0.25f) {
+                        // Rotated CW about the origin: ink x' = [by-h, by],
+                        // screen y' = [bx, bx+w] (see renderGlyph rotateCw).
                         vg.g.rotated = true;
                         gx = penX - (hm.bearingY - hm.height * 0.5f);
                         gy = penY + vg.g.advance * 0.5f - (hm.bearingX + hm.width * 0.5f);
@@ -832,6 +953,7 @@ struct VerticalLayout::Impl {
                 } else if (isCenteredPunctuation(vg.cp) && face
                     && face->glyphHMetrics(vg.g.glyphIndex, px, &hm)
                     && hm.width > 0.25f && hm.height > 0.25f) {
+                    // The text layer keeps the unshifted cell origin.
                     vg.g.hasTextOrigin = true;
                     vg.g.textX = gx;
                     vg.g.textY = gy;
@@ -839,9 +961,12 @@ struct VerticalLayout::Impl {
                         || vg.cp == 0xFF0C || vg.cp == 0xFF0E || vg.cp == 0xFF61
                         || vg.cp == 0xFF64 || (vg.cp >= 0xFE50 && vg.cp <= 0xFE52);
                     if (centerPunctuation || !sentenceMark) {
+                        // Centre the ink on both axes of the cell (also ！？；
+                        // and middle dots in every convention).
                         gx = penX - (hm.bearingX + hm.width * 0.5f);
                         gy = penY + vg.g.advance * 0.5f + hm.bearingY - hm.height * 0.5f;
                     } else {
+                        // 。，、 in the top-right quarter of the cell.
                         const float pad = px * 0.12f;
                         gx = penX + px * 0.5f - pad - (hm.bearingX + hm.width);
                         gy = penY + pad + hm.bearingY;
@@ -849,6 +974,8 @@ struct VerticalLayout::Impl {
                 } else if (isCjkPunctuation(vg.cp) && vertMissing
                            && face->glyphHMetrics(vg.g.glyphIndex, px, &hm)
                            && hm.width > 0.25f) {
+                    // No vertical form in the font: at least centre the ink
+                    // horizontally (the horizontal form sits bottom-left).
                     vg.g.hasTextOrigin = true;
                     vg.g.textX = gx;
                     vg.g.textY = gy;
@@ -860,6 +987,7 @@ struct VerticalLayout::Impl {
             currentPage.glyphs.push_back(vg.g);
             penY += vg.g.advance;
         }
+        // Split into sub-spans by FontSlot
         size_t i = from;
         float spanTop = sliceTop;
         while (i <= to) {
@@ -886,6 +1014,7 @@ struct VerticalLayout::Impl {
             i = j;
         }
 
+        // Vertically center the column content (heading text in its column).
         if (centerVertically) {
             const float availableH = (float)(geo.height - geo.marginBottom) - sliceTop;
             const float usedH = penY - sliceTop;
@@ -902,7 +1031,15 @@ struct VerticalLayout::Impl {
         }
     }
 
+    // Inline image in the column flow: spans ceil(w/colWidth) columns and
+    // consumes imgH of vertical advance. Moves to the next column when the
+    // image doesn't fit the remaining space (small images only — callers
+    // send big images to a dedicated page).
+    // A grid occupies a band of columns. Keep the original horizontal
+    // metrics and move the grid, text layer and glyphs together to its right edge.
     bool placeTable(const Block& table) {
+        // FontSet already references the faces for this layout. Do not copy the
+        // multi-megabyte font byte buffers in opts for each table.
         Options local;
         local.pageWidth = geo.width;
         local.pageHeight = geo.height;
@@ -910,7 +1047,7 @@ struct VerticalLayout::Impl {
         local.lineHeightMul = opts.lineHeightMul;
         local.paragraphSpacing = opts.paragraphSpacing;
         local.bilingual = opts.bilingual;
-        local.footerProgress = false;
+        local.footerProgress = false; // geo already excludes the footer band
         local.marginLeft = geo.marginLeft;
         local.marginRight = geo.marginRight;
         local.marginTop = geo.marginTop;
@@ -957,17 +1094,24 @@ struct VerticalLayout::Impl {
         return true;
     }
 
+    // Stand-alone figure in vertical-rl block flow (what CSS writing-mode
+    // and every EPUB reader do): blocks stack right-to-left, so the picture
+    // takes a full-height slot as wide as itself, centred vertically, and
+    // text resumes in the next column to its left. Never wraps under the
+    // image, never gets a page of its own unless it needs one.
     void placeFigure(int imageIndex, float imgW, float imgH) {
         const float top = (float)geo.marginTop;
         const float colH = (float)(geo.height - geo.marginBottom) - top;
-        if (imgH > colH) {
+        if (imgH > colH) {                 // defensive; caller already fitted
             const float s = colH / imgH;
             imgW *= s; imgH *= s;
         }
-        continueColumn = false;
-        openBlock(figureGap());
+        continueColumn = false;            // an inline picture above is done
+        openBlock(figureGap());            // figure starts its own block
         const int cols = std::max(1, (int)std::ceil((imgW - 0.5f) / colWidth));
         const float slotW = cols * colWidth;
+        // Slot must fit between the current column's right edge and the
+        // left margin; otherwise the figure opens the next page.
         float slotRight = penX + curColWidth * 0.5f;
         if (slotRight - slotW < (float)geo.marginLeft - 0.5f) {
             if (!currentPage.glyphs.empty() || !currentPage.images.empty()) newPage();
@@ -976,19 +1120,27 @@ struct VerticalLayout::Impl {
         const float x = slotRight - (slotW + imgW) * 0.5f;
         const float y = top + (colH - imgH) * 0.5f;
         currentPage.images.push_back(PlacedImage{imageIndex, x, y, imgW, imgH});
+        // Consume the slot: park the pen on a virtual column whose right edge
+        // is the slot's left edge and mark it full, so the next block's
+        // openBlock() breaks to the column left of the picture (with the
+        // figure gap collapsed against that block's own before-gap).
         penX = slotRight - slotW + colWidth * 0.5f;
         curColWidth = colWidth;
         colTop = top;
-        penY = top + colH;
+        penY = top + colH;                 // mark the slot column "full"
         closeBlock(figureGap());
     }
 
+    // Small picture inside running text (logo, icon): flows down the column
+    // like a glyph, shrunk to the column width if needed.
     void placeInlineImage(int imageIndex, float imgW, float imgH) {
         const float maxColH = (float)(geo.height - geo.marginBottom);
         if (imgW > colWidth) {
             const float s = colWidth / imgW;
             imgW *= s; imgH *= s;
         }
+        // Fresh column right after the preceding text, no paragraph gap: the
+        // picture belongs to the paragraph the parser split around it.
         continueColumn = false;
         pendingGap = 0.f;
         if (columnDirty()) newColumn();
@@ -996,7 +1148,7 @@ struct VerticalLayout::Impl {
         currentPage.images.push_back(PlacedImage{imageIndex, x, penY, imgW, imgH});
         penY += imgH;
         if (penY + (float)opts.fontSize > maxColH) newColumn();
-        continueColumn = true;
+        continueColumn = true;             // the text that follows runs on below it
     }
 
     void layoutBlock(const Block& b) {
@@ -1033,6 +1185,8 @@ struct VerticalLayout::Impl {
                 all[gi].g.oblique = r.kind == InlineKind::Emphasis;
                 if (r.kind == InlineKind::Code && b.kind != BlockKind::CodeBlock)
                     all[gi].g.inkGray = 132;
+                // Raised = toward the right of the column. A sideways glyph's
+                // x maps to the column direction, so shift its yoff instead.
                 const float shift = r.kind == InlineKind::Superscript ? (float)(basePx * 0.28)
                                   : r.kind == InlineKind::Subscript ? -(float)(basePx * 0.18)
                                   : 0.f;
@@ -1045,6 +1199,10 @@ struct VerticalLayout::Impl {
         }
         if (all.empty()) return;
 
+        // CSS per-block overrides (EPUB): line spacing → column width; paragraph spacing (before)
+        // → vertical gap in the same column.
+        // For headings the base font size is larger; widen the column so the
+        // bigger glyphs don't overflow into the neighboring column.
         {
             double blockBasePx = opts.fontSize;
             if (b.cssFontSizeEm >= 0)
@@ -1055,12 +1213,22 @@ struct VerticalLayout::Impl {
                      * (float)((b.cssLineHeightMul >= 0) ? b.cssLineHeightMul
                                                          : opts.lineHeightMul);
         }
+        // Block indent lowers every column of the block (vertical analogue of
+        // a left indent): blockquotes 2em per level, nested lists 1.5em.
         float inset = (float)(b.quoteDepth * 2.0 * opts.fontSize);
         if (b.kind == BlockKind::OrderedItem || b.kind == BlockKind::UnorderedItem)
             inset += (float)(b.listDepth * 1.5 * opts.fontSize);
         const bool isHeading = b.kind == BlockKind::Heading;
         const bool isCode = b.kind == BlockKind::CodeBlock;
 
+        // Block spacing in vertical text is horizontal: extra white between
+        // the last column of the previous block and the first column of this
+        // one. Adjacent gaps collapse like CSS margins (max, not sum).
+        //   body blocks : after = max(CSS margin-bottom, global paragraph spacing) — the
+        //                 user's paragraph spacing is the floor even when the
+        //                 book's CSS says `margin: 0` (mirrors the MuPDF path
+        //                 forcing `p { margin-bottom }`), before = CSS margin-top
+        //   headings    : at least one blank body column on both sides
         const float gapBefore = blockGapBefore(b);
         const float gapAfter  = blockGapAfter(b);
 
@@ -1070,6 +1238,8 @@ struct VerticalLayout::Impl {
         if (!columnDirty()) penY = std::max(penY, colTop + blockTopInset);
         if (isHeading && b.level <= 2 && !columnDirty()
             && (!currentPage.glyphs.empty() || !currentPage.images.empty())) {
+            // Chapter-level headings also get a leading empty column so the
+            // title stands clear (the gap was already applied by openBlock).
             newColumn();
         }
 
@@ -1080,12 +1250,14 @@ struct VerticalLayout::Impl {
             a.title = flat;
             a.level = b.level;
             a.pageIndex0 = pageIdx0;
-            a.yOnPage = penX;
+            a.yOnPage = penX;        // for vertical: store column x as anchor
             result.headings.push_back(std::move(a));
         }
 
         const float maxColH = (float)(geo.height - geo.marginBottom);
         if (penY + (float)opts.fontSize > maxColH) newColumn();
+        // A heading that fits one column is centred in it; a longer one runs
+        // from the top like body text (per-column centring left ragged tops).
         bool centerHeading = false;
         if (isHeading) {
             float total = 0.f;
@@ -1093,6 +1265,8 @@ struct VerticalLayout::Impl {
             centerHeading = penY + total <= maxColH;
         }
 
+        // Paragraph first-column indent (vertical text: indent = start lower).
+        // CSS text-indent overrides the global setting; explicit 0 disables.
         const double indentChars = (b.cssTextIndentEm >= 0)
                                        ? (double)b.cssTextIndentEm
                                        : opts.firstLineIndentChars;
@@ -1102,8 +1276,11 @@ struct VerticalLayout::Impl {
             if (newPenY >= 0 && newPenY < maxColH) penY = newPenY;
         }
 
+        // Kinsoku: a break after glyph k is legal only if glyph k is not
+        // line-end forbidden and glyph k+1 is not line-start forbidden.
         auto canBreakAfter = [&](size_t k) {
             if (!all[k].breakAfter) {
+                // A break before a CJK character is allowed after anything.
                 if (k + 1 >= all.size() || !isCjk(all[k + 1].cp) || all[k].isWhitespace)
                     return false;
             }
@@ -1116,12 +1293,14 @@ struct VerticalLayout::Impl {
 
         size_t i = 0;
         while (i < all.size()) {
+            // Greedy fill of one column.
             size_t colStart = i;
             float  colY = penY;
-            int    lastBreak = -1;
+            int    lastBreak = -1;        // index in `all` where we may break
 
             while (i < all.size()) {
                 if (isHardBreak[i]) {
+                    // Emit accumulated column up to (i-1) if any, then new column.
                     if (i > colStart) emitColumnSlice(all, colStart, i - 1, centerHeading, isCode);
                     newColumn();
                     ++i;
@@ -1131,6 +1310,8 @@ struct VerticalLayout::Impl {
                     continue;
                 }
                 float adv = all[i].g.advance;
+                // ぶら下げ: one sentence mark may hang below a full column
+                // instead of dragging the previous character to the next one.
                 if (colY + adv > maxColH && colY <= maxColH + 0.5f
                     && linebreak::isHangingPunctuation(all[i].cp) && !isCode) {
                     colY += adv;
@@ -1148,18 +1329,23 @@ struct VerticalLayout::Impl {
                         lastBreak = -1;
                         continue;
                     }
+                    // No legal break in this column (kinsoku chain): allow
+                    // overflowing the column bottom rather than violating
+                    // the prohibition, by at most one glyph.
                     if (colY + adv <= maxColH + (float)opts.fontSize * 1.05f) {
                         colY += adv;
                         ++i;
                         continue;
                     }
                     if (i > colStart) {
+                        // Hard overflow: force a break before this glyph.
                         emitColumnSlice(all, colStart, i - 1, centerHeading, isCode);
                         newColumn();
                         colStart = i;
                         colY = penY;
                         lastBreak = -1;
                     } else {
+                        // single glyph too tall: emit alone
                         emitColumnSlice(all, colStart, i, centerHeading, isCode);
                         newColumn();
                         colStart = i + 1;
@@ -1173,11 +1359,20 @@ struct VerticalLayout::Impl {
                 if (canBreakAfter(i)) lastBreak = (int)i;
                 ++i;
             }
+            // Flush the last partial column and stay there so the next
+            // paragraph can continue down this column.
             if (i > colStart) {
                 emitColumnSlice(all, colStart, i - 1, centerHeading, isCode);
             }
         }
 
+        // Vertical equivalent of a line break: each paragraph starts at the
+        // top of a new column, just as horizontal paragraphs start at the
+        // left edge of a new line. The first-line indent provides the visual
+        // paragraph marker (identical to horizontal convention).
+        //
+        // The column break itself is deferred to the next block's openBlock()
+        // so this block's after-gap can collapse with that block's before-gap.
         closeBlock(gapAfter);
         blockTopInset = 0.f;
     }
@@ -1191,6 +1386,9 @@ VerticalLayout::~VerticalLayout() = default;
 
 namespace {
 
+// Traditional-script documents use centred sentence punctuation in vertical
+// text. Decide from a sample: the share of Han characters that change under
+// traditional→simplified conversion.
 bool looksTraditional(const Document& doc) {
     std::string sample;
     for (const auto& b : doc.blocks) {
@@ -1214,11 +1412,13 @@ bool looksTraditional(const Document& doc) {
         i += (size_t)std::max(1, la);
         j += (size_t)std::max(1, lc);
     }
+    // Japanese (kana present) keeps top-right punctuation even when written
+    // in old kanji forms, which look "traditional" to the converter.
     if (kana * 20 > han + kana) return false;
-    return han >= 50 && changed * 25 >= han;
+    return han >= 50 && changed * 25 >= han;   // >= 4% traditional-only forms
 }
 
-}
+}  // namespace
 
 LayoutResult VerticalLayout::run(const Document& doc) {
     impl_->result.blockPageIndex.reserve(doc.blocks.size());
@@ -1233,11 +1433,12 @@ LayoutResult VerticalLayout::run(const Document& doc) {
             const PageGlyphs& p = impl_->result.pages[(size_t)slot];
             if (p.glyphs.size() == pendingGlyphs && p.images.size() == pendingImages &&
                 p.rects.size() == pendingRects)
-                ++slot;
+                ++slot;   // the block moved to the next page before placing anything
         }
         pendingIndex = (size_t)-1;
     };
     for (size_t bi = 0; bi < doc.blocks.size(); ++bi) {
+        // Cancelled job: stop here, the pipeline discards the partial result.
         if ((bi & 31) == 0 && currentJobCancelled()) break;
         settlePending();
         const Block& b = doc.blocks[bi];
@@ -1277,6 +1478,7 @@ LayoutResult VerticalLayout::run(const Document& doc) {
             continue;
         }
         if (b.kind == BlockKind::ThematicBreak) {
+            // Close the running block, then leave one blank column.
             impl_->openBlock(0.f);
             impl_->newColumn();
             continue;
@@ -1288,6 +1490,10 @@ LayoutResult VerticalLayout::run(const Document& doc) {
                 const float pw = (float)impl_->geo.contentWidth();
                 const float ph = (float)impl_->geo.contentHeight();
                 if (b.imageFullPage) {
+                    // Cover / sole-image document: own page, scaled to fill
+                    // (upscaling allowed). Only break first when the current
+                    // page already has content — otherwise the flush emits a
+                    // blank leading page (very visible for the cover).
                     const float scale = std::min(pw / img.width, ph / img.height);
                     const float w = img.width * scale;
                     const float h = img.height * scale;
@@ -1302,6 +1508,9 @@ LayoutResult VerticalLayout::run(const Document& doc) {
                     impl_->newPage();
                     continue;
                 }
+                // Reading-system sizing: intrinsic px × device scale, then
+                // clamped to the content box (Readium CSS max-width/height
+                // 100%). In vertical text the column height is the limit.
                 const float dev = imageDeviceScale(impl_->geo);
                 if (b.imageInline) {
                     const float scale = fitImageScale((float)img.width, (float)img.height,
@@ -1324,4 +1533,4 @@ LayoutResult VerticalLayout::run(const Document& doc) {
     return std::move(impl_->result);
 }
 
-}
+}  // namespace docucraft

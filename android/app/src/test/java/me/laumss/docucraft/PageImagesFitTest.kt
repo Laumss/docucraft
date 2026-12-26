@@ -50,6 +50,7 @@ class PageImagesFitTest {
         }
     }
 
+    /** Comic PDFs keep each image's own size: the grid fits every page whole instead of stretching it. */
     @Test fun pagesOfMixedSizeFitWholeIntoTheirCells() {
         val id = "c".repeat(32)
         val dir = File(PageImages.rootDir(RuntimeEnvironment.getApplication()), "manga-$id").apply { mkdirs() }

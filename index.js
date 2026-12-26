@@ -1,3 +1,4 @@
+// @ts-check
 import {AppRegistry, DeviceEventEmitter, Image} from 'react-native';
 import {PluginManager} from 'sn-plugin-lib';
 import {version} from 'sn-plugin-lib/package.json';
@@ -7,12 +8,21 @@ import {host, PrintLayout, DOCUMENT_PRINT_BUTTON_EVENT, PAGE_GRID_BUTTON_EVENT} 
 
 AppRegistry.registerComponent('me_laumss_docucraft', () => App);
 
+/** @param {Promise<boolean>} result */
 function observe(result) {
   Promise.resolve(result).catch(error => console.warn('DocuCraft host call failed', error));
 }
 
+/** @type {Map<number, boolean>} */
 const buttonStates = new Map();
 
+/**
+ * @param {number} id
+ * @param {string} name
+ * @param {string[]} apps
+ * @param {number} asset
+ * @param {import('./src/native').ButtonEvent} event
+ */
 function button(id, name, apps, asset, event) {
   const enabled = event?.enabled === true;
   if (buttonStates.get(id) === enabled) return;
@@ -30,9 +40,11 @@ function button(id, name, apps, asset, event) {
   }));
 }
 
+/** @param {import('./src/native').ButtonEvent} event */
 const pages = event => button(300, 'Pages', ['DOC'], require('./assets/ic_pages.png'), event);
 
 const printIcon = require('./assets/ic_print.png');
+/** @param {import('./src/native').ButtonEvent} event */
 const documentPrint = event => button(400, 'Print', ['DOC'], printIcon, event);
 
 DeviceEventEmitter.addListener(DOCUMENT_PRINT_BUTTON_EVENT, documentPrint);

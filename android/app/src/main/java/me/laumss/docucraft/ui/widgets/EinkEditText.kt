@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.widget.EditText
 import me.laumss.docucraft.host.HcScale
 
+/** Use a steady cursor on e-ink to avoid periodic refreshes from Android's blinking cursor. */
 open class EinkEditText(ctx: Context) : EditText(ctx) {
     private val caretPaint = Paint()
 

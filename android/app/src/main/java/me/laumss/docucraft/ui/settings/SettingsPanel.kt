@@ -28,6 +28,7 @@ import me.laumss.docucraft.ui.widgets.HcSwitchMark
 import me.laumss.docucraft.ui.widgets.HcWidgets
 import me.laumss.docucraft.ui.widgets.QrLinkCard
 
+/** Open plugin settings from DocuCraft's gear in the host plugin manager. */
 class SettingsPanel(
     ctx: ReactApplicationContext,
     module: PanelSurfaceHost,
@@ -57,6 +58,7 @@ class SettingsPanel(
     private var clearAllBtn: TextView? = null
     private var pagesGeneration = 0
     private var aboutVersion: TextView? = null
+    /** After an incomplete deletion, show a warning beneath the refreshed total. */
     private var pagesNotice: String? = null
 
     override fun buildContent(): View {
@@ -145,7 +147,10 @@ class SettingsPanel(
         return scroll.view
     }
 
+    /** Groups are separated by space, not rules. */
     private fun gap() = Space(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, dp(24)) }
+
+    // Page images
 
     private fun buildPagesPage(): View {
         val scroll = HcScrollHost(ctx)
@@ -173,6 +178,7 @@ class SettingsPanel(
         return scroll.view
     }
 
+    /** Walk saved images and compute their total size in the background. */
     private fun reloadSavedPages() {
         val gen = ++pagesGeneration
         pagesSummary?.text = t("pages_loading")
@@ -220,6 +226,7 @@ class SettingsPanel(
         }
     }
 
+    /** Require a second tap to confirm deletion. */
     private fun armOrRun(button: TextView, label: String, confirmLabel: String, action: () -> Unit) {
         if (button.tag == "armed") {
             button.tag = null
@@ -248,8 +255,10 @@ class SettingsPanel(
         }
     }
 
+    /** Delete directories in the background, then invalidate grid caches and recheck availability. */
     private fun deleteSaved(items: List<PageImages.Saved>) {
         if (items.isEmpty()) return
+        // Request FILE:DELETE from the host before deleting anything.
         module.ensureDeletePermission { granted ->
             if (!granted) {
                 pagesNotice = t("pages_need_delete")
@@ -278,6 +287,8 @@ class SettingsPanel(
         bytes >= 1L shl 20 -> String.format(java.util.Locale.US, "%.0f MB", bytes / (1024.0 * 1024))
         else -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
     }
+
+    // About section
 
     private fun buildAboutPage(): View {
         val scroll = HcScrollHost(ctx)
@@ -381,6 +392,7 @@ class SettingsPanel(
         return card
     }
 
+    /** Read the installed version from the plugin's PluginConfig.json. */
     private fun refreshAboutVersion() {
         fun show() {
             val version = AboutInfo.versionLabel()
@@ -404,6 +416,7 @@ class SettingsPanel(
         setPadding(0, dp(4), 0, 0)
     }
 
+    /** Keep the title and description on the left and [action] on the right. */
     private fun row(title: String, value: TextView?, action: View?): LinearLayout =
         LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL

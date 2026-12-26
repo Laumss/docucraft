@@ -41,6 +41,9 @@ std::string stripComments(const std::string& css) {
     return out;
 }
 
+// Parse "<number><unit>" into em. Returns false when the unit is unusable
+// in this context (e.g. %, auto, calc()).
+// `percentAsMul` — when true, "150%" yields 1.5 (for line-height).
 bool parseLengthEm(const std::string& raw, float* outEm, bool percentAsMul = false) {
     std::string v = toLower(trim(raw));
     if (v.empty() || v == "auto" || v == "normal" || v == "inherit"
@@ -51,20 +54,20 @@ bool parseLengthEm(const std::string& raw, float* outEm, bool percentAsMul = fal
     std::string unit = trim(std::string(end));
     double em;
     if (unit.empty()) {
-        em = num;
+        em = num;                       // unitless (line-height multiplier, or 0)
     } else if (unit == "em" || unit == "rem" || unit == "pc") {
         em = num;
     } else if (unit == "ex") {
         em = num * 0.5;
     } else if (unit == "px") {
-        em = num / 16.0;
+        em = num / 16.0;                // CSS reference: 1em == 16px
     } else if (unit == "pt") {
-        em = num / 12.0;
+        em = num / 12.0;                // 12pt == 16px == 1em
     } else if (unit == "%") {
         if (!percentAsMul) return false;
         em = num / 100.0;
     } else {
-        return false;
+        return false;                   // cm/mm/in/vh/vw/calc — skip
     }
     *outEm = (float)em;
     return true;
@@ -75,6 +78,7 @@ float clampIndent(float em)    { return std::min(std::max(em, 0.0f), 8.0f); }
 float clampLineHeight(float m) { return std::min(std::max(m, 0.5f), 3.0f); }
 float clampFontSize(float em)  { return std::min(std::max(em, 0.40f), 4.0f); }
 
+// CSS2 page-break-* / CSS3 break-*: only the "force a page" values matter.
 int8_t parseBreakForce(const std::string& raw) {
     const std::string v = toLower(trim(raw));
     if (v == "always" || v == "page" || v == "left" || v == "right"
@@ -84,6 +88,7 @@ int8_t parseBreakForce(const std::string& raw) {
     return -1;
 }
 
+// margin/padding shorthand: 1-4 values in top/right/bottom/left CSS order.
 void parseBoxShorthand(const std::string& value,
                        float* top, float* right, float* bottom, float* left) {
     std::vector<std::string> parts;
@@ -98,14 +103,14 @@ void parseBoxShorthand(const std::string& value,
     if (!cur.empty()) parts.push_back(cur);
     if (parts.empty() || parts.size() > 4) return;
 
-    float v[4];
+    float v[4];       // t r b l
     bool  ok[4];
     for (int i = 0; i < 4; ++i) {
         size_t src;
         switch (parts.size()) {
             case 1: src = 0; break;
-            case 2: src = (size_t)(i % 2); break;
-            case 3: src = (i == 3) ? 1 : (size_t)i; break;
+            case 2: src = (size_t)(i % 2); break;            // t/b, r/l
+            case 3: src = (i == 3) ? 1 : (size_t)i; break;   // t, r/l, b
             default: src = (size_t)i; break;
         }
         ok[i] = parseLengthEm(parts[src], &v[i]);
@@ -116,7 +121,7 @@ void parseBoxShorthand(const std::string& value,
     if (ok[3]) *left   = clampSpacing(v[3]);
 }
 
-}
+}  // namespace
 
 double cssColorLuminance(const std::string& raw, double* chroma) {
     const std::string v = toLower(trim(raw));
@@ -155,7 +160,7 @@ double cssColorLuminance(const std::string& raw, double* chroma) {
             q = end;
         }
         if (v.find(", 0)") != std::string::npos || v.find(",0)") != std::string::npos)
-            return -1;
+            return -1;  // fully transparent rgba
         return lum(c[0], c[1], c[2]);
     }
     static const std::pair<const char*, double> named[] = {
@@ -171,13 +176,14 @@ double cssColorLuminance(const std::string& raw, double* chroma) {
     };
     for (const auto& n : named) {
         if (v != n.first) continue;
-        if (chroma && v == "lightyellow") *chroma = 31;
+        if (chroma && v == "lightyellow") *chroma = 31;  // rgb(255,255,224)
         return n.second;
     }
     return -1;
 }
 
 int cssBackgroundGray(const std::string& value) {
+    // `background: #DDE url(x) no-repeat`: the first token that is a colour.
     size_t i = 0;
     while (i < value.size()) {
         while (i < value.size() && std::isspace((unsigned char)value[i])) ++i;
@@ -195,9 +201,14 @@ int cssBackgroundGray(const std::string& value) {
             double chroma = 0;
             const double l = cssColorLuminance(tok, &chroma);
             if (l >= 0) {
+                // White is the page; dark fills are dropped because text is
+                // forced black. Light tints become one e-ink gray band. A
+                // near-white fill still counts when it is clearly coloured
+                // (W3C-style pale yellow note boxes, rgb(255,255,224)):
+                // that is a deliberate highlight, unlike #fafafa.
                 const bool tinted = chroma >= 20 && l <= 0.995;
                 if (l < 0.55 || (l > 0.975 && !tinted)) return 0;
-                return 240;
+                return 240;  // ~226 after the default gamma-2 contrast curve
             }
         }
         i = j;
@@ -226,6 +237,8 @@ void CssStyle::apply(const CssStyle& over) {
     if (over.pageBreakBefore >= 0) pageBreakBefore = over.pageBreakBefore;
     if (over.pageBreakAfter  >= 0) pageBreakAfter  = over.pageBreakAfter;
     if (over.backgroundGray  >= 0) backgroundGray  = over.backgroundGray;
+    // Family and role travel together: a font-family declaration always sets
+    // familyKey, and may or may not resolve to a known role.
     if (over.fontRole != FontRole::None || over.hasFamilyKey()) {
         fontRole = over.fontRole;
         std::memcpy(familyKey, over.familyKey, sizeof(familyKey));
@@ -233,6 +246,7 @@ void CssStyle::apply(const CssStyle& over) {
 }
 
 bool CssStyle::anySet() const {
+    // Explicit member checks — memcmp would read indeterminate struct padding.
     return lineHeightMul >= 0 || marginTopEm >= 0 || marginBottomEm >= 0
         || marginLeftEm >= 0 || marginRightEm >= 0
         || paddingTopEm >= 0 || paddingBottomEm >= 0
@@ -265,13 +279,14 @@ CssStyle CssSheet::parseDeclarations(const std::string& decls) {
         if (colon == std::string::npos) continue;
         std::string prop  = toLower(trim(decl.substr(0, colon)));
         std::string value = trim(decl.substr(colon + 1));
+        // Strip "!important" — we don't implement importance tiers.
         size_t bang = value.find('!');
         if (bang != std::string::npos) value = trim(value.substr(0, bang));
         if (prop.empty() || value.empty()) continue;
 
         float em = 0;
         if (prop == "line-height") {
-            if (parseLengthEm(value, &em, true))
+            if (parseLengthEm(value, &em, /*percentAsMul=*/true))
                 st.lineHeightMul = clampLineHeight(em);
         } else if (prop == "text-indent") {
             if (parseLengthEm(value, &em))
@@ -299,13 +314,14 @@ CssStyle CssSheet::parseDeclarations(const std::string& decls) {
         } else if (prop == "padding-right") {
             if (parseLengthEm(value, &em)) st.paddingRightEm = clampSpacing(em);
         } else if (prop == "font-size") {
-            if (parseLengthEm(value, &em, true))
+            if (parseLengthEm(value, &em, /*percentAsMul=*/true))
                 st.fontSizeEm = clampFontSize(em);
         } else if (prop == "font-family") {
             std::vector<std::string> names = splitFamilyList(value);
             if (!names.empty()) {
                 st.fontRole = roleFromNames(names);
                 std::string key = normalizeFamilyKey(names[0]);
+                // ignore no-op keywords that would clobber inheritance
                 if (key != "inherit" && key != "initial" && key != "unset"
                     && key != "normal" && !key.empty()) {
                     std::snprintf(st.familyKey, sizeof(st.familyKey),
@@ -351,6 +367,8 @@ CssStyle CssSheet::parseDeclarations(const std::string& decls) {
             int8_t v = parseBreakForce(value);
             if (v >= 0) st.pageBreakAfter = v;
         }
+        // Everything else (position/color/border/...) is intentionally
+        // ignored — harmful on e-ink.
     }
     return st;
 }
@@ -359,9 +377,11 @@ void CssSheet::addSheet(const std::string& rawCss) {
     const std::string css = stripComments(rawCss);
     size_t i = 0;
     while (i < css.size()) {
+        // Skip whitespace.
         while (i < css.size() && std::isspace((unsigned char)css[i])) ++i;
         if (i >= css.size()) break;
 
+        // @-rules: @import ends at ';', block @-rules skip balanced braces.
         if (css[i] == '@') {
             size_t brace = css.find('{', i);
             size_t semi  = css.find(';', i);
@@ -378,6 +398,9 @@ void CssSheet::addSheet(const std::string& rawCss) {
                 else if (css[j] == '}') --depth;
                 ++j;
             }
+            // @media screen/all (and plain "@media" queries a reader would
+            // satisfy): parse the nested rules. Print, aural, Kindle-only
+            // (amzn-*) and other blocks stay skipped.
             const std::string prelude = toLower(trim(css.substr(i, brace - i)));
             if (prelude.compare(0, 6, "@media") == 0 && j > brace + 1) {
                 const std::string q = prelude.substr(6);
@@ -402,8 +425,10 @@ void CssSheet::addSheet(const std::string& rawCss) {
         i = close + 1;
 
         CssStyle style = parseDeclarations(decls);
+        // No supported property in this rule → nothing to store.
         if (!style.anySet()) continue;
 
+        // Split the selector list on ','.
         size_t p = 0;
         while (p <= selectorList.size()) {
             size_t comma = selectorList.find(',', p);
@@ -412,14 +437,16 @@ void CssSheet::addSheet(const std::string& rawCss) {
             p = (comma == std::string::npos) ? selectorList.size() + 1 : comma + 1;
             if (sel.empty()) continue;
 
+            // Attribute/pseudo/id selectors: unsupported, skip conservatively.
             if (sel.find('[') != std::string::npos
                 || sel.find(':') != std::string::npos
                 || sel.find('#') != std::string::npos) continue;
 
+            // Tokenise into compounds and combinators.
             Rule r;
             r.style = style;
             bool bad = false;
-            char pending = 0;
+            char pending = 0;  // combinator before the next compound
             size_t k = 0;
             while (k < sel.size()) {
                 const char c = sel[k];
@@ -458,6 +485,8 @@ void CssSheet::addSheet(const std::string& rawCss) {
                 r.parts.push_back(std::move(cpd));
             }
             if (bad || r.parts.empty() || pending != 0) continue;
+            // A shaded box only for a specific element: a class, or pre/
+            // aside/blockquote. "p { background }" would shade the book.
             if (r.style.backgroundGray > 0) {
                 const Compound& subj = r.parts.back();
                 if (subj.classes.empty() && subj.tag != "pre" && subj.tag != "aside"
@@ -487,7 +516,7 @@ std::vector<std::string> splitClasses(const std::string& classAttr) {
     return classes;
 }
 
-}
+}  // namespace
 
 bool CssSheet::compoundMatches(const Compound& c, const std::string& tagLower,
                                const std::vector<std::string>& classes) {
@@ -499,6 +528,8 @@ bool CssSheet::compoundMatches(const Compound& c, const std::string& tagLower,
     return true;
 }
 
+// parts[part] already matched `node`; check parts[0..part-1] against its
+// context.
 bool CssSheet::chainMatches(const Rule& r, size_t part, const CssNode& node) {
     if (part == 0) return true;
     const Compound& want = r.parts[part - 1];
@@ -560,4 +591,4 @@ CssStyle CssSheet::match(const CssNode& node) const {
     return cascade(hits);
 }
 
-}
+}  // namespace docucraft

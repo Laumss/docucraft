@@ -20,6 +20,7 @@ import me.laumss.docucraft.ui.widgets.HcSwitchMark
 import me.laumss.docucraft.ui.widgets.HcWidgets
 import java.io.File
 
+/** Callbacks for Level 1 primary controls and Level 2 navigation. */
 internal class PrimaryActions(
     val pickFont: () -> Unit,
     val openScope: (Boolean) -> Unit,
@@ -30,6 +31,7 @@ internal class PrimaryActions(
     val openFontModal: () -> Unit = {},
 )
 
+/** Supernote-styled switch row (label + OFF/ON text + 2:1 HcSwitchMark capsule pill). */
 internal fun supernoteSwitchRow(ctx: Context, label: String, checked: Boolean, onToggle: (Boolean) -> Unit): LinearLayout {
     val toggle = HcSwitchMark(ctx).apply {
         layoutParams = LinearLayout.LayoutParams(HcScale.px(ctx, 112), HcScale.px(ctx, 56))
@@ -74,6 +76,7 @@ internal fun supernoteSwitchRow(ctx: Context, label: String, checked: Boolean, o
     }
 }
 
+/** Compact tools below the preset rail. Keep bilingual scope and language in the full-width dock. */
 private fun ParameterForm.railRow(
     label: String, value: View, landscape: Boolean, width: Int, stacked: Boolean = false,
 ): LinearLayout {
@@ -97,6 +100,7 @@ private fun ParameterForm.railRow(
     }
 }
 
+/** Bottom-underlined horizontal mode tab strip (clean, full-width, bold active + thick black bottom bar). */
 internal fun modeTabStrip(ctx: Context, labels: List<String>, selected: Int, onSelect: (Int) -> Unit): LinearLayout {
     val strip = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
@@ -149,6 +153,7 @@ internal fun modeTabStrip(ctx: Context, labels: List<String>, selected: Int, onS
     return strip
 }
 
+/** Shared floating bottom bar with a white background and black border. */
 internal fun floatingBottomBar(
     ctx: Context,
     leftView: View,

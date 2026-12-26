@@ -49,6 +49,7 @@ class ImagePdfConverterCancelTest {
                 }
             }
             assertEquals(listOf(source),root.listFiles()!!.toList())
+            // Simulate a filesystem refusing cleanup after a grant was revoked mid-copy.
             val failure = assertThrows(Dirs.CleanupFailure::class.java) {
                 Dirs.transfer(source,output,{
                     val part = root.listFiles()!!.firstOrNull { it.extension == "part" }
@@ -67,12 +68,14 @@ class ImagePdfConverterCancelTest {
     }
 
     @Test fun exifTransposeAndTransverseMapAllFourDistinctCorners() {
+        // Coordinates of the four corners of a 3 by 2 source, in clockwise order.
         val corners = listOf(0 to 0, 2 to 0, 2 to 1, 0 to 1)
         fun oriented(tag: Int): List<Pair<Int,Int>> {
             val m = me.laumss.docucraft.common.ExifTransform.values(tag)!!
             val mapped = corners.map { (x,y) ->
                 (m[0]*x+m[1]*y).toInt() to (m[3]*x+m[4]*y).toInt()
             }
+            // Bitmap.createBitmap normalizes the transformed bounds.
             return mapped.map { (x,y) -> x - mapped.minOf { it.first } to y - mapped.minOf { it.second } }
         }
         assertEquals(listOf(0 to 0, 0 to 2, 1 to 2, 1 to 0),oriented(5))
@@ -85,6 +88,7 @@ class ImagePdfConverterCancelTest {
         }
         assertFalse(Dirs.isPublic(File("/data/user/0/host/files/test.pdf")))
         assertNull(Dirs.publicWriteAccessRef.get())
+        // Execution must stop before creating a directory or file on shared storage.
         assertThrows(SecurityException::class.java) {
             Dirs.publish(File("/storage/emulated/0/docucraft_ungranted.pdf")) { it.writeText("private") }
         }

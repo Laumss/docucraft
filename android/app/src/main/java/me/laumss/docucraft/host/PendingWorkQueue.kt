@@ -2,6 +2,7 @@ package me.laumss.docucraft.host
 
 import java.util.ArrayDeque
 
+/** Callers serialize access; validity is evaluated when work is dispatched. */
 internal class PendingWorkQueue<T> {
     private data class Entry<T>(val value: T, val isCurrent: () -> Boolean)
     private val entries = ArrayDeque<Entry<T>>()

@@ -30,6 +30,10 @@ int rightLeafShiftPx(const Options& o, int outLeafIdx0);
 void shiftGlyphsAndLinksLeft(std::vector<PlacedGlyph>* glyphs,
                              std::vector<PdfLink>* links, int dx);
 void applyBookSpread(Options* o, Logger* log);
+// One book-spread sheet for previews: `left` and `right` leaves (either may
+// be null) side by side with a signed gap, the right leaf moved
+// left by rightLeafShiftPx as the conversion does. `o` is the spread-applied
+// options. Raster PDFs already position their right leaf during rendering.
 Bitmap8 joinSpreadLeaves(const Bitmap8* left, Bitmap8* right, const Options& o,
                          bool raster = false);
 uint64_t threadCpuMs();
@@ -128,4 +132,4 @@ struct SpreadSink {
 SpreadSink makeSpreadSink(StreamingPdfWriter& pdf, const Options& o);
 #endif
 
-}
+}  // namespace docucraft

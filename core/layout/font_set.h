@@ -12,16 +12,18 @@ namespace docucraft {
 class FontFace;
 
 struct FamilyFontSlots {
-    std::string key;
+    std::string key;                    // normalizeFamilyKey()
     FontSlot normal = FontSlot::Regular;
     FontSlot bold   = FontSlot::Regular;
 };
 
+// Per-conversion font registry shared by layout and rasterization. Pointers are
+// non-owning; the text pipeline owns every FontFace for the conversion lifetime.
 struct FontSet {
     FontFace* regular  = nullptr;
     FontFace* bold     = nullptr;
     FontFace* mono     = nullptr;
-    FontFace* fallback = nullptr;
+    FontFace* fallback = nullptr;  // platform system font; final glyph fallback
     FontFace* sans     = nullptr;
     FontFace* kai      = nullptr;
     std::array<FontFace*, kMaxEmbeddedFonts> embedded{};
@@ -54,6 +56,6 @@ struct FontSet {
     }
 };
 
-}
+}  // namespace docucraft
 
-#endif
+#endif  // DOCUCRAFT_LAYOUT_FONT_SET_H_

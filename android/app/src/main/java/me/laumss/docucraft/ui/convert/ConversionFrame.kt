@@ -9,6 +9,7 @@ import android.view.Surface
 import android.view.WindowManager
 import android.widget.FrameLayout
 
+/** Leave the transparent host visible on entry, or hold the old document until its replacement is ready. */
 internal class ConversionFrame(
     ctx: Context,
     private val back: () -> Unit,

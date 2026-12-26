@@ -20,7 +20,9 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.CancellationException
 
+/** chars is -1 when only navigation metadata has been read. */
 internal data class PreviewUnit(val title: String, val level: Int, val chars: Int, val sourcePage: Int = -1)
+/** [pagesPerUnit] is 2 when a unit is a book-spread sheet of source pages; [sourcePages] then counts the pages. */
 internal data class PreviewOutline(
     val pages: Boolean,
     val units: List<PreviewUnit>,
@@ -32,6 +34,8 @@ internal data class PreviewOutline(
 internal data class PreviewPosition(val unit: Int, val page: Int, val fraction: Double? = null) {
     companion object { const val LAST_PAGE = Int.MAX_VALUE }
 }
+/** [page] is the page shown, with [PreviewPosition.LAST_PAGE] resolved. [secondBitmap] holds the companion page in
+ *  2-page preview when available, along with its unit/page coordinates for exact 2-page spread stepping. */
 internal data class PreviewSheet(
     val bitmap: Bitmap?,
     val pages: Int,
@@ -42,9 +46,10 @@ internal data class PreviewSheet(
     val secondUnit: Int = -1,
     val secondPage: Int = 0,
     val secondPages: Int = 0,
-    val companionBefore: Boolean = false,
+    val companionBefore: Boolean = false, // primary remains the requested page for single-page views
 )
 
+/** The core's document preview. Tests replace it; the real one is the JNI bridge. */
 internal interface PreviewNative {
     fun outline(input: String, options: String, job: String): String
     fun page(input: String, options: String, job: String, unit: Int, page: Int, bitmap: Bitmap, fitted: IntArray): Int
@@ -76,7 +81,11 @@ internal interface PreviewNative {
 internal object PreviewDefaults {
     const val BODY_CHARS = 500
 
+    /** A PDF opens at the page the host shows ([hostPage], 0-based), a comic after its cover, a flowing book at its
+     *  first chapter with at least [BODY_CHARS] characters. */
     fun position(outline: PreviewOutline, mode: Mode, hostPage: Int?, hostTotal: Int? = null): PreviewPosition {
+        // Reflowable books have different pagination on the host. Locate the
+        // chapter by cumulative characters, then the page within its new layout.
         if (!outline.pages && hostPage != null && hostTotal != null && hostTotal > 0) {
             val total = outline.units.sumOf { it.chars.coerceAtLeast(1).toLong() }
             var offset = total * (hostPage.coerceIn(0, hostTotal - 1).toDouble() / hostTotal)
@@ -103,6 +112,13 @@ internal object PreviewDefaults {
     }
 }
 
+/**
+ * Renders the user's own document with the current settings, one unit at a time. Uses the core's preview cache
+ * only: never the conversion's session cache, OCR cache writes, translation memory writes or a translator.
+ *
+ * Normal requests replace each other. While the full EPUB outline loads, edits to the
+ * already visible opening can render independently from the cached prefix.
+ */
 internal class DocumentPreview(
     private val ctx: Context,
     private val device: Pair<Int, Int>,
@@ -127,9 +143,12 @@ internal class DocumentPreview(
             } else if (found.units.isEmpty()) {
                 outline(item, settings, done = done)
             } else {
+                // Render the same initial reading position as the full preview, using
+                // only the opening spine files. Navigation waits for the full outline.
                 val at = PreviewDefaults.position(found, item.mode, null)
                 submit(item, at, { page: Result<PreviewSheet> ->
                     page.getOrNull()?.takeIf { it.bitmap != null }?.let { onOpening?.invoke(it) }
+                    // An unusable opening must not prevent the normal full preview.
                     outline(item, settings, done = done)
                     openingAt = at
                 }) { run -> drawOpening(item, settings, at, run, false) }
@@ -180,6 +199,7 @@ internal class DocumentPreview(
             val first = sheetOf(item, settings, at, twoPages, unitCount, sourceLandscape, run)
             if (!detail || !twoPages || first.bitmap == null || first.secondBitmap != null ||
                 first.page + 1 < first.pages) return@submit first
+            // Bilingual chapters and individual comic files are rendered from separate inputs.
             val target = when {
                 at.unit + 1 < unitCount && (isBilingual(item) || item.mode == Mode.COMIC && isImage(item.source)) ->
                     PreviewPosition(at.unit + 1, 0)
@@ -202,6 +222,7 @@ internal class DocumentPreview(
                 secondPages = other.pages, companionBefore = target.unit <= at.unit)
         }
 
+    /** Results still on their way are dropped; the cache is released once the worker is free. */
     override fun close() {
         synchronized(this) {
             if (closed) return
@@ -226,6 +247,7 @@ internal class DocumentPreview(
             cancelOpening()
             current?.stop()
             current = run
+            // Cancel immediately, but let rapid file switches settle before opening the next book.
             val path = item.paths.first()
             delay = if (at == null && outlinedPath != null && outlinedPath != path) 250L else 0L
             if (at == null) outlinedPath = path
@@ -294,6 +316,7 @@ internal class DocumentPreview(
         requireSource(File(path))
         val size = settings.previewPageSize(item.mode, device, sourceLandscape, item.pdfSource)
         val options = options(item, settings).apply {
+            // The outline already measured the PDF orientation. Reuse it on every edit.
             if (item.mode == Mode.PDF_RASTER && !settings.pdf.split) {
                 put("pdfAutoOrientation", false)
                 put("pageWidth", size.first)
@@ -350,7 +373,10 @@ internal class DocumentPreview(
         if (!book.getJSONArray("blocks").let { it.length() > 0 }) {
             return PreviewSheet(null, 0, note = note)
         }
+        // The core caches by file identity; a new name per content keeps a same-size rewrite from looking unchanged.
         val root = Dirs.cache(ctx, "preview/bilingual").apply { mkdirs() }
+        // The bilingual parser resolves illustrations relative to its input JSON. Keep
+        // preview manifests outside the formal cache, referring to the extracted files.
         val blocks = book.getJSONArray("blocks")
         for (i in 0 until blocks.length()) {
             Dirs.checkActive(run.ticket.cancelled)
@@ -368,12 +394,16 @@ internal class DocumentPreview(
         }
     }
 
+    /** One page from the core, or two consecutive pages when [spread] is true; [page] may be [PreviewPosition.LAST_PAGE]. */
     private fun draw(input: String, options: String, run: Run, unit: Int, page: Int,
                      size: Pair<Int, Int>, spread: Boolean = false, unitCount: Int = 0,
                      stepUnit: Boolean = false, fraction: Double? = null): PreviewSheet {
+        // Exact end-of-unit jumps and clamping need the final page count.
         val json = JSONObject(options)
         var pageOptions = if (fraction == null && page != PreviewPosition.LAST_PAGE && json.optString("preset") == "note")
             json.put("previewNoteWindow", true).toString() else options
+        // Native renders into a bounded buffer. Remove only the fitting bars
+        // reported for this sheet, never white pixels belonging to the PDF.
         val dynamic = json.optBoolean("splitLandscape") && json.optString("pdfMode") == "raster"
         val fitted = intArrayOf(size.first, size.second)
         fun paper(buffer: Bitmap): Bitmap {
@@ -407,6 +437,7 @@ internal class DocumentPreview(
             var shown = if (page == PreviewPosition.LAST_PAGE) 0 else page.coerceAtLeast(0)
             var pages = renderRaw(unit, shown, bitmap)
             if (pages == -DocConverter.INK_ERR_INVALID_OPTIONS && shown > 0) {
+                // Page index exceeded the current unit's page count (e.g. after layout/font change): clamp to last page.
                 PreviewLog.debug { "req=${run.id} clamp page=${shown + 1}" }
                 pageOptions = options
                 val firstPages = render(unit, 0, bitmap)
@@ -483,6 +514,8 @@ internal class DocumentPreview(
         } finally { source.recycle() }
     }
 
+    /** The conversion's options plus the preview's caches. The source identity lets OCR find the conversion's
+     *  recognized pages. */
     private fun options(item: ConversionItem, settings: AppSettings) = item.options(settings, device)
         .put("sourceIdentity", DocConverter.sourceIdentity(item.source))
         .put("ocrCacheDir", Dirs.cache(ctx, "ocr").absolutePath)
@@ -499,6 +532,7 @@ internal class DocumentPreview(
     private fun isImage(file: File) = Modes.ext(file.name) in Modes.images
     private fun isBilingual(item: ConversionItem) = item.mode == Mode.BILINGUAL_PDF || item.mode == Mode.BILINGUAL_TXT
 
+    /** One request. Stopping it cancels the native call in progress and any extraction it started. */
     private inner class Run {
         val ticket = ConversionSession.Ticket()
         val id get() = ticket.id.take(8)

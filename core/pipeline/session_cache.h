@@ -26,13 +26,17 @@ struct ConvertSession {
     std::shared_ptr<const LayoutResult> layout;
     std::shared_ptr<const ComicDocument> comic;
     std::shared_ptr<MupdfEpubEngine> epub;
+    // Changing typography does not require rescanning every XHTML chapter.
     std::optional<bool> epubHasMath;
 };
 
+// path|mtime|size, or path|unavailable when the file cannot be read.
 std::string fileIdentity(const std::filesystem::path& input);
 std::string parseFingerprint(const std::filesystem::path& in, const Options& opts);
 std::string layoutFingerprint(const Options& o);
 
+// Each call works on an isolated snapshot. The lock protects only checkout
+// and publication, never parsing, rendering or callbacks.
 class SessionCache {
 public:
     static SessionCache& instance();
@@ -46,4 +50,4 @@ private:
     ConvertSession cached_;
 };
 
-}
+}  // namespace docucraft

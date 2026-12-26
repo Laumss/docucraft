@@ -20,15 +20,15 @@ void applyPdfPreset(Pdf& p, int index) {
     p.header = 0;
     p.footer = 0;
     switch (index) {
-        case 1: p.stroke = 3; p.ink = 4; break;
-        case 2: p.columns = true; break;
-        case 3: p.night = true; break;
-        case 4: p.spread = true; p.landscape = false; break;
-        case 5: p.header = -1; p.footer = -1; break;
-        default: break;
+        case 1: p.stroke = 3; p.ink = 4; break;            // Darken
+        case 2: p.columns = true; break;                   // Paper columns
+        case 3: p.night = true; break;                     // Invert
+        case 4: p.spread = true; p.landscape = false; break; // Book spread
+        case 5: p.header = -1; p.footer = -1; break;       // Compact
+        default: break;                                    // Clear
     }
 }
-}
+}  // namespace
 
 bool editMargins(float& horizontal, float& vertical) {
     auto adjust = [](const char* name, float& value, float minimum) {

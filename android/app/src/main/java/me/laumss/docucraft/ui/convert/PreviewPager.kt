@@ -11,6 +11,7 @@ import android.widget.TextView
 import me.laumss.docucraft.common.Strings
 import me.laumss.docucraft.host.HcScale
 
+/** Fullscreen has separate side arrows. Detail keeps all four actions together on the left. */
 internal class PreviewPager(
     ctx: Context,
     previous: (() -> Unit)? = null,

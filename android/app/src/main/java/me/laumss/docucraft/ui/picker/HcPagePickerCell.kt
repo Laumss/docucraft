@@ -10,6 +10,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import me.laumss.docucraft.host.HcScale
 
+/** A page preview with its page number below, matching the host page selector. */
 class HcPagePickerCell(ctx: Context, geometry: PagePickerGridGeometry, label: String) : FrameLayout(ctx) {
     val image = ImageView(ctx)
     val pageLabel = TextView(ctx)

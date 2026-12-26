@@ -21,6 +21,7 @@ import me.laumss.docucraft.ui.widgets.HcWidgets.SelectFieldRefs
 import me.laumss.docucraft.ui.widgets.HcWidgets.selectFieldRefs
 import me.laumss.docucraft.ui.widgets.HcWidgets.setSelectFieldValue
 
+/** Separate dropdown entries with full-width dashed rules. */
 private class DashedHLine(ctx: Context) : View(ctx) {
     private val paint = Paint().apply {
         color = Color.BLACK
@@ -45,6 +46,7 @@ private fun dashedDivider(ctx: Context): View =
             LinearLayout.LayoutParams.MATCH_PARENT, HcScale.px(ctx, 3))
     }
 
+/** Track active dropdowns for dismissal on panel close or switch. */
 private val activeSelectPopups = ArrayList<PopupWindow>()
 
 internal fun dismissSelectPopups() {
@@ -87,6 +89,7 @@ internal fun buildSelectField(
         layoutParams = LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
     }
+    // Build the list in advance but attach it only while expanded.
     val list = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(Color.WHITE)
@@ -170,6 +173,7 @@ internal fun buildSelectField(
     return field
 }
 
+/** Align the popup below the field and match its width. */
 private fun toggleSelectPopup(ctx: Context, field: LinearLayout) {
     val refs = selectFieldRefs(field) ?: return
     if (refs.popup?.isShowing == true) {
@@ -229,6 +233,7 @@ private fun toggleSelectPopup(ctx: Context, field: LinearLayout) {
     }
 }
 
+/** Flip only the arrow when expanded. Keep black text on white. */
 private fun applySelectOpenVisual(refs: SelectFieldRefs, open: Boolean) {
     refs.caret.text = if (open) "▲" else "▼"
 }

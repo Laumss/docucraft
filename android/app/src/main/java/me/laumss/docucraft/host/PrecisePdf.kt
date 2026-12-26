@@ -24,6 +24,11 @@ internal data class PrecisePageAssets(
     val finish: () -> Unit,
 )
 
+/**
+ * Build the final note PDF while native Element data is still available.
+ * Handwriting contours are sent directly to PdfDocument's page canvas;
+ * templates, linked PDF bases and embedded pictures remain image layers.
+ */
 fun SupernoteSdkBridge.exportPrecisePdf(
     pages: List<Pair<String, Int>>,
     paper: String,
@@ -214,6 +219,7 @@ fun SupernoteSdkBridge.exportPrecisePdf(
     loadNext()
 }
 
+/** Apply [pdfTextRemap] only to text in PDF pages. */
 private fun SupernoteSdkBridge.loadPrecisePageAssets(
     path: String,
     page: Int,
@@ -314,6 +320,8 @@ private fun SupernoteSdkBridge.loadPdfPreciseAssets(
             val pageH = hostSize?.height?.toInt()?.takeIf { it > 0 }
                 ?: reactContext.resources.displayMetrics.heightPixels.coerceAtLeast(1)
             val background = Dirs.workFile("${stem}_pdf.png").absolutePath
+            // Text-selection marks are not Elements. Always try the host
+            // type=1 base for the current PDF, then check for handwriting separately.
             renderPdfBasePngWithTextMarks(
                 path,
                 page,
@@ -354,6 +362,7 @@ private fun SupernoteSdkBridge.loadPdfPreciseAssets(
                         )
                     }
                 }
+                // Recolor page text before overlaying annotations so their colors remain unchanged.
                 val remap = textRemap?.takeIf { InkColorRemap.isActive(it) }
                 if (remap != null) {
                     renderExecutor.execute {

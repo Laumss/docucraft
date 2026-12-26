@@ -11,11 +11,13 @@ import me.laumss.docucraft.print.IppPrintClient.VERSION_1_1
 
 private const val OP_GET_PRINTER_ATTRIBUTES = 0x000B
 
+// Attribute group tags
 private const val TAG_OPERATION: Byte = 0x01
 private const val TAG_JOB: Byte = 0x02
 private const val TAG_END: Byte = 0x03
 private const val TAG_UNSUPPORTED_GROUP = 0x05
 
+// Value tags
 private const val VALUE_INTEGER: Byte = 0x21
 private const val VALUE_BOOLEAN: Byte = 0x22
 private const val VALUE_ENUM: Byte = 0x23
@@ -34,10 +36,12 @@ private const val VALUE_NATURAL_LANGUAGE: Byte = 0x48
 private const val VALUE_MIME_MEDIA_TYPE: Byte = 0x49
 private const val VALUE_MEMBER_ATTR_NAME = 0x4A
 
+// Resolution unit byte 3 denotes dots per inch and 4 denotes dots per centimeter.
 private const val RESOLUTION_DPI = 3
 private const val RESOLUTION_DPCM = 4
 
 private val requestIdSeq = AtomicInteger(1)
+// ── IPP Request Builders ───────────────────────────────
 
 internal fun buildPrinterAttributesRequest(
     config: PrinterConfig,
@@ -45,7 +49,7 @@ internal fun buildPrinterAttributesRequest(
 ): ByteArray {
     val buf = ByteArrayOutputStream()
     val out = DataOutputStream(buf)
-    out.writeShort(VERSION_1_1)
+    out.writeShort(VERSION_1_1) // Use IPP 1.1 to query attributes from both 1.1 and 2.0 printers.
     out.writeShort(OP_GET_PRINTER_ATTRIBUTES)
     out.writeInt(requestIdSeq.getAndIncrement())
     out.writeByte(TAG_OPERATION.toInt())
@@ -68,10 +72,12 @@ internal fun buildPrinterAttributesRequest(
             "pwg-raster-document-sheet-back",
             "urf-supported",
             "printer-resolution-supported",
+            // PCLm (Mopria) may allow a higher resolution than URF; logged for now, not used to print.
             "pclm-source-resolution-supported",
             "pclm-source-resolution-default",
             "pclm-strip-height-preferred",
             "pclm-compression-method-preferred",
+            // How the printer places a full-page raster, and its unprintable edges (1/100 mm).
             "print-scaling-supported",
             "print-scaling-default",
             "media-top-margin-supported",
@@ -112,10 +118,12 @@ internal fun buildJobRequest(
     out.writeShort(operation)
     out.writeInt(requestIdSeq.getAndIncrement())
 
+    // Operation attributes
     out.writeByte(TAG_OPERATION.toInt())
     writeStrAttr(out, VALUE_CHARSET, "attributes-charset", "utf-8")
     writeStrAttr(out, VALUE_NATURAL_LANGUAGE, "attributes-natural-language", "en")
     val uri = if (minimalAttributes && config.tls) {
+        // On a minimal retry, use an ipp:// URI if the TLS printer rejects ipps://.
         "ipp://${config.host}:${config.port}${config.path}"
     } else {
         config.printerUri
@@ -124,14 +132,18 @@ internal fun buildJobRequest(
     writeStrAttr(out, VALUE_NAME_WITHOUT_LANG, "requesting-user-name", "Supernote")
     writeStrAttr(out, VALUE_NAME_WITHOUT_LANG, "job-name", jobName.ifBlank { "Supernote" })
     if (!minimalAttributes) {
+        // Allow the printer to substitute supported values for nonessential job attributes.
         writeBoolAttr(out, "ipp-attribute-fidelity", false)
     }
+    // Encode document-format with the mimeMediaType tag (0x49).
     writeStrAttr(out, VALUE_MIME_MEDIA_TYPE, "document-format", format.mimeType)
 
+    // Include supported job template attributes only outside minimal mode.
     if (!minimalAttributes) {
         val jobAttrs = ByteArrayOutputStream()
         val jobOut = DataOutputStream(jobAttrs)
 
+        // The client already repeats raster pages for each copy. Omit copies to avoid duplication.
         if (format == PrintDocFormat.PDF && caps?.supportsCopies == true) {
             writeIntAttr(jobOut, "copies", 1)
         }
@@ -178,12 +190,16 @@ private fun resolveSupportedMedia(requested: String, caps: PrinterCaps?): String
     val supported = caps?.mediaSupported.orEmpty()
     if (supported.isEmpty()) return requested
     supported.firstOrNull { it.equals(requested, ignoreCase = true) }?.let { return it }
+    // Match media by prefix, e.g. iso_a4 matches iso_a4_210x297mm.
     val prefix = requested.substringBeforeLast('_')
     if (prefix.contains('_')) {
         supported.firstOrNull { it.startsWith(prefix, ignoreCase = true) }?.let { return it }
     }
+    // Omit a requested medium if the printer's supported list excludes it.
     return null
 }
+
+// ── RFC 8010 IPP Response Parser ───────────────────────
 
 internal data class ParsedIppMessage(
     val versionMajor: Int,
@@ -194,6 +210,7 @@ internal data class ParsedIppMessage(
     val statusMessage: String,
 )
 
+/** Keep the unsupported-attributes group (0x05) separate when parsing IPP responses. */
 internal fun decodeIppMessage(body: ByteArray): ParsedIppMessage {
     val valid = LinkedHashMap<String, MutableList<Pair<Int, ByteArray>>>()
     val unsupported = LinkedHashMap<String, MutableList<Pair<Int, ByteArray>>>()
@@ -294,6 +311,7 @@ internal fun decodeIppMessage(body: ByteArray): ParsedIppMessage {
 
     require(ended && collectionDepth == 0) { "Incomplete IPP attributes" }
 
+    // Infer loaded media from media-col-ready dimensions if media-ready is absent.
     if (valid["media-ready"].isNullOrEmpty() && mediaColXDim != null && mediaColYDim != null) {
         mediaKeywordFromDimensions(mediaColXDim, mediaColYDim)?.let { inferred ->
             valid.getOrPut("media-ready") { ArrayList() }
@@ -306,6 +324,7 @@ internal fun decodeIppMessage(body: ByteArray): ParsedIppMessage {
 
 private fun decodeTextValue(tag: Int, bytes: ByteArray): String {
     if (bytes.isEmpty()) return ""
+    // textWithLanguage (0x35) / nameWithLanguage (0x36): [langLen:2][lang][strLen:2][str]
     if ((tag == VALUE_TEXT_WITH_LANG || tag == VALUE_NAME_WITH_LANG) && bytes.size >= 4) {
         val langLen = readUnsignedShort(bytes, 0)
         val strLenPos = 2 + langLen
@@ -320,6 +339,7 @@ private fun decodeTextValue(tag: Int, bytes: ByteArray): String {
     return String(bytes, Charsets.UTF_8).trim()
 }
 
+/** IPP media-col dimensions use hundredths of a millimeter. A4 is 21000 × 29700. */
 private fun mediaKeywordFromDimensions(xHundredthsMm: Int, yHundredthsMm: Int): String? {
     val w = minOf(xHundredthsMm, yHundredthsMm)
     val h = maxOf(xHundredthsMm, yHundredthsMm)
@@ -363,6 +383,7 @@ internal fun decodeCaps(endpoint: PrinterConfig, parsed: ParsedIppMessage): Prin
                 RESOLUTION_DPCM -> Math.round(y * 2.54f)
                 else -> -1
             }
+            // Accept equal horizontal and vertical resolutions such as 300×300 or 600×600.
             if (dpiX > 0 && kotlin.math.abs(dpiX - dpiY) <= 2) dpiX else null
         }
         .distinct()
@@ -385,6 +406,7 @@ internal fun decodeCaps(endpoint: PrinterConfig, parsed: ParsedIppMessage): Prin
         ?.takeIf { it.second.size == 4 }
         ?.let { readInt(it.second, 0) }
 
+    // Keep only valid PWG type names.
     val pwgTypes = strings("pwg-raster-document-type-supported").filter { token ->
         val lower = token.lowercase()
         lower.startsWith("sgray_") || lower.startsWith("srgb_") ||

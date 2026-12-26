@@ -3,12 +3,18 @@ package me.laumss.docucraft.print
 import android.graphics.PointF
 import me.laumss.docucraft.host.Element
 
+/** Coordinate helpers for Element geometry returned by the current plugin host. */
 object SupernotePointMapper {
+    /**
+     * sn-plugin-lib 0.2.3 returns actual page pixels for samples and geometry.
+     * getPageSize supplies the matching source size, including cross-device notes.
+     */
     fun androidToPage(x: Float, y: Float, pageW: Int, pageH: Int): PointF {
         require(pageW > 1 && pageH > 1) { "invalid Supernote page size: ${pageW}x$pageH" }
         return PointF(x, y)
     }
 
+    /** Legacy mapping retained for callers handling pre-0.1.65 Element data. */
     fun emrToPage(
         x: Float,
         y: Float,

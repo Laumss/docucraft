@@ -10,10 +10,12 @@ import tempfile
 import unittest
 import zipfile
 
+
 def write(file, data):
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_bytes(data)
     return hashlib.sha256(data).hexdigest()
+
 
 class Dependencies(unittest.TestCase):
     def setUp(self):
@@ -109,6 +111,7 @@ class Dependencies(unittest.TestCase):
             self.assertTrue((prebuilt / rel).is_file(), rel)
 
     def test_ncnn_filters_android_abi_and_resolves_linux_soname(self):
+        # The locked release archive can be independently verified from the local cache.
         self.lock["ncnn"]["local_android_library"] = "0" * 64
         for target, prefix, name in (("arm64-v8a", "arm64-v8a/", "libncnn.a"),
                                      ("linux-x86_64", "", "libncnn.so.1.0.20261020")):
@@ -130,6 +133,7 @@ class Dependencies(unittest.TestCase):
     def test_linux_cannot_label_a_native_build_as_mingw(self):
         self.lock["ncnn"]["archives"]["mingw-x86_64"] = {"file": "unavailable.zip", "sha256": "0" * 64}
         self.assertIn("Windows", self.setup_deps("--ocr-target", "mingw-x86_64", success=False))
+
 
 if __name__ == "__main__":
     unittest.main()

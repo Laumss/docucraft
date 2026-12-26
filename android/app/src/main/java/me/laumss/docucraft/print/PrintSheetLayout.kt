@@ -3,6 +3,7 @@ package me.laumss.docucraft.print
 import android.graphics.Matrix
 import android.graphics.RectF
 
+/** Shared paper layout for bitmap PDF output and the precise vector pipeline. */
 object PrintSheetLayout {
     data class Cell(val left: Float, val top: Float, val right: Float, val bottom: Float)
     data class Sheet(

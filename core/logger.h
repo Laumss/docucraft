@@ -15,6 +15,6 @@ public:
     void log(LogLevel, const char*, const char*) override {}
 };
 
-}
+}  // namespace docucraft
 
-#endif
+#endif  // DOCUCRAFT_LOGGER_H_

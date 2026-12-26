@@ -22,6 +22,8 @@ std::string fileIdentity(const std::filesystem::path& input) {
 }
 
 namespace {
+// Include long paths and all typography options without fixed-buffer
+// truncation. Platform font bytes can change while the path stays empty.
 std::string typography(const Options& o) {
     std::ostringstream out;
     out.precision(17);
@@ -32,6 +34,7 @@ std::string typography(const Options& o) {
         << '|' << o.preset << '|' << o.splitLandscape << o.footerProgress << o.whiteText
         << o.bilingual << o.bilingualLayout << o.syntheticBold << o.drawRuling;
     for (double scale : o.headingScale) out << '|' << scale;
+    // A replacement font can invalidate glyph indices as well as the final PDF.
     for (auto path : {&o.fontPath, &o.fontPathBold, &o.fontPathItalic, &o.fontPathMono,
                       &o.fontPathSans, &o.fontPathKai, &o.fontPathFallback, &o.backgroundPath}) {
         const auto id = path->empty() ? std::string{} : fileIdentity(std::filesystem::u8path(*path));
@@ -68,7 +71,7 @@ std::string optionsFingerprint(const Options& o) {
         << '|' << o.previewOcrCacheDir;
     return out.str();
 }
-}
+}  // namespace
 
 std::string parseFingerprint(const std::filesystem::path& in, const Options& opts) {
     const std::string ext = lowerExt(in);
@@ -82,7 +85,9 @@ std::string parseFingerprint(const std::filesystem::path& in, const Options& opt
     else s += comic ? "|comic" : "|text";
     if (ext == ".pdf") {
         s += opts.pdfMode == PdfMode::Raster ? "|raster" : "|reflow";
+        // Ignoring the text layer changes the parse even with the same OCR pages.
         if (opts.pdfIgnoreText) s += "|ignore-text";
+        // Text reflow then parses this source page only.
         if (opts.pdfPreviewSourcePage >= 0) s += "|page" + std::to_string(opts.pdfPreviewSourcePage);
     }
     if (ext == ".txt") {
@@ -115,12 +120,16 @@ SessionCache& SessionCache::instance() {
 ConvertSession SessionCache::checkout(const std::filesystem::path& input, const Options& opts) {
     const auto key = opts.sourceIdentity.empty() ? fileIdentity(input) : opts.sourceIdentity;
     const auto fullKey = key + "|" + parseFingerprint(input, opts) + "|" + optionsFingerprint(opts);
+    // Reflow consumes completed OCR pages even when recognition is off.
+    // A cancelled or concurrent job may have added pages since publication.
     const bool reflow = !opts.comicMode && opts.pdfMode == PdfMode::Reflow && lowerExt(input) == ".pdf";
     ConvertSession result;
     if (!opts.keepSession) {
         std::lock_guard<std::mutex> guard(mutex_);
         if (cached_.fileKey == key) {
             result = cached_;
+            // A mutable MuPDF engine has one owner at a time. An overlapping
+            // call opens its own context instead of using an in-flight one.
             if (result.epub && result.epub.use_count() > 2) result.epub.reset();
             if (reflow || cached_.fullKey != fullKey || !opts.pageImageDir.empty())
                 result.lastOutput.clear();
@@ -134,6 +143,8 @@ ConvertSession SessionCache::checkout(const std::filesystem::path& input, const 
 bool SessionCache::reuse(const ConvertSession& session, const std::filesystem::path& staged, Logger* log) {
     const auto& source = session.lastOutput;
     if (source.empty() || session.outputIdentity != fileIdentity(source)) return false;
+    // The extension picks the format (a comic goes to CBZ or PDF): equal
+    // options to another format are not the same output.
     if (lowerExt(source) != lowerExt(staged)) return false;
     std::ifstream in(source, std::ios::binary);
     if (!in) return false;
@@ -152,6 +163,8 @@ bool SessionCache::reuse(const ConvertSession& session, const std::filesystem::p
 
 ink_status_t SessionCache::publish(ConvertSession session, const std::filesystem::path& staged,
                                    const std::filesystem::path& output, bool keepSession) {
+    // Rename and update the corresponding cache entry in the same order,
+    // even when two jobs target the very same output filename.
     std::lock_guard<std::mutex> guard(mutex_);
     if (currentJobCancelled()) return INK_ERR_CANCELLED;
     std::error_code ec;
@@ -165,4 +178,4 @@ ink_status_t SessionCache::publish(ConvertSession session, const std::filesystem
     return INK_OK;
 }
 
-}
+}  // namespace docucraft

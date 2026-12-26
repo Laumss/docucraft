@@ -120,6 +120,7 @@ std::string request(const LocalPeer& peer, const std::string& path, int timeout,
     require(WinHttpSetOption(req.value, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof disable),
             "Cannot disable redirects");
     if (peer.useTls) {
+        // LocalSend v2 devices use self-signed certificates.
         DWORD options = SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_CN_INVALID |
                         SECURITY_FLAG_IGNORE_CERT_DATE_INVALID | SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
         require(WinHttpSetOption(req.value, WINHTTP_OPTION_SECURITY_FLAGS, &options, sizeof options),
@@ -230,6 +231,7 @@ std::vector<LocalPeer> scan() {
 }
 
 void sendFile(const LocalPeer& peer, const fs::path& path) {
+    // Keep one read handle open without write sharing for both passes.
     Document file{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
                               OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr)};
     LARGE_INTEGER length{};

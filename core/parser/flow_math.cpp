@@ -168,7 +168,7 @@ void appendTexRuns(const std::string& tex, std::vector<InlineRun>& runs,
     }
 }
 
-}
+}  // namespace
 
 void appendMath(const std::string& tex, std::vector<InlineRun>& runs, const std::string& source,
                 const std::string& linkTarget) {
@@ -219,6 +219,7 @@ void identifyMathImage(ImageData& image, bool mathRole, std::string tex) {
     image.formula = mathRole || delimited || !tex.empty();
     if (!image.formula) return;
     if (tex.empty()) {
+        // A descriptive caption, e.g. "Figure 1", is not equation text.
         if (delimited || alt.find_first_of("=^_\\") != std::string::npos ||
             alt.find("√") != std::string::npos || alt.find("∫") != std::string::npos ||
             alt.find("∑") != std::string::npos) tex = alt;
@@ -227,4 +228,4 @@ void identifyMathImage(ImageData& image, bool mathRole, std::string tex) {
         tex = tex.substr(delim, tex.size() - 2 * delim);
     image.formulaText = std::move(tex);
 }
-}
+}  // namespace docucraft

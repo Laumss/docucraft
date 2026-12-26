@@ -26,6 +26,9 @@
 namespace docucraft {
 
 #if DOCUCRAFT_HAS_COMIC && DOCUCRAFT_HAS_DITHER
+// Blank page: under 0.15% of sampled pixels are 64+ levels darker than the
+// paper (90th percentile gray). A lone page number is about 0.05%; a page of
+// light credits text is above 1%.
 bool comicPageIsBlank(const Bitmap8& bm) {
     if (bm.width <= 0 || bm.height <= 0) return false;
     uint32_t hist[256] = {};
@@ -41,7 +44,7 @@ bool comicPageIsBlank(const Bitmap8& bm) {
         acc += hist[v];
         if (acc >= n - n / 10) { paper = v; break; }
     }
-    if (paper < 128) return false;
+    if (paper < 128) return false;   // dark page, not an empty one
     uint32_t ink = 0;
     for (int v = 0; v < paper - 64; ++v) ink += hist[v];
     return ink * 10000ull < n * 15ull;
@@ -56,6 +59,7 @@ void applyComicTone(Bitmap8* bm, int level) {
     for (auto& p : bm->pixels) p = lut[p];
 }
 
+// White bands above and below, each percent% of the image height.
 void padComicTopBottom(Bitmap8* bm, int percent) {
     if (!bm || percent <= 0 || bm->width <= 0 || bm->height <= 0) return;
     const int pad = (int)std::lround(bm->height * percent / 100.0);
@@ -68,6 +72,7 @@ void padComicTopBottom(Bitmap8* bm, int percent) {
     *bm = std::move(out);
 }
 
+// Copies src onto dst (white) with its top-left corner at (x, y).
 void blitComicPage(const Bitmap8& src, Bitmap8* dst, int x, int y) {
     for (int row = 0; row < src.height; ++row) {
         const int dy = y + row;
@@ -77,6 +82,7 @@ void blitComicPage(const Bitmap8& src, Bitmap8* dst, int x, int y) {
     }
 }
 
+// Two pages side by side, each centred vertically when heights differ.
 Bitmap8 joinComicSpread(const Bitmap8& left, const Bitmap8& right) {
     Bitmap8 out;
     out.width = left.width + right.width;
@@ -87,6 +93,7 @@ Bitmap8 joinComicSpread(const Bitmap8& left, const Bitmap8& right) {
     return out;
 }
 
+// A lone page in spread mode: centred on a white canvas two pages wide.
 Bitmap8 centreComicPage(const Bitmap8& page) {
     Bitmap8 out;
     out.width = page.width * 2;
@@ -96,6 +103,7 @@ Bitmap8 centreComicPage(const Bitmap8& page) {
     return out;
 }
 
+// Columns [x, x + w) of a page, full height.
 Bitmap8 cropComicColumns(const Bitmap8& page, int x, int w) {
     Bitmap8 out;
     out.width = w;
@@ -120,6 +128,7 @@ bool ComicSheets::writeSheet(Bitmap8 sheet) {
     padComicTopBottom(&sheet, opts.comicMarginPercent);
     if (opts.comicResizeW > 0 && opts.comicResizeH > 0) {
         int tw = opts.comicResizeW, th = opts.comicResizeH;
+        // Spreads are landscape: turn a portrait target around.
         if (sheet.width > sheet.height && tw < th) std::swap(tw, th);
         Bitmap8 scaled;
         scaleToFit(sheet, tw, th, &scaled);
@@ -145,6 +154,8 @@ bool ComicSheets::placePage(Bitmap8 page) {
     const bool splitSpreads = opts.comicSplitSpread && !opts.comicSpread;
     const bool first = placedPages++ == 0;
     if (splitSpreads && page.width > page.height) {
+        // Halves in reading order; an odd width gives the extra column
+        // to the right half.
         const int leftW = page.width / 2;
         Bitmap8 left = cropComicColumns(page, 0, leftW);
         Bitmap8 right = cropComicColumns(page, leftW, page.width - leftW);
@@ -155,6 +166,7 @@ bool ComicSheets::placePage(Bitmap8 page) {
         return writeSheet(rightFirst ? std::move(left) : std::move(right));
     }
     if (opts.comicSpread == 0) return writeSheet(std::move(page));
+    // The cover, and pages already drawn as a spread, stay alone.
     if (first || page.width > page.height) {
         if (!flushPending()) return false;
         if (page.width > page.height) return writeSheet(std::move(page));
@@ -189,6 +201,9 @@ ink_status_t parseComicInput(const std::filesystem::path& in, ComicDocument* doc
         return parseEpubComic(in, doc, log, allowEmpty) ? INK_OK : INK_ERR_PARSE;
 #endif
 #if DOCUCRAFT_HAS_PDFIN
+    // PDF as a comic source requires the explicit --comic flag (opts.comicMode);
+    // it is intentionally absent from isComicExtension() so that a plain .pdf
+    // still defaults to the text-reflow pipeline.
     if (ext == ".pdf")
         return parsePdfComic(in, doc, log, allowEmpty) ? INK_OK : INK_ERR_PARSE;
 #endif
@@ -204,6 +219,7 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
 #if DOCUCRAFT_HAS_DITHER
     if (!ComicSheets::validOptions(opts)) return INK_ERR_INVALID_OPTIONS;
 #endif
+    // ── Parse: extract images from input ─────────────────────────────
     emit(progressCb, progressUserdata, jobId, INK_STAGE_PARSE, 0);
     const std::string pKey = session.fileKey + "|" + parseFingerprint(input, opts);
     if (currentJobCancelled()) return INK_ERR_CANCELLED;
@@ -242,6 +258,10 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
         return INK_ERR_CANCELLED;
     }
 
+    // ── Package: images into a CBZ (ZIP with STORE), or into a PDF when the
+    // output path ends in .pdf. A PDF read right to left carries reading-order
+    // page labels, which Supernote's reader shows; a CBZ page only has its
+    // position.
     emit(progressCb, progressUserdata, jobId, INK_STAGE_PACKAGE, 0);
 
     const bool pdfOut = lowerExt(output) == ".pdf";
@@ -262,6 +282,8 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
         }
         pdf->setMetadata(comic.title, comic.author);
         pdf->setReversedPageLabels(opts.reversePages);
+        // Page images are saved in reading order; reverseLeaves() turns them
+        // round together with the PDF at the end.
         Options dumpOpts = opts;
         dumpOpts.reversePages = false;
         dumpOpts.splitLandscape = false;
@@ -273,13 +295,13 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
     }
 
     const int pageCount = (int)comic.pages.size();
-    int written = 0;
+    int written = 0;       // images in the CBZ; names follow this count
     int skippedBlank = 0;
 
     struct PendingEntry {
         const char* ext = ".jpg";
-        int sourceIndex = -1;
-        std::vector<uint8_t> owned;
+        int sourceIndex = -1;            // >= 0: passthrough from comic.pages[sourceIndex].data
+        std::vector<uint8_t> owned;      // non-empty when re-encoded
     };
     std::vector<PendingEntry> reversedEntries;
 
@@ -302,9 +324,12 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
     };
 
 #if DOCUCRAFT_HAS_DITHER
+    // Margins and spreads change the picture itself: the CBZ format has no
+    // page layout, readers fit each image to the screen.
     const bool splitSpreads = opts.comicSplitSpread != 0 && opts.comicSpread == 0;
     const bool layoutPages = opts.comicMarginPercent > 0 || opts.comicSpread != 0 || splitSpreads;
     const bool resize = opts.comicResizeW > 0 && opts.comicResizeH > 0;
+    // A PDF page is a grey JPEG of known size, so every page is decoded.
     const bool reencode = pdfOut || resize || layoutPages || opts.ditherAlgo > 0 ||
                           opts.comicTone != 0;
 
@@ -345,6 +370,8 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
     });
 
 #if DOCUCRAFT_HAS_PARALLEL
+    // The owner decides which sheets to keep, pairs spreads and writes in
+    // order. Independent pages can finish scaling, dithering and JPEG here.
     struct Processed {
         bool decoded = false, blank = false, ok = true;
         Bitmap8 forSpread;
@@ -358,6 +385,7 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
             return result;
         result.decoded = true;
         result.blank = opts.comicSkipBlank && comicPageIsBlank(bm);
+        // Only the owner knows whether the last blank must be retained.
         if (result.blank && i + 1 < pageCount) return result;
         if (opts.comicSpread) {
             result.forSpread = std::move(bm);
@@ -370,6 +398,7 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
         }
         return result;
     };
+    // Keep large scans from multiplying decoder scratch space across cores.
     int workers = reencode ? std::min(4, renderWorkers(opts, pageCount)) : 1;
     if (workers > 1) {
         int64_t largest = (int64_t)opts.comicResizeW * opts.comicResizeH;
@@ -396,10 +425,15 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
         const auto& d = comic.pages[i].data;
 
 #if DOCUCRAFT_HAS_DITHER
+        // Blank checks need the pixels; keep the last page so the output is
+        // never empty.
         const bool checkBlank = opts.comicSkipBlank
                              && !(i == pageCount - 1 && written == 0 && !sheets.hasPending());
+        // WebP pages are always decoded and written as JPEG: readers (MuPDF)
+        // do not count .webp entries of a CBZ as pages.
         const bool webp = isWebpImage(d.data(), d.size());
         if (reencode || checkBlank || webp) {
+            // Decode → blank check → tone → (spread, margin, resize, dither) → JPEG
             Bitmap8 bm;
             bool decoded, blank;
 #if DOCUCRAFT_HAS_PARALLEL
@@ -424,6 +458,8 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
                 std::snprintf(msg, sizeof(msg), "decode failed: %s",
                               comic.pages[i].filename.c_str());
                 log->log(LogLevel::Warn, "pipeline", msg);
+                // Fall through to write the original; a waiting left page
+                // goes out first so the order holds.
                 if (!sheets.flushPending()) return sheetError;
             } else if (blank) {
                 char msg[160];
@@ -452,6 +488,7 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
 #endif
 
         if (pdfOut) {
+            // Only decoded pages fit in a PDF; the original bytes cannot go in.
             char msg[160];
             std::snprintf(msg, sizeof(msg), "comic: page %d (%s) left out of the PDF",
                           i + 1, comic.pages[i].filename.c_str());
@@ -461,6 +498,7 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
             continue;
         }
 
+        // No processing (or decode failed): pass through original image data
         const char* ext = ".jpg";
         if (d.size() >= 4 && d[0] == 0x89 && d[1] == 'P')
             ext = ".png";
@@ -480,6 +518,7 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
             log->log(LogLevel::Error, "pipeline", msg);
             return INK_ERR_WRITE_OUTPUT;
         }
+
 
         emit(progressCb, progressUserdata, jobId, INK_STAGE_PACKAGE,
              100 * (i + 1) / std::max(1, pageCount));
@@ -556,4 +595,4 @@ ink_status_t runComicPipeline(const std::filesystem::path& input,
     return INK_OK;
 }
 
-}
+}  // namespace docucraft

@@ -46,12 +46,14 @@ class PrinterSelectDialog(
     private var embeddedView: View? = null
     private var selectionChanged: (() -> Unit)? = null
     private var canInteract: () -> Boolean = { true }
+    // Keep manual address entry inside the panel.
     private var manualOverlay: FrameLayout? = null
     private var manualInput: EditText? = null
     private var manualConfirm: TextView? = null
 
     val isManualInputShowing: Boolean get() = manualOverlay?.visibility == View.VISIBLE
 
+    // DNS TXT advertising TLS is a capability hint. Only manual IPPS input selects it unconditionally.
     private val queueKey = "manual_printer_uri"
     private var manualQueue = AppSettings.store(ctx).getString(queueKey, null)?.let(::parseManualAddress)
 
@@ -62,6 +64,7 @@ class PrinterSelectDialog(
     val selectedConfig: IppPrintClient.PrinterConfig?
         get() = selectedPrinter?.let(::configFor)
 
+    /** Reuses discovery and selection in the note-print settings screen. */
     fun buildEmbedded(canInteract: () -> Boolean, onScan: () -> Unit, onChanged: () -> Unit): View {
         this.canInteract = canInteract
         selectionChanged = onChanged
@@ -70,6 +73,7 @@ class PrinterSelectDialog(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(28), dp(22), dp(28), 0)
         }
+        // Match the conversion panel's section header layout.
         val actions = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -81,6 +85,7 @@ class PrinterSelectDialog(
             }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(24) })
         }
         section.addView(HcWidgets.sectionHeader(ctx, Strings.t("select_printer"), actions, bottomPad = dp(4)))
+        // Let the list grow with its contents because the enclosing settings page already scrolls.
         printerContainer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         section.addView(printerContainer)
         embeddedView = section
@@ -128,6 +133,7 @@ class PrinterSelectDialog(
     fun attach() {
         if (overlay != null) return
         val bg = FrameLayout(ctx).apply {
+            // Use a transparent background and a rounded base without a top bar.
             setBackgroundColor(Color.TRANSPARENT)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -151,6 +157,7 @@ class PrinterSelectDialog(
         card.addView(HcWidgets.panelTitle(ctx, Strings.t("select_printer")))
         card.addView(HcWidgets.divider(ctx))
 
+        // --- Scrollable printer list ---
         val sh = HcScrollHost(ctx)
         scrollHost = sh
         printerContainer = sh.content.apply {
@@ -174,7 +181,9 @@ class PrinterSelectDialog(
         }
         card.addView(sh.view)
 
+        // --- Bottom bar ---
         card.addView(HcWidgets.divider(ctx))
+        // Group the two underlined list actions on the left of the footer.
         val bar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -289,6 +298,7 @@ class PrinterSelectDialog(
             val discovered = IppPrinterDiscovery.getPrinters()
             val defaultPrinter = IppPrinterDiscovery.getDefaultPrinter(ctx)
             val printers = ArrayList(discovered)
+            // A saved secure queue must never be downgraded by an unencrypted discovery response.
             if (defaultPrinter != null && defaultPrinter.key == manualQueue?.key)
                 printers.removeAll { it.key == defaultPrinter.key }
             if (defaultPrinter != null && printers.none { it.key == defaultPrinter.key }) {
@@ -314,6 +324,7 @@ class PrinterSelectDialog(
             else {
                 val freshSelection = printers.firstOrNull { it.key == selectedPrinter?.key }
                 if (freshSelection != null) {
+                    // Replace a persisted/probed placeholder with fresh mDNS metadata (especially rp/pdl).
                     selectedPrinter = freshSelection
                 } else if (selectedPrinter == null || printers.none { it.key == selectedPrinter?.key }) {
                     selectedPrinter = printers.firstOrNull { it.key == defaultPrinter?.key }
@@ -372,6 +383,7 @@ class PrinterSelectDialog(
                 if (index > 0) container.addView(HcWidgets.divider(ctx))
                 container.addView(createPrinterRow(printer))
             }
+            // Explain the long-press gesture for choosing the default printer.
             container.addView(TextView(ctx).apply {
                 text = Strings.t("printer_default_hint")
                 textSize = sp(13f)
@@ -389,6 +401,7 @@ class PrinterSelectDialog(
         val isSelected = selectedPrinter?.key == printer.key
         val isDefault = IppPrinterDiscovery.getDefaultPrinter(ctx)?.key == printer.key
 
+        // Separate square, unfilled rows with thin rules.
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -443,6 +456,7 @@ class PrinterSelectDialog(
         })
         row.addView(info)
 
+        // Mark the default printer with a square black outline.
         if (isDefault) {
             row.addView(TextView(ctx).apply {
                 text = Strings.t("badge_default")
@@ -486,6 +500,7 @@ class PrinterSelectDialog(
         refreshManualConfirm()
         overlay.visibility = View.VISIBLE
         overlay.bringToFront()
+        // Attach the address field before requesting keyboard input.
         input.post {
             if (!isManualInputShowing) return@post
             input.requestFocus()
@@ -505,6 +520,7 @@ class PrinterSelectDialog(
     private fun inputMethods(): InputMethodManager? =
         ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
 
+    /** Match the per-page copies dialog and position the card near the top. */
     private fun buildManualInput(): FrameLayout {
         val bg = FrameLayout(ctx).apply {
             setBackgroundColor(Color.TRANSPARENT)
@@ -557,6 +573,7 @@ class PrinterSelectDialog(
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             setPadding(dp(12), 0, dp(12), 0)
+            // Use the same rectangular outline as the default printer marker.
             background = GradientDrawable().apply {
                 setColor(Color.WHITE)
                 setStroke(px(2).coerceAtLeast(1), Color.BLACK)
@@ -574,6 +591,7 @@ class PrinterSelectDialog(
             }
         }
         body.addView(input, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)))
+        // Show address syntax in black below the field so it remains legible on e-ink.
         body.addView(TextView(ctx).apply {
             text = Strings.t("printer_ip_hint")
             textSize = sp(13f)
@@ -640,6 +658,8 @@ class PrinterSelectDialog(
     }
 }
 
+
+/** Reject malformed explicit ports. Silently substituting 631 could send a job to another queue. */
 internal fun parseManualAddress(raw: String): IppPrintClient.PrinterConfig? {
     val address = raw.trim()
     if (address.isEmpty()) return null

@@ -2,6 +2,8 @@
 #include "encode/jpeg.h"
 #include <cstdio>
 
+// This executable supplies the failing encoder instead of extracting jpeg.o
+// from the static core. The normal converter, workers and file staging run.
 namespace docucraft {
 bool encodeJpegGray(const Bitmap8&, int, std::vector<uint8_t>*) { return false; }
 }

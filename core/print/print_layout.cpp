@@ -1,3 +1,10 @@
+// Note print layout: images -> N-up sheets -> paper-sized PDF.
+//
+// The PDF is written by a small self-contained writer (not StreamingPdfWriter)
+// because print PDFs need a MediaBox in real paper points while the sheet
+// raster is composed at print DPI — the two sizes differ, unlike the 1:1
+// px==pt assumption baked into the ebook writers.
+
 #include "print_layout.h"
 #include "../util/cancel.h"
 
@@ -19,6 +26,10 @@ namespace print {
 
 namespace fs = std::filesystem;
 
+// ---------------------------------------------------------------------------
+// Geometry
+// ---------------------------------------------------------------------------
+
 struct SizeMm { double w, h; };
 
 static SizeMm paperSizeMm(Paper p) {
@@ -37,9 +48,10 @@ static int mmToPx(double mm, int dpi) {
 struct CellRect { int x, y, w, h; };
 
 struct SheetSpec {
-    int wPx, hPx;
-    double wPt, hPt;
+    int wPx, hPx;          // raster size at dpi
+    double wPt, hPt;       // PDF MediaBox size in points
     std::vector<CellRect> cells;
+    // divider lines as {x0,y0,x1,y1} in px
     std::vector<std::array<int, 4>> dividers;
 };
 
@@ -55,7 +67,7 @@ static SheetSpec makeSheetSpec(const PrintOptions& o) {
     s.hPt = mm.h * 72.0 / 25.4;
 
     const int m = mmToPx(o.marginMm, o.dpi);
-    const int hm = m / 2;
+    const int hm = m / 2;  // half-gutter at inner edges
 
     switch (o.layout) {
         case Layout::Single:
@@ -87,6 +99,10 @@ static SheetSpec makeSheetSpec(const PrintOptions& o) {
     return s;
 }
 
+// ---------------------------------------------------------------------------
+// Raster composition
+// ---------------------------------------------------------------------------
+
 static bool loadGray(const fs::path& path, Bitmap8* out, std::string* err) {
     std::ifstream f(path, std::ios::binary);
     if (!f) {
@@ -102,10 +118,11 @@ static bool loadGray(const fs::path& path, Bitmap8* out, std::string* err) {
     return true;
 }
 
+// Blit src scaled-to-fit (centered, white background) into dst at cell rect.
 static void blitFit(const Bitmap8& src, Bitmap8* dst, const CellRect& cell) {
     if (cell.w <= 0 || cell.h <= 0) return;
     Bitmap8 fitted;
-    scaleToFit(src, cell.w, cell.h, &fitted);
+    scaleToFit(src, cell.w, cell.h, &fitted);  // exactly cell.w x cell.h
     for (int y = 0; y < cell.h; ++y) {
         std::memcpy(&dst->pixels[(size_t)(cell.y + y) * dst->width + cell.x],
                     &fitted.pixels[(size_t)y * fitted.width],
@@ -122,6 +139,10 @@ static void drawLine(Bitmap8* bm, int x0, int y0, int x1, int y1, uint8_t gray) 
             bm->pixels[(size_t)y0 * bm->width + x] = gray;
     }
 }
+
+// ---------------------------------------------------------------------------
+// Minimal multi-page JPEG PDF writer (MediaBox in points)
+// ---------------------------------------------------------------------------
 
 struct SheetJpeg {
     std::vector<uint8_t> jpeg;
@@ -143,7 +164,7 @@ static bool writePdf(const std::vector<SheetJpeg>& sheets,
     }
 
     bool ok = true;
-    std::vector<long long> offsets;
+    std::vector<long long> offsets;  // offsets[id-1] = byte offset of object id
     long long pos = 0;
     auto out = [&](const char* fmt, ...) {
         va_list ap;
@@ -160,6 +181,7 @@ static bool writePdf(const std::vector<SheetJpeg>& sheets,
     };
 
     const int n = (int)sheets.size();
+    // ids: 1=Catalog, 2=Pages, then per sheet i: img=3+i*3, content=4+i*3, page=5+i*3
     auto pageId = [](int i) { return 5 + i * 3; };
 
     out("%%PDF-1.4\n");
@@ -210,6 +232,10 @@ static bool writePdf(const std::vector<SheetJpeg>& sheets,
     }
     return true;
 }
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
 
 bool buildPrintPdf(const std::vector<fs::path>& imagePaths,
                    const PrintOptions& opts,
@@ -292,5 +318,5 @@ bool parseLayout(const std::string& s, Layout* out) {
     return false;
 }
 
-}
-}
+}  // namespace print
+}  // namespace docucraft

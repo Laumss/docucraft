@@ -292,6 +292,7 @@ Reply CompanionProtocol::upload(Job& j, const std::string& slot, const Request& 
 
 void CompanionProtocol::cleanup(Job& j) {
     if (j.busy) return;
+    // Only converted downloads live in the job directory. Received files live in the inbox.
     const bool keepOutput = j.status == "completed" && j.type == "convert";
     std::error_code ec;
     fs::remove_all(keepOutput ? j.input.parent_path() : j.directory, ec);
@@ -319,6 +320,8 @@ void CompanionProtocol::cancel(const std::string& id, bool batch, bool remote) {
 
 void CompanionProtocol::receive(Job& j) {
     fs::create_directories(inbox_);
+    // Allocate a private staging directory on the destination volume. The
+    // public job id cannot be used to predict or clobber another inbox file.
     struct Staging {
         fs::path directory;
         explicit Staging(const fs::path& inbox) : directory(inbox / randomHex(16)) {
@@ -333,6 +336,7 @@ void CompanionProtocol::receive(Job& j) {
             source.read(p, n);
             return size_t(source.gcount());
         }, j.stop, {});
+        // Publication and cancellation share a lock. No later cancel can undo delivery.
         std::lock_guard lock(mutex_);
         if (!j.cancelled) {
             auto dest = inbox_ / fs::u8path(j.fileName);

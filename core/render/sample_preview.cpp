@@ -27,6 +27,8 @@ Bitmap8 paper(int width, int height) {
 }
 
 bool validSize(int width, int height) {
+    // The rasterizer indexes pixels with signed ints. Reject unbounded
+    // allocations from caller-provided JSON before invoking layout.
     return width > 0 && height > 0 && width <= 16384 && height <= 16384 &&
            (int64_t)width * height <= 64 * 1024 * 1024;
 }
@@ -140,6 +142,7 @@ bool textSample(Options& opts, const char* locale, Bitmap8* bitmap) {
     const int pages = (int)layout.pages.size();
     if (!renderer.render(layout.pages.front(), bitmap, nullptr, pages)) return false;
     if (!opts.splitLandscape) return true;
+    // Book spread: the sheet of the first two leaves.
     Bitmap8 right;
     const bool second = pages > 1 && renderer.render(layout.pages[1], &right, nullptr, pages);
     *bitmap = joinSpreadLeaves(bitmap, second ? &right : nullptr, opts);
@@ -151,6 +154,7 @@ void fill(Bitmap8& bm, ImageRect box, uint8_t shade) {
         std::fill_n(bm.pixels.data() + (size_t)y * bm.width + box.x0, box.x1 - box.x0, shade);
 }
 
+// Reuse the glyph rasterizer for the body, table and small footnote.
 void caption(Bitmap8& bm, FontFace& face, const char* text, int x, int y, int size, int gray) {
     const auto strip = renderFooterStrip(text, size, false, &face, nullptr);
     for (const auto& g : strip.glyphs) {
@@ -212,6 +216,8 @@ bool pdfSample(const Options& opts, int w, int h, Bitmap8* bitmap) {
 #endif
 
 #if DOCUCRAFT_HAS_COMIC && DOCUCRAFT_HAS_DITHER
+// One cover, two independent pages and one continuous panorama. Screens,
+// gradients and line art stay in the same source pixels across settings.
 Bitmap8 comicPage(int number) {
     const int w = number == 3 ? 960 : 480, h = 640;
     auto page = paper(w, h);
@@ -245,13 +251,14 @@ Bitmap8 comicPage(int number) {
 }
 #endif
 
-}
+}  // namespace
 
 ink_status_t renderSample(SampleKind kind, const char* json, const char* locale, int index,
                           int width, int height, uint8_t* gray, size_t stride, int* pageCount) try {
     if (!gray || !validSize(width, height) || stride < (size_t)width ||
         stride > SIZE_MAX / (size_t)height || (kind == SampleKind::Comic && !pageCount))
         return INK_ERR_INVALID_OPTIONS;
+    // A sample can be requested from a conversion callback. It has no job.
     CancelScope standalone(CancelRegistry::Token{});
     Options opts;
     opts.pageWidth = width;
@@ -271,6 +278,7 @@ ink_status_t renderSample(SampleKind kind, const char* json, const char* locale,
         break;
     case SampleKind::PdfTone:
         if (opts.splitLandscape) {
+            // Book spread: the sample page on both halves of the sheet.
             Bitmap8 left, right;
             const int leafW = std::max(1, (int)std::lround(width * 100.0 / (200 + opts.spreadGap)));
             if (!pdfSample(opts, leafW, height, &left) || !pdfSample(opts, leafW, height, &right))
@@ -316,4 +324,4 @@ ink_status_t renderSample(SampleKind kind, const char* json, const char* locale,
 } catch (const std::exception&) {
     return INK_ERR_RENDER;
 }
-}
+}  // namespace docucraft

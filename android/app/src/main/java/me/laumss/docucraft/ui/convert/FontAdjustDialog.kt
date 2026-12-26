@@ -26,6 +26,7 @@ internal enum class FontSlot(val labelKey: String, val path: (ConvertPrefs) -> S
     }
 }
 
+/** Font choices take effect immediately. Done returns to the detail view. */
 internal class FontAdjustDialog(
     private val ctx: Context,
     prefs: ConvertPrefs,

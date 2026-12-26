@@ -11,8 +11,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import me.laumss.docucraft.host.HcScale
 
+/** Place the QR code on the left and the title, description and address on the right. */
 object QrLinkCard {
 
+    /** Scale by an integer factor to keep QR edges sharp on e-ink. */
     fun build(ctx: Context, payload: String, title: String, desc: String, link: String): View {
         fun dp(v: Int) = HcScale.dp(ctx, v)
         fun sp(v: Float) = HcScale.sp(ctx, v)

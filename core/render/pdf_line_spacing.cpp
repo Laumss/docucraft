@@ -7,17 +7,18 @@
 namespace docucraft {
 namespace {
 
+// Same blank test as the raster seam search: lighter rows are paper.
 constexpr uint8_t kInkLevel = 235;
 
 struct Band {
-    int y0 = 0, y1 = 0;
-    int x0 = 0, x1 = 0;
-    std::vector<int> glyphs;
-    bool line = false;
+    int y0 = 0, y1 = 0;          // ink rows, half-open
+    int x0 = 0, x1 = 0;          // ink columns, half-open
+    std::vector<int> glyphs;     // indices into SpacingInput::glyphs
+    bool line = false;           // one text line (one main baseline)
     bool heading = false;
-    float size = 0;
+    float size = 0;              // font size, pixels
     float baseline = 0;
-    float tx0 = 0, tx1 = 0;
+    float tx0 = 0, tx1 = 0;      // text extent on the main baseline
 };
 
 float percentile(std::vector<float> v, double p) {
@@ -36,7 +37,7 @@ void absorb(Band& into, Band& from) {
     into.glyphs.insert(into.glyphs.end(), from.glyphs.begin(), from.glyphs.end());
 }
 
-}
+}  // namespace
 
 const char* spacingPieceKindName(SpacingPieceKind kind) {
     switch (kind) {
@@ -53,6 +54,7 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
     if (!in.pixels || in.width <= 0 || in.height <= 0) { say("empty region"); return plan; }
     const int stride = in.stride > 0 ? in.stride : in.width;
 
+    // Ink bands: maximal runs of rows with ink.
     std::vector<Band> bands;
     {
         std::vector<int> rowX0(in.height, -1), rowX1(in.height, -1);
@@ -82,6 +84,8 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
     }
     if (bands.empty()) { say("no ink"); return plan; }
 
+    // Glyphs belong to the band holding their baseline (or the nearest band
+    // within a quarter em: a baseline may sit on a blank row under a dash).
     std::vector<float> allSizes;
     for (size_t i = 0; i < in.glyphs.size(); ++i) {
         const auto& g = in.glyphs[i];
@@ -102,6 +106,7 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
     }
     const bool hasText = !allSizes.empty();
 
+    // Scans have no text layer: line height comes from the wide ink bands.
     float scanLineHeight = 0;
     if (!hasText) {
         std::vector<float> heights, wide;
@@ -111,8 +116,12 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
         }
         scanLineHeight = percentile(wide.empty() ? heights : wide, 0.5);
     }
+    // Ink of a Latin line with ascenders and descenders is about one em
+    // tall, CJK about 0.9 em; one em per ink height splits the difference.
     const float ref = hasText ? percentile(allSizes, 0.5) : scanLineHeight;
 
+    // Accents, i-dots on a line of capitals, underlines and thin rules form
+    // their own small bands; attach each to the nearer neighbor when close.
     for (bool changed = true; changed && bands.size() > 1;) {
         changed = false;
         for (size_t i = 0; i < bands.size(); ++i) {
@@ -133,6 +142,9 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
         }
     }
 
+    // One text line: most glyphs share a baseline and the ink is not much
+    // taller than the font size. Everything else (figures, display formulas,
+    // lines glued by super/subscripts) is a block and keeps its spacing.
     for (auto& b : bands) {
         if (hasText) {
             if (b.glyphs.empty()) continue;
@@ -161,9 +173,12 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
             }
         } else {
             const float h = (float)(b.y1 - b.y0);
+            // A text line is short against the region width; a gray-paper
+            // scan is one band the height of the page and stays a block.
             b.line = h >= 0.5f * scanLineHeight && h <= 1.5f * scanLineHeight &&
                      h <= 0.12f * (float)in.width;
             b.size = ref;
+            // Without baselines, line tops give the pitch.
             b.baseline = (float)b.y0 + 0.8f * ref;
             b.tx0 = (float)b.x0; b.tx1 = (float)b.x1;
         }
@@ -176,6 +191,7 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
         else bodySizes.push_back(b.size);
     }
     if (bodySizes.empty()) {
+        // No text lines: one block, source spacing.
         SpacingPiece only;
         only.y0 = bands.front().y0; only.y1 = bands.back().y1;
         plan.pieces.push_back(only);
@@ -189,6 +205,7 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
         return r > 0.87f && r < 1.15f;
     };
 
+    // Source pitch in em, from consecutive lines of the same size.
     std::vector<float> pitches;
     for (size_t i = 1; i < bands.size(); ++i) {
         const Band& a = bands[i - 1];
@@ -212,6 +229,9 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
     for (float r : rights) if (r >= right - 0.6f * body) ++flush;
     const bool justified = rights.size() >= 4 && flush >= 0.55 * (double)rights.size();
 
+    // Pieces: every text line alone. Consecutive blocks close together are
+    // one piece (parts of one figure move to the next page together); a wide
+    // blank between blocks stays a gap where the page may break.
     struct Span { size_t first, last; };
     std::vector<Span> spans;
     for (size_t i = 0; i < bands.size(); ++i) {
@@ -227,6 +247,8 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
         if (!b.line || b.heading) return false;
         if (!(b.tx0 > left + 0.6f * em && b.tx0 < left + 4.5f * em)) return false;
         if (prev && std::fabs(prev->tx0 - b.tx0) <= 0.3f * em) return false;
+        // A first-line indent counts only when the next line returns to the
+        // margin; hanging list items keep their wrapped lines.
         if (last + 1 < bands.size()) {
             const Band& c = bands[last + 1];
             if (c.line && std::fabs(c.tx0 - b.tx0) <= 0.3f * em) return false;
@@ -259,6 +281,7 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
             const float em = 0.5f * (A.size + B.size);
             const float pitch = B.baseline - A.baseline;
             if (pitch > 3.0f * pitchEm * em) {
+                // Section or scene break: never tighter than the source.
                 para = true;
                 gap = std::max(srcGap, srcGap + (float)(L + PE) * em - pitch);
             } else {
@@ -270,9 +293,11 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
                 plainLine = !para;
             }
         } else if (A.line && B.line) {
+            // Heading or a size change: open up with the body, never tighten.
             gap = srcGap + std::max(0.f, lineDelta);
             para = A.heading && !B.heading;
         } else {
+            // Next to a figure, formula or table: half the body change.
             gap = srcGap + 0.5f * std::max(0.f, lineDelta);
         }
         const float minGap = std::min(srcGap, std::max(2.f, 0.12f * body));
@@ -287,12 +312,15 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
     plan.leadGap = lineGaps.empty()
         ? (int)std::lround(std::max(2.0, (L - 0.9) * body))
         : (int)std::lround(percentile(lineGaps, 0.5));
+    // A paragraph that starts at the top of the region (continuing a page)
+    // is known only by its indent.
     if (indentedStart(spans[0].first, spans[0].last, nullptr)) {
         plan.pieces[0].paragraphStart = true;
         plan.leadGap += (int)std::lround(PE * bands[spans[0].first].size);
         ++paraCount;
     }
 
+    // Keep one antialiasing row on each side of a piece when the gap allows.
     for (size_t k = 0; k < plan.pieces.size(); ++k) {
         auto& p = plan.pieces[k];
         if (k == 0) { if (p.y0 > 0) --p.y0; continue; }
@@ -317,4 +345,4 @@ SpacingPlan planLineSpacing(const SpacingInput& in, std::string* debug) {
     return plan;
 }
 
-}
+}  // namespace docucraft

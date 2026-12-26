@@ -44,6 +44,7 @@ class TranslationGatewayTest {
             repeat(2) { NotipalLink.ensureRegistered(app) }
             fun command(peer: String, command: String) =
                 broadcast("$peer.DOCUCRAFT_REQUEST").putExtra("cmd",command)
+            // Lexi no longer hands documents over: its old broadcasts find no receiver.
             send(command("lexi","ping"))
             send(command("lexi","translate").putExtra("input",path))
             send(command("notipal","convert"))

@@ -14,6 +14,7 @@ import me.laumss.docucraft.print.InkColorRemap
 import me.laumss.docucraft.settings.PrintPrefs
 import me.laumss.docucraft.ui.widgets.HcWidgets
 
+/** Edit a private copy. Back, outside taps and teardown discard all changes. */
 internal class InkColorDialog(
     private val ctx: Context,
     private val parent: FrameLayout,

@@ -100,6 +100,8 @@ void completeSourceRanges(const Files& files) {
             assert(j["blocks"][2 * i + 1].at("section") == i);
         }
     }
+    // Navigation can be deeper than the six visual heading levels. Several
+    // labels can also point at the same first block.
     doc.blocks.resize(3);
     doc.blocks[0].anchorIds = {"top"};
     doc.blocks[2].anchorIds = {"inside"};
@@ -233,6 +235,8 @@ void bilingualGrid() {
     auto wide = HorizontalLayout(opts, fonts, &log).run(doc);
     assert(!wide.pages.empty() && log.messages.find("stacked") != std::string::npos);
     assert(wide.pages.front().rects.at(20).y > wide.pages.front().rects.at(0).y);
+    // A display fraction keeps its numerator and denominator on opposite
+    // sides of a real rule, also inside a right-to-left vertical book.
     Document equation;
     assert(parseMarkdownFromString(R"($$\frac{a^2}{\frac{b}{c}}$$)", &equation));
     auto checkFormula = [](const LayoutResult& layout) {
@@ -322,6 +326,8 @@ void linkedMath(const Files& files) {
     const std::string markup = R"([$x^2$](first) and [see \(z_3\)](second))";
     assert(parseMarkdownFromString(markup, &md));
     check(md, markup);
+    // A link-like substring in math, code, or escaped prose is part of
+    // the label. Only the closing bracket outside those spans ends it.
     std::vector<InlineRun> labels;
     decodeBilingualRuns(R"([\(G[t](v)\)](one) [`y](z)`](two) [\$q\](r)](three))", labels);
     assert(labels.size() == 5 && labels[0].mathSource == R"(\(G[t](v)\))" &&
@@ -462,7 +468,7 @@ Keep this paragraph.
     assert(extracted["blocks"][0]["text"] == R"(\frac{x}{y})");
 #endif
 }
-}
+}  // namespace
 
 int main() {
     Files files;

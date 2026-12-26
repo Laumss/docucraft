@@ -15,6 +15,7 @@ internal class SourceNotices(
 
     fun reset() { last = null }
 
+    // Index-only EPUB units have unknown text length (-1). Only a measured zero is evidence.
     fun outlined(item: ConversionItem, outline: PreviewOutline) {
         if (outline.pages || outline.units.any { it.chars != 0 }) return
         when (ModeTabs.tabOf(item.mode)) {
@@ -35,6 +36,7 @@ internal class SourceNotices(
         ask(item, message, "preview_enable_ocr") { enableOcr(item) }
     }
 
+    // An explicit export attempt gets a fresh explanation even after a preview warning.
     fun emptyTranslation(item: ConversionItem) {
         reset()
         if (Modes.ext(item.source.path) == "pdf" && !item.ocr) {

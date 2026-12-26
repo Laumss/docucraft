@@ -36,6 +36,7 @@ bool isWebpBytes(const unsigned char* d, size_t n) {
     return n >= 12 && std::memcmp(d, "RIFF", 4) == 0 && std::memcmp(d + 8, "WEBP", 4) == 0;
 }
 
+// Entries that can hold a picture: WebP files are sometimes named .jpg/.png.
 bool mayBePicture(const std::string& name) {
     const std::string ext = lowerExt(name);
     return ext == "webp" || ext == "jpg" || ext == "jpeg" || ext == "png" ||
@@ -56,6 +57,8 @@ bool entryIsWebp(fz_context* ctx, fz_archive* arch, const char* name) {
     return isWebpBytes(head, n);
 }
 
+// One WebP picture re-encoded for MuPDF; nullptr when libwebp cannot decode it
+// (animated WebP needs the demux library), the entry is then copied as is.
 fz_buffer* reencodeWebp(fz_context* ctx, const unsigned char* data, size_t len) {
     WebPBitstreamFeatures features;
     if (WebPGetFeatures(data, len, &features) != VP8_STATUS_OK) return nullptr;
@@ -78,6 +81,7 @@ fz_buffer* reencodeWebp(fz_context* ctx, const unsigned char* data, size_t len) 
         return fz_new_buffer_from_copied_data(ctx, jpeg.data(), jpeg.size());
     }
 
+    // Gray + alpha PNG. MuPDF pixmaps with alpha hold premultiplied values.
     fz_pixmap* pix = nullptr;
     fz_buffer* out = nullptr;
     fz_var(pix);
@@ -111,12 +115,14 @@ bool isEpub(const std::filesystem::path& path) {
     return lowerExt(path.filename().u8string()) == "epub";
 }
 
+// Directory entries are listed, but reading one throws "cannot find entry".
 bool isFileEntry(const char* name) {
     if (!name || !*name) return false;
     return name[std::strlen(name) - 1] != '/';
 }
 
 #if DOCUCRAFT_HAS_EPUB
+// Spine documents go by media type, so some have no extension at all.
 bool mayBeMarkup(const std::string& name) {
     const std::string ext = lowerExt(name);
     return ext == "xhtml" || ext == "html" || ext == "htm" || ext == "xml" || ext.empty();
@@ -127,12 +133,14 @@ bool hasNoteReference(const unsigned char* data, size_t len) {
     return text.find("noteref") != std::string_view::npos;
 }
 
+// The entry with its footnotes moved; nullptr when it stays as it is.
 fz_buffer* rewriteFootnotes(fz_context* ctx, const unsigned char* data, size_t len,
                             EpubFootnoteStats* stats) {
     std::string xhtml;
     if (!rewriteEpubFootnotes(reinterpret_cast<const char*>(data), len, &xhtml, stats)) return nullptr;
     fz_buffer* out = nullptr;
     fz_var(out);
+    // Caught here: an error must not longjmp past the std::string.
     fz_try(ctx) {
         out = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char*>(xhtml.data()),
                                              xhtml.size());
@@ -144,7 +152,7 @@ fz_buffer* rewriteFootnotes(fz_context* ctx, const unsigned char* data, size_t l
 }
 #endif
 
-}
+}  // namespace
 
 fz_document* openMupdfDocument(fz_context* ctx, const std::filesystem::path& path, Logger* log) {
     if (!isEpub(path)) return fz_open_document(ctx, path.u8string().c_str());
@@ -221,6 +229,8 @@ fz_document* openMupdfDocument(fz_context* ctx, const std::filesystem::path& pat
                     if (converted) write = converted;
                 }
 #endif
+                // Stored: the copy only lives until the document closes, and
+                // deflating it would add to every open.
                 fz_write_zip_entry(ctx, zip, name, write, 0);
                 fz_drop_buffer(ctx, converted);
                 converted = nullptr;
@@ -260,4 +270,4 @@ fz_document* openMupdfDocument(fz_context* ctx, const std::filesystem::path& pat
     return doc;
 }
 
-}
+}  // namespace docucraft

@@ -45,6 +45,7 @@ internal class BilingualSource(val dir: File, private val book: JSONObject, reco
         }
     }
 
+    // Translate only actual text, never code, display math or illustration metadata.
     fun merge(indices: List<Int>, target: String, translate: (String) -> String): JSONObject {
         val selected = JSONArray()
         for (index in indices) selected.put(block(index,translate))
@@ -59,8 +60,13 @@ internal class BilingualSource(val dir: File, private val book: JSONObject, reco
             .put("targetLang",target).put("outline",outline).put("blocks",selected)
     }
 
+    /** The texts of one block that get translated, in order. */
     fun texts(index: Int, out: (String) -> Unit) { block(index) { out(it); it } }
 
+    /**
+     * The top-level chapter a block belongs to: the last chapter of the outermost level starting at or before it,
+     * -1 before the first one. A web AI gets one chapter per message.
+     */
     fun section(index: Int): Int = topStarts.indexOfLast { it <= index }
     private val topStarts by lazy {
         val top = chapters.chapters.minOfOrNull { it.level }
@@ -113,6 +119,7 @@ internal class TranslationMemory(
             path.forEachLine { line ->
                 Dirs.checkActive(cancelled)
                 if (line.isBlank()) return@forEachLine
+                // Ignore torn appends. Later confirmations supersede earlier translations.
                 val record = try { JSONObject(line) } catch (_: JSONException) { return@forEachLine }
                 val key = record.optString("key")
                 if (key in keys) {
@@ -133,6 +140,14 @@ internal class TranslationMemory(
     }
 }
 
+/**
+ * Called on the conversion worker. Broadcast callbacks never perform disk I/O.
+ *
+ * When Notipal's ping says `serial` (DocuCraft translation goes to a web AI through Anastrym), the job sends one
+ * chapter per batch, one batch at a time, split between paragraphs above `maxChars`, and asks for the reply in a
+ * ```json block. Failed batches are halved instead of split into single paragraphs, so the web chat does not get a
+ * message per paragraph.
+ */
 internal class BilingualJob(
     private val context: Context,
     private val ticket: ConversionSession.Ticket,
@@ -172,6 +187,7 @@ internal class BilingualJob(
         val requests = File(source.dir,"batch-${ticket.id}").apply { mkdirs() }
         try {
             while (pending.isNotEmpty()) {
+                // Each round: a retry may come after the user connected Anastrym or switched it off.
                 probe()
                 translate(requests,pending,memory,sections)
                 if (pending.isEmpty()) break
@@ -196,6 +212,7 @@ internal class BilingualJob(
         } finally { requests.deleteRecursively() }
     }
 
+    /** Asks Notipal whether the translator works one request at a time. A failed ping means parallel batches. */
     private fun probe() {
         val answer = LinkedBlockingQueue<NotipalTranslate.Result>()
         NotipalTranslate.ping(context) { answer.offer(it) }
@@ -211,6 +228,7 @@ internal class BilingualJob(
         }
     }
 
+    /** Parallel: up to 20 texts and 6,000 characters. Serial: one chapter, cut between texts above the limit. */
     private fun batches(texts: Collection<String>, sections: Map<String,Int>): List<Batch> {
         val maxItems = if (serial) Int.MAX_VALUE else 20
         val maxChars = if (serial) serialMaxChars else 6000
@@ -257,6 +275,8 @@ internal class BilingualJob(
             val (batch,input,result) = await(arriving)
             running--
             if (result.serial && !serial) {
+                // Started in parallel (the ping failed or came before Anastrym), but it went to a web chat: the rest
+                // goes one chapter at a time.
                 serial = true
                 val rest = todo.flatMap { it.texts }
                 todo.clear()
@@ -275,6 +295,7 @@ internal class BilingualJob(
                     else if (batch.texts.size > 1) missing.add(text)
                     else reason = Strings.t("bi_reason_missing")
                 }
+                // Serial: the missing texts go back as one batch; parallel: one text per batch.
                 if (serial) missing.takeIf { it.isNotEmpty() }?.let { todo.addFirst(Batch(it)) }
                 else missing.asReversed().forEach { todo.addFirst(Batch(listOf(it))) }
                 memory.store(learned)
@@ -291,6 +312,8 @@ internal class BilingualJob(
                     result.error == "phone_outdated" -> error(Strings.t("bi_phone_outdated"))
                     http != null && http < 500 && http != 429 -> error(Strings.t("bi_service_failed",reason))
                     (result.ok || result.error == "failed") && http == null -> when {
+                        // A web chat's reply that is no JSON at all was most likely cut off: the same size again
+                        // would be too, after minutes of waiting. Halves go first, in book order.
                         serial && batch.texts.size > 1 -> {
                             val half = (batch.texts.size + 1) / 2
                             todo.addFirst(Batch(batch.texts.drop(half)))
@@ -310,6 +333,7 @@ internal class BilingualJob(
     }
 
     private companion object {
+        /** Characters per serial batch when Notipal does not say. */
         const val SERIAL_MAX_CHARS = 12_000
     }
 }

@@ -11,6 +11,7 @@ import java.io.*
 import java.net.*
 import java.util.UUID
 
+/** Companion v1. Called only on a plugin-owned worker. */
 object CompanionClient {
     const val DEFAULT_PORT = 53421
     private const val BASE = "/api/v1"
@@ -97,6 +98,7 @@ object CompanionClient {
         return pc
     }
 
+    // optLong silently truncates fractional responses on Android.
     private fun JSONObject.byteCount(key: String): Long {
         val value = opt(key)
         check(value is Int || value is Long) { Strings.t("pc_wrong_size") }

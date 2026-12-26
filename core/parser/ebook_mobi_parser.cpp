@@ -52,10 +52,12 @@ bool readInt(View& data, uint32_t& n) {
     return false;
 }
 
+// SKEL, FRAG and NCX use the same INDX container. TAGX specifies how the
+// control bytes encode the number of values per tag in each row.
 struct IndexRow {
     std::string key;
     uint32_t tag1 = UINT32_MAX, tag3 = UINT32_MAX, tag4 = 0;
-    uint32_t start = UINT32_MAX, length = UINT32_MAX;
+    uint32_t start = UINT32_MAX, length = UINT32_MAX; // tag 6, a pair
 };
 
 bool readRow(View row, View tags, size_t controls, IndexRow& out) {
@@ -75,6 +77,8 @@ bool readRow(View row, View tags, size_t controls, IndexRow& out) {
         }
         const uint8_t mask = tags[i+2], value = mask & uint8_t(flags[0]);
         if (!value) continue;
+        // A saturated multi-bit field uses a separate byte length. All
+        // lengths precede the payload, in TAGX order.
         Group g{uint8_t(tags[i]), 0, value == mask && (mask & (mask - 1))};
         if (g.bytes) {
             if (!readInt(row, g.count)) return false;
@@ -167,6 +171,8 @@ ink_status_t readFlows(PalmDb& db, MobiHeader h, std::string& text, std::vector<
     size_t pos = be32(fdst,4), count = be32(fdst,8);
     if (fdst.compare(0,4,"FDST") || pos < 12 || pos > fdst.size() ||
         !count || count > (fdst.size() - pos) / 8) return INK_ERR_PARSE;
+    // Some KF8 headers count just the HTML flow. Include the remaining
+    // flows before decompression trims padding, subject to the same size cap.
     if (count > 1 && be32(fdst,pos) == 0 && be32(fdst,pos+4) == h.textLength)
         h.textLength = std::max(h.textLength, be32(fdst,pos + count*8 - 4));
     auto status = decompressMobiText(db,h,&text);
@@ -180,6 +186,9 @@ ink_status_t readFlows(PalmDb& db, MobiHeader h, std::string& text, std::vector<
     return INK_OK;
 }
 
+// A KF8 chapter stores its skeleton followed by a pool of fragments.
+// SKEL and the decimal FRAG keys give absolute positions in the text
+// flow. Tag 6 in FRAG addresses the corresponding fragment pool.
 bool chaptersFor(PalmDb& db, const MobiHeader& h, View html,
                  std::vector<Chapter>& chapters, std::vector<size_t>& fragments) {
     if (!h.skel && !h.frag) {
@@ -248,6 +257,8 @@ void importToc(PalmDb& db, const MobiHeader& h, std::vector<Chapter>& chapters,
     }
 }
 
+// File positions count bytes before transcoding or HTML repair. Insert
+// anchors in one pass, including NCX targets that share a chapter.
 std::string addAnchors(Chapter& chapter) {
     View text(chapter.data);
     for (size_t i = 0; i + 7 <= text.size(); ++i) {
@@ -270,6 +281,8 @@ std::string addAnchors(Chapter& chapter) {
         if (currentJobCancelled()) return {};
         if (pos < cursor) continue;
         auto id = "filepos-" + std::to_string(pos + chapter.origin);
+        // An opening tag may implicitly end the previous paragraph. A
+        // separate span before it would belong to that previous paragraph.
         if (text[pos] == '<' && pos + 1 < text.size() && std::isalpha(uint8_t(text[pos+1]))) {
             auto end = text.find_first_of(" \t\r\n/>",pos+1);
             if (end == View::npos) continue;
@@ -340,6 +353,7 @@ ink_status_t readBook(PalmDb& db, const MobiHeader& h, Document& doc, Logger* lo
     auto status = readFlows(db,h,raw,flows);
     if (status != INK_OK) return status;
     if (h.version == 0) {
+        // Classic PalmDOC may contain plain paragraphs instead of HTML.
         auto first = raw.find_first_not_of(" \t\r\n");
         if (first != std::string::npos && raw[first] != '<')
             return parseTxtFromString(palm::utf8(raw,h.encoding), &doc) ? INK_OK : INK_ERR_PARSE;
@@ -406,6 +420,8 @@ bool isUnicodeSpace(int cp) {
            cp == 0x2029 || cp == 0x202f || cp == 0x205f || cp == 0x3000;
 }
 
+// Only count body text. In a KF8 book the generated navigation chapter
+// can have many links even when every reading page is a single image.
 bool hasProse(pugi::xml_node parent, size_t& digits) {
     for (auto node : parent.children()) {
         if (currentJobCancelled()) return true;
@@ -427,7 +443,7 @@ bool hasProse(pugi::xml_node parent, size_t& digits) {
     }
     return false;
 }
-}
+}  // namespace
 
 bool isMobiComicBook(const std::filesystem::path& path, ink_status_t* status) {
     auto finish = [status](bool comic, ink_status_t code = INK_OK) {
@@ -465,6 +481,8 @@ bool isMobiComicBook(const std::filesystem::path& path, ink_status_t* status) {
         };
         if (!parse(chapter.data)) return finish(false, INK_ERR_PARSE);
         if (h.version < 8) {
+            // MOBI6 places its generated TOC at a byte offset in the body.
+            // Leave any reading pages after its page break in the probe.
             auto toc = dom.select_node("//guide/reference[@type='toc']").node();
             size_t pos = toc.attribute("filepos").as_uint(UINT32_MAX);
             if (pos < chapter.data.size() && chapter.data[pos] == '<') {
@@ -494,4 +512,4 @@ ink_status_t parseEbookMobi(const std::filesystem::path& path, Document* out, Lo
     if (status == INK_OK) *out = std::move(doc);
     return status;
 }
-}
+}  // namespace docucraft

@@ -24,8 +24,11 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// Render resolution for recognition: body text of a printed page lands at
+// 25-45 px, where the detector and the 48 px recognizer are accurate.
 constexpr float kOcrDpi = 200.f;
-constexpr float kMaxOcrPixels = 8e6f;
+constexpr float kMaxOcrPixels = 8e6f;      // posters: cap the bitmap
+// Bump when the models or the line geometry change: old caches are ignored.
 constexpr const char* kCacheVersion = "HCOCR1 ppocrv5-mobile";
 
 uint64_t fnv1a(const std::string& s) {
@@ -52,6 +55,7 @@ uint32_t decodeUtf8(const std::string& s) {
     return 0xFFFD;
 }
 
+// Keeps the cache directory under kCacheBudget bytes, oldest files first.
 constexpr uintmax_t kCacheBudget = 64ull << 20;
 void pruneCache(const std::filesystem::path& dir, const std::filesystem::path& keep) {
     std::error_code ec;
@@ -72,6 +76,11 @@ void pruneCache(const std::filesystem::path& dir, const std::filesystem::path& k
     }
 }
 
+// Cache file: a header line, then one record per page, appended as pages
+// finish so a cancelled run keeps its work.
+//   P <page> <lines>           followed by <lines> lines of
+//   <baseline> <size> <n> <c x0 x1> * n
+//   T <page>                   page has its own text layer
 std::mutex cacheMutex;
 struct Cache {
     std::filesystem::path path;
@@ -111,6 +120,7 @@ struct Cache {
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
         pruneCache(path.parent_path(), path);
+        // Another job may have completed a page since load().
         std::ifstream existing(path);
         std::string header;
         std::getline(existing, header);
@@ -159,6 +169,9 @@ struct Cache {
     }
 };
 
+// Lines in page pixels -> page points. Sizes within 15% of the page median
+// snap to it: the ink-height estimate varies with ascenders and descenders,
+// and the reflow parser would read the variation as headings.
 PdfOcrPage toPagePoints(const std::vector<OcrTextLine>& lines, float scale, float ox, float oy) {
     PdfOcrPage page;
     std::vector<float> sizes;
@@ -181,7 +194,7 @@ PdfOcrPage toPagePoints(const std::vector<OcrTextLine>& lines, float scale, floa
     return page;
 }
 
-}
+}  // namespace
 
 int stextVisibleChars(const fz_stext_page* page) {
     int n = 0;
@@ -237,6 +250,7 @@ bool preparePdfOcr(fz_context* ctx, fz_document* doc, const PdfOcrRequest& reque
     if (log) log->log(LogLevel::Info, "ocr", msg);
     if (!request.compute) return true;
 
+    // Text-less pages still to recognize.
     std::vector<int> todo;
     std::vector<int> wanted = request.pages;
     if (wanted.empty())
@@ -285,7 +299,7 @@ bool preparePdfOcr(fz_context* ctx, fz_document* doc, const PdfOcrRequest& reque
         bool failed = false;
         Bitmap8 bitmap;
         float scale = kOcrDpi / 72.f;
-        int originX = 0, originY = 0;
+        int originX = 0, originY = 0;   // pixmap origin, page pixels
         fz_var(page); fz_var(pix);
         fz_try(ctx) {
             page = fz_load_page(ctx, doc, index);
@@ -315,7 +329,7 @@ bool preparePdfOcr(fz_context* ctx, fz_document* doc, const PdfOcrRequest& reque
             fz_drop_page(ctx, page);
         } fz_catch(ctx) {
             if (log) log->log(LogLevel::Warn, "ocr", fz_caught_message(ctx));
-            failed = true;
+            failed = true;   // Leave uncached so the next pass can retry.
         }
         if (currentJobCancelled()) break;
         if (failed) { ++done; report(); continue; }
@@ -393,13 +407,27 @@ void unlinkBlock(fz_stext_page* page, fz_stext_block* b) {
     if (b->next) b->next->prev = b->prev; else page->last_block = b->prev;
 }
 
+// Ink of an image block, sampled at about 40000 points. Dark pixels (< 160)
+// and gray tone (< 235, fills and shading) are counted inside and outside
+// the text boxes. Ink outside the page and in the `edge` band at its top and
+// bottom does not count: a printed web page cuts lines in half at page
+// breaks, and half lines are neither readable by OCR nor worth an image of
+// their own. With paperRelative (scans) both levels sit below the image's
+// paper tone (its 90th percentile) instead, so gray paper is not ink,
+// thin straight horizontal or vertical lines outside the text (table rules,
+// plot axes) and ink outside the text in the side margins (8% of the page
+// width each) are left out, and ink outside the text is also counted per
+// cell of cellPt points: a small figure in a strip full of text shows as a
+// few neighbouring cells with ink, while the strip as a whole has little.
+// False when the image cannot be decoded.
 struct ImageInk {
     int samples = 0;
-    int dark = 0;
-    int darkOutside = 0;
-    int toneOutside = 0;
-    int rules = 0;
-    int inkedCells = 0;
+    int dark = 0;          // counted dark samples (inside the page, off the edges)
+    int darkOutside = 0;   // ... outside every text box
+    int toneOutside = 0;   // gray or dark samples outside every text box
+    int rules = 0;         // samples left out as rule lines (paperRelative)
+    int inkedCells = 0;    // cells with >= 2% ink outside the text and a
+                           // left or right neighbour like it (paperRelative)
     int paper = 255;
 };
 
@@ -431,6 +459,8 @@ bool sampleImageInk(fz_context* ctx, const fz_stext_block* b, const std::vector<
             toneLevel = std::min(235, paper - 20);
             darkLevel = std::min(160, paper - 60);
         }
+        // Thin straight line through (x, y): reach pixels on both sides
+        // inked, paper a few pixels across it (a fill is not a line).
         const int reach = std::max(8, std::max(w, h) / 80);
         const int across = std::max(3, reach / 4);
         auto inked = [&](int xx, int yy) {
@@ -446,6 +476,7 @@ bool sampleImageInk(fz_context* ctx, const fz_stext_block* b, const std::vector<
             return horizontal || vertical;
         };
         const float side = 0.08f * (page.x1 - page.x0);
+        // Cells in image pixels.
         const float bw = std::max(1.f, b->bbox.x1 - b->bbox.x0);
         const int cellPx = std::max(8, (int)(cellPt * w / bw));
         const int cols = (w + cellPx - 1) / cellPx, rows = (h + cellPx - 1) / cellPx;
@@ -465,6 +496,7 @@ bool sampleImageInk(fz_context* ctx, const fz_stext_block* b, const std::vector<
                 for (const auto& r : boxes)
                     if (fz_is_point_inside_rect(p, r)) { inText = true; break; }
                 if (!inText && paperRelative) {
+                    // Side margins: arXiv stamps, line numbers, binding shadow.
                     if (p.x < page.x0 + side || p.x > page.x1 - side) continue;
                     if (onLine(x, y)) { ++st.rules; continue; }
                 }
@@ -474,6 +506,7 @@ bool sampleImageInk(fz_context* ctx, const fz_stext_block* b, const std::vector<
                 st.toneOutside += !inText;
                 if (paperRelative && !inText) ++cellInk[cell];
             }
+        // A figure fills neighbouring cells; a margin stamp or specks do not.
         auto flagged = [&](int cx, int cy) {
             if (cx < 0 || cx >= cols) return false;
             const size_t c = (size_t)cy * cols + cx;
@@ -500,20 +533,25 @@ void debugImageInk(const char* what, const fz_stext_block* b, const ImageInk& in
                  drop ? "drop" : "keep");
 }
 
+// Pages printed from screens are often tiled into many images. A tile whose
+// dark pixels all lie inside OCR line boxes (or that has none) is text or
+// paper and goes; photos, banners and figures have ink elsewhere and stay.
 bool isTextOrBlankImage(fz_context* ctx, const fz_stext_block* b, const std::vector<fz_rect>& boxes,
                         const fz_rect& page, float edge) {
     ImageInk ink;
     if (!sampleImageInk(ctx, b, boxes, page, edge, false, 0.f, &ink)) return false;
-    const bool drop = ink.samples > 0 && ink.darkOutside <= ink.samples * 3 / 100;
+    const bool drop = ink.samples > 0 && ink.darkOutside <= ink.samples * 3 / 100;   // rules, dotted separators
     debugImageInk("ocr", b, ink, drop);
     return drop;
 }
 
-}
+}  // namespace
 
 void addOcrToStext(fz_context* ctx, fz_stext_page* page, const PdfOcrPage& ocr,
                    bool replaceText, bool dropCoveredImages) {
     if (!page || ocr.lines.empty()) return;
+    // Line boxes, for the image coverage test.
+    // Line boxes with a little margin for antialiasing and accents.
     std::vector<fz_rect> boxes;
     std::vector<float> sizes;
     for (const auto& l : ocr.lines) sizes.push_back(l.size);
@@ -543,6 +581,7 @@ void addOcrToStext(fz_context* ctx, fz_stext_page* page, const PdfOcrPage& ocr,
     float lastBaseline = 0, lastSize = 0;
     for (const auto& l : ocr.lines) {
         if (l.chars.empty()) continue;
+        // Lines closer than 1.8 sizes share a block, like MuPDF's grouping.
         if (!block || l.baseline - lastBaseline > 1.8f * std::max(l.size, lastSize) ||
             l.baseline < lastBaseline) {
             block = (fz_stext_block*)fz_pool_alloc(ctx, page->pool, sizeof(fz_stext_block));
@@ -584,6 +623,12 @@ void addOcrToStext(fz_context* ctx, fz_stext_page* page, const PdfOcrPage& ocr,
 
 namespace {
 
+// Text or paper: little dark ink outside the text lines, both against the
+// whole image and against its own ink (a diagram drawn in thin lines with
+// labels in the text layer has little ink overall, most of it outside the
+// lines; a few specks on a nearly empty tile do not count), no gray fills
+// outside them, and no small figure (several cells with ink of their own).
+// A dark image (no light paper tone) is a picture.
 bool isTextInk(const ImageInk& ink) {
     if (ink.samples <= 0 || ink.paper < 160) return false;
     return ink.inkedCells < 4 &&
@@ -592,7 +637,7 @@ bool isTextInk(const ImageInk& ink) {
            ink.toneOutside <= ink.samples * 5 / 100;
 }
 
-}
+}  // namespace
 
 int dropScanPageImages(fz_context* ctx, fz_stext_page* page, float invisibleShare) {
     if (!page) return 0;
@@ -607,6 +652,8 @@ int dropScanPageImages(fz_context* ctx, fz_stext_page* page, float invisibleShar
         if (!fz_is_empty_rect(r)) covered += (r.x1 - r.x0) * (r.y1 - r.y0);
     }
     if (images.empty()) return 0;
+    // Character centers and line boxes (with a little margin for
+    // antialiasing and accents, as for OCR lines).
     std::vector<fz_point> centers;
     std::vector<fz_rect> boxes;
     std::vector<float> sizes;
@@ -644,6 +691,9 @@ int dropScanPageImages(fz_context* ctx, fz_stext_page* page, float invisibleShar
     int dropped = 0;
     for (size_t k = 0; k < images.size(); ++k) {
         fz_stext_block* b = images[k];
+        // The page picture itself (a whole page, a leaf of a spread): large,
+        // with a good share of the text on it. Strips and tiles hold text too
+        // but are judged by their ink, so figures in them stay.
         const fz_rect r = fz_intersect_rect(b->bbox, media);
         const float area = fz_is_empty_rect(r) ? 0.f : (r.x1 - r.x0) * (r.y1 - r.y0);
         const bool pageItself = area >= 0.4f * pageArea && inside[k] >= 16 && inside[k] * 4 >= chars;
@@ -661,4 +711,4 @@ int dropScanPageImages(fz_context* ctx, fz_stext_page* page, float invisibleShar
     return dropped;
 }
 
-}
+}  // namespace docucraft

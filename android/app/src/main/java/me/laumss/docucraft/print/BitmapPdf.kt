@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfDocument
 import java.io.File
 import me.laumss.docucraft.common.Dirs
 
+/** Bitmap and vector output share paper geometry, rotation, gutters and note margins. */
 internal object BitmapPdf {
     fun write(
         paths: List<String>, paper: String, layout: String, outputPath: String, landscape: Boolean,

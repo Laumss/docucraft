@@ -36,18 +36,18 @@ class MosaicPrintLinkTest {
         try {
             MosaicLink.onPrint = { got.add(it) }
             repeat(2) { MosaicLink.ensureRegistered(app) }
-            send(req().putExtra("id","").putExtra("input",pdf.path))
+            send(req().putExtra("id","").putExtra("input",pdf.path))                       // invalid, no reply
             send(req().putExtra("id","a").putExtra("input",pdf.path).putExtra("title","Board"))
-            send(req().putExtra("id","b").putExtra("input",txt.path))
+            send(req().putExtra("id","b").putExtra("input",txt.path))                      // not a PDF
             send(req().putExtra("id","c").putExtra("input",File(app.filesDir,"gone.pdf").path))
             assertEquals(listOf("registered","registered","print_accepted","print_rejected","print_rejected"),reasons())
             assertEquals(listOf("a","b","c"),replies().drop(2).map { it.getStringExtra("id") })
             assertEquals(listOf("not a PDF","file unreadable"),replies().drop(3).map { it.getStringExtra("message") })
             assertEquals(listOf(MosaicLink.PrintRequest("a",pdf.path,"Board")),got)
             MosaicLink.onPrint = null
-            send(req().putExtra("id","d").putExtra("input",pdf.path))
+            send(req().putExtra("id","d").putExtra("input",pdf.path))                      // no handler, no reply
             assertEquals(5,replies().size)
-            assertTrue(messages("me.laumss.docucraft.NOTIPAL_STATUS").isEmpty())
+            assertTrue(messages("me.laumss.docucraft.NOTIPAL_STATUS").isEmpty())           // never leaks into Notipal's channel
         } finally {
             MosaicLink.onPrint = null
         }

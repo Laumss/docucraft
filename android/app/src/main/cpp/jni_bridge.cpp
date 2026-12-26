@@ -20,6 +20,8 @@ void tracePreview(const char* job, const char* event) {
 constexpr docucraft::PreviewTrace tracePreview = nullptr;
 #endif
 
+// JNI's modified UTF-8 represents supplementary characters as two surrogate
+// sequences. Filesystem paths and the JSON parser require standard UTF-8.
 std::string utf8(JNIEnv* env, jstring str) {
     if (!str || env->ExceptionCheck()) return {};
     const jsize n = env->GetStringLength(str);
@@ -136,6 +138,7 @@ jint preview(JNIEnv* env, jobject bitmap, jstring options, Sample type, jstring 
     } catch (...) { return -INK_ERR_INTERNAL; }
 }
 
+// Standard UTF-8 to a Java string. NewStringUTF expects modified UTF-8 and rejects 4-byte sequences.
 jstring javaString(JNIEnv* env, const std::string& text) {
     std::u16string out;
     out.reserve(text.size());
@@ -164,6 +167,7 @@ jstring javaString(JNIEnv* env, const std::string& text) {
     return env->NewString(reinterpret_cast<const jchar*>(out.data()), static_cast<jsize>(out.size()));
 }
 
+// Renders before locking the bitmap: parsing a large book must not hold the pixel lock.
 jint previewPage(JNIEnv* env, jstring input, jstring options, jstring job, int unit, int page, jobject bitmap, jintArray fitted) {
     try {
         const auto src = utf8(env, input), json = utf8(env, options), id = utf8(env, job);

@@ -29,6 +29,7 @@ import me.laumss.docucraft.ui.widgets.HcPanelBar
 import me.laumss.docucraft.ui.widgets.HcWidgets
 import org.json.JSONObject
 
+/** Note print opens in the page picker. Document export opens on the current PDF. */
 internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost, host: PanelHost) :
     Panel(ctx, module, host) {
     override val workflow = PanelWorkflow.PRINTING
@@ -46,9 +47,15 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
     private var session: PrintSession? = null
     private var sendingToPrinter = false
     private var ui: Screen? = null
+    /**
+     * Mosaic's PDF ([MosaicLink]), taken from the host when the print entry opens. While set, the panel
+     * prints only this file: no host file, no linked files. Cleared when the panel closes.
+     */
     var externalSource: MosaicLink.PrintRequest? = null
         private set
+    /** The external PDF is in [sources]; later host file answers leave the job alone. */
     private var externalLoaded = false
+    /** Page count of the external PDF. A field so unit tests can answer without PdfRenderer. */
     private var countExternalPages: (String, (Int) -> Unit) -> Unit = { path, done -> readTotal(path, done) }
 
     private inner class Screen {
@@ -76,6 +83,7 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
             addView(HcWidgets.divider(ctx))
         }
         val progress = ConversionProgressDialog(ctx, root)
+        // Keep printer receipts in settings while still showing file errors in the picker.
         private var messageForPicker = false
         var message = ""
             set(value) {
@@ -170,6 +178,7 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
 
     override fun prepareEntry(entrySection: Int?) {
         if (!busy) module.takeExternalPrint()?.let { request ->
+            // A new request replaces the job. The host file is not bound, so switching notes does not close it.
             externalSource = request
             externalLoaded = false
             boundDocumentPath = ""
@@ -205,6 +214,7 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
     override fun saveSettings() {
         val prefs = ui?.options?.prefs ?: return
         val settings = AppSettings.load(ctx)
+        // Job choices are temporary. Only persist paper, margins and rendering preferences.
         val saved = prefs.copy(
             perSheet = settings.print.perSheet, reverse = settings.print.reverse,
             copies = settings.print.copies, duplex = settings.print.duplex,
@@ -280,6 +290,8 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
         val screen = ui ?: return
         if (document || busy || loading) return
         screen.scope.show(sources.map { it.scopeItem() }, active?.path)
+        // Ordinary page selection needs only host PNGs. Discover linked files on demand
+        // when the scope opens, after its covers and the current page grid have settled.
         screen.root.post {
             if (ui === screen && screen.root.isShown && screen.scope.isShowing &&
                 externalSource == null && startedLinkGeneration != linkGeneration
@@ -331,6 +343,7 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
 
     override fun onCurrentFileError(requestId: Int, msg: String, fromPicker: Boolean) {
         if (requestId != currentFileRequestId || !isShowing) return
+        // The external PDF does not need the host file.
         val external = externalSource
         if (external != null && !externalLoaded) return showExternal(requestId, external)
         loading = false
@@ -338,6 +351,7 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
         refresh()
     }
 
+    /** The external PDF is the whole job, every page selected. Once loaded, host file answers only refresh. */
     private fun showExternal(requestId: Int, request: MosaicLink.PrintRequest) {
         if (externalLoaded) {
             loading = false
@@ -426,6 +440,7 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
         }
     }
 
+    /** Read metadata serially, preserving the order of the user's picks even with asynchronous SDK calls. */
     private fun addFiles(paths: List<String>) {
         val request = ++currentFileRequestId
         loading = true
@@ -455,6 +470,7 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
                     if (pickingPages) ui?.pages?.show(active) else refresh()
                     return
                 }
+                // Keep the host file and explicit picks ahead of unchecked link suggestions.
                 val full = !document && sources.size >= PickerFormats.MAX_DOCUMENTS && sources.none { it.path == path }
                 val replace = if (full) sources.drop(1).lastOrNull { !it.included && it.path !in paths } else null
                 if (full && replace == null) {
@@ -612,6 +628,7 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
         }
     }
 
+    /** The annotation writer has no cancellation hook. Publish its private result only for a live job. */
     private fun exportEditable() {
         val screen = ui ?: return
         val file = active?.takeIf { it.pdf } ?: return status(t("need_pdf"))

@@ -59,6 +59,9 @@ fun SupernoteSdkBridge.exportVectorPage(
                 AppLog.e(TAG, "vector render", errorValue)
                 failure = errorValue.message ?: Strings.t("vector_aborted")
             } finally {
+                // The bitmap is all that is needed from here on:
+                // hand the elements back to the host now so the next
+                // page's getElements runs while this page's PNG encodes.
                 assets.finish()
             }
             val renderMs = System.currentTimeMillis() - renderStart
@@ -98,6 +101,12 @@ fun SupernoteSdkBridge.exportVectorPage(
     }
 }
 
+/**
+ * Render a PDF page for printing while keeping both host text-selection
+ * styles and Supernote sidecar handwriting visible. The host compositor is
+ * used only when the requested PDF is currently open in Reader; all other
+ * sources fall back to deterministic local-PDF + Element rendering.
+ */
 fun SupernoteSdkBridge.exportPdfPageWithAnnotations(
     path: String,
     page: Int,
@@ -153,6 +162,7 @@ fun SupernoteSdkBridge.exportPdfPageWithAnnotations(
     }
 }
 
+/** Returns an error message, or null after writing the base PDF page PNG. */
 private fun SupernoteSdkBridge.renderPdfBasePng(
     path: String,
     page: Int,
@@ -204,6 +214,13 @@ private fun SupernoteSdkBridge.renderPdfBasePng(
     messageOf(t)
 }
 
+/**
+ * Render the PDF base with the host's text-selection layer when possible.
+ * generateCurrentDocImage has no path parameter, so only use it after
+ * confirming that the requested PDF is the currently open document. The
+ * local PdfRenderer fallback combines the original PDF with sidecar text
+ * marks when the host compositor is unavailable or another PDF is selected.
+ */
 internal fun SupernoteSdkBridge.renderPdfBasePngWithTextMarks(
     path: String,
     page: Int,
@@ -286,6 +303,7 @@ internal fun SupernoteSdkBridge.renderPdfBasePngWithTextMarks(
     }
 }
 
+/** [pngPath] holds the full image for [page] of [path] before document text recoloring. */
 internal fun SupernoteSdkBridge.remapPdfText(path: String, page: Int, pngPath: String, map: IntArray) {
     runCatching {
         val boxes = DocConverter.pdfTextBoxes(path, page)
@@ -308,6 +326,7 @@ private fun SupernoteSdkBridge.renderPdfPageWithElements(
     thumbnail: Boolean = false,
 ) {
     val templatePath = pngPath.replace(Regex("\\.png$", RegexOption.IGNORE_CASE), "_pdfbase.png")
+    // Recolor the body before compositing annotations to preserve black strokes in their original color.
     renderPdfBasePngWithTextMarks(path, page, templatePath, pageW, pageH, targetWidth) { baseFailure ->
         fun continueOnMain() = postMain {
             if (baseFailure != null) {
@@ -321,6 +340,8 @@ private fun SupernoteSdkBridge.renderPdfPageWithElements(
                     callback(false, error ?: Strings.t("doc_ann_empty"))
                     return@enqueueElements
                 }
+                // Use generateLayerPreviewImage for annotations containing pasted images, as for
+                // note pages.
                 val hasPictures = elements.any { it.type == Element.TRAIL_TYPE_PICTURE }
                 val layerPreviewPath = pngPath.replace(
                     Regex("\\.png$", RegexOption.IGNORE_CASE), "_layer0.png",
@@ -398,6 +419,7 @@ private fun SupernoteSdkBridge.renderPdfPageWithElements(
                 }
             }
         }
+        // Decode, recolor and encode the full PNG on the render thread before returning to the main thread.
         val remap = textRemap?.takeIf { baseFailure == null && InkColorRemap.isActive(it) }
         if (remap != null) {
             renderExecutor.execute {
@@ -410,6 +432,7 @@ private fun SupernoteSdkBridge.renderPdfPageWithElements(
     }
 }
 
+/** Local PDF base for pages where sidecar annotations are explicitly disabled. */
 internal fun SupernoteSdkBridge.renderPlainPdf(
     path: String, page: Int, output: File, width: Int, remap: IntArray? = null,
 ): Pair<Int, Int> {
