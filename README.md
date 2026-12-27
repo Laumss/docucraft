@@ -16,7 +16,8 @@ DocuCraft rebuilds the core engine from the ground up. Conversion runs 10x+ fast
 
 You don't have to settle for rigid native EPUB layouts or plain text files. Adjust font size, stroke weight, line spacing, margins, custom paper backgrounds, or subtle dotted/dashed writing lines, and watch your actual chapter update live instead of converting blind. When you pick a custom TTF, OTF, or TTC font, each one renders in its real typeface right inside the picker, backed by three fallback slots so rare characters don't turn into empty boxes.
 
-- Use **Compact**, **Book**, or **Relaxed** presets for novels, enable **Note Mode** to leave a wide side margin for handwritten notes, try **Vertical** mode for traditional right-to-left CJK books with rotated punctuation, combine two pages onto a **Book Spread** with adjustable center gap, save up to 10 personal custom presets (5 Reflow + 5 PDF), or pair with Notipal to generate side-by-side and stacked bilingual books.
+- Use **Compact**, **Book**, or **Relaxed** presets for novels, enable **Note Mode** to leave a wide side margin for handwritten notes, try **Vertical** mode for traditional right-to-left CJK books with rotated punctuation, combine two pages onto a **Book Spread** with adjustable center gap or narrowed leaf width, save up to 10 personal custom presets (5 Reflow + 5 PDF), or pair with Notipal to generate side-by-side and stacked bilingual books.
+- Markdown documents also support column-aligned tables (with repeated headers across page breaks) and deterministic grayscale rendering for supported Mermaid bar charts and vertical flowcharts.
 - Pages render to your screen's exact resolution (no upscaling blur) while keeping a hidden text layer intact for search and selection.
 
 ### 2. Rescue Faint Scans & Cramped Two-Column PDFs
@@ -44,6 +45,75 @@ Connect directly to printers on your local network (driverless IPP/PWG, up to 60
 When you need to hand an annotated PDF to a colleague or keep editing on a laptop, export your Supernote strokes and highlights as standard PDF annotation objects you can select, move, or delete on a computer. You can also map black and grey strokes into classic fountain pen shades like Prussian Blue, Crimson, or Walnut Brown, with accurate layer alignment across devices. Enable page-image caching in plugin settings to unlock the 4 / 9 / 16 page-grid navigator for quick jumping.
 
 > Open **DocuCraft** from both the Note and Document apps: document conversion is available in both; note printing lives in the Note app; document printing and editable annotation export live in the Document app. PC Companion is off by default and can be enabled in plugin settings.
+
+---
+
+## Reading Scenarios & Recommended Workflows
+
+DocuCraft gives you manual, predictable controls rather than opaque auto-magic. The guide below maps everyday EPUB / MOBI / AZW3 and PDF materials to the right mode, parameters, and preview checks.
+
+### Choosing the Right Module
+
+| Module | What It Controls | When & How to Use It |
+| :--- | :--- | :--- |
+| **Reflow** | Rebuilds text flow for your target screen — font family, size, line/paragraph spacing, first-line indent, and margins. | Best for prose ebooks and PDFs where you genuinely need larger type. Reflow repaginates the book. |
+| **Reading Layouts** | **Compact**, **Book**, **Relaxed**, **Note**, **Vertical** (traditional CJK), and **Book Spread** (two-page view). | Start with **Book** for general reading; **Compact** for short-paragraph web fiction; **Note** for active margin writing; **Vertical** or **Book Spread** by habit and screen size. |
+| **PDF Original** | Preserves original glyphs and vector figures; offers **Paper Columns** (2-column to 1-column flow), **Two-up**, and **Compact** auto-cropping. | Preferred for equations, diagrams, complex tables, and citation-sensitive PDFs. Cropping, splitting, or 2-up changes page numbering relative to the source file. |
+| **Clarity & Image Tone** | Separate sliders for **Stroke weight**, **Ink darkness**, **Clarity**, **Clean background**, paper shading, and **Illustration contrast**. | Fix thin strokes, faded ink, grey scan paper, and crushed dark illustrations independently instead of cranking a single global contrast knob. |
+| **OCR & Text Layer** | Recognizes missing text on image-only PDF pages (and feeds **Reflow** when resizing scanned prose). | Enable **OCR** when text selection is missing; pair **OCR + Ignore source text layer** when replacing a garbled legacy OCR layer. Spot-check names and numbers. |
+| **Note Margin** | Reserves a dedicated handwriting zone (`25%`, `33%`, `42%`, or `50%` width/height) with adjustable gap and dotted/dashed guide lines. | Start at `25%` or `33%` for brief commentary; move to `42%` or `50%` for derivations and argument outlines. On fixed-layout PDFs, widen outer margins instead. |
+| **Navigation & Grid** | **Bookmarks** (TOC), **Footer progress**, and the **Page Grid** thumbnail navigator (`4 / 9 / 16` cells). | Keep **Bookmarks** on for long books and omnibuses. Turn on **Save page images** in settings before converting if you want visual Page Grid jumping. |
+| **Bilingual (with Notipal)** | Pairs original paragraphs with translations from **Notipal** in stacked or side-by-side layout for selected chapters or PDF page ranges. | Preview and convert a single chapter or short page range first to verify terminology and paragraph pairing before running a whole book. |
+| **Editable PDF Markups** | Exports Supernote handwriting, highlights, and underlines as movable standard PDF annotations with optional ink-color mapping. | Annotate your generated reading PDF in the native Supernote reader, then export when moving to a desktop PDF editor. |
+| **Live Preview & Presets** | Previews actual pages, chapters, and real font faces before conversion; stores 10 custom presets (5 Reflow + 5 PDF) plus experimental batch mode. | Dial in one representative book first and save a preset. Test experimental batch conversion on a small group before converting a library. |
+
+### Ebook Scenarios (EPUB, MOBI, AZW3)
+
+| Reading Material | Recommended Starting Point | What to Preview & Check |
+| :--- | :--- | :--- |
+| **1. Everyday Prose Novels** | `Reflow` → **Book**; set typeface, font size, and line spacing first, then paragraph spacing and margins on a clean white page. | Check one body page and one chapter-opening page for clear heading hierarchy, then save as your daily novel preset. |
+| **2. Light Novels (Art & Ruby)** | `Reflow` → **Book** (or **Vertical** for Japanese editions); tune text weight and **Illustration contrast** separately. | Preview prose, full-page grayscale art, paragraphs around illustrations, and ruby/furigana lines before converting. |
+| **3. Downloaded Long-Form Fic (e.g. AO3)** | `Reflow` → **Book** with `0` first-line indent for English left-aligned prose; keep moderate paragraph spacing. | Check author notes, italics, and scene-break dividers. When an ongoing work updates, save to a new filename so older handwritten notes stay aligned with the old PDF. |
+| **4. Long Web Serials (1,000+ Chapters)** | Compare **Compact** vs. **Book** to tame short-paragraph page bloat; enable **Bookmarks** and **Footer progress**. | Spot-check early, middle, and late chapters. Convert per volume if the source is already split into volumes. |
+| **5. Classic Tomes with Heavy Footnotes** | **Book** + **Bookmarks**; enable **Note** (`25%` or `33%`) if tracking large character casts or chapter summaries. | Preview a footnote-heavy page — recognized EPUB footnotes are placed near their citing paragraphs rather than hidden behind pop-ups. |
+| **6. Omnibuses & Multi-Volume Box Sets** | Verify the multi-level (`Work → Volume → Chapter`) TOC in preview first; enable **Bookmarks** (and **Save page images** for Page Grid). | Try **Book Spread** on Manta if you want an open-book feel, or stick to single-page if type gets too small. |
+| **7. Short Story & Essay Collections** | **Book** with clear section spacing and **Bookmarks** for non-linear, story-by-story jumping. | Check the opening story, a mid-book piece, epigraphs, and story boundaries so pieces don't visually run together. |
+| **8. Poetry, Drama & Line-Sensitive Verse** | **Book** or **Relaxed** with `0` first-line indent; avoid compressing paragraph/stanza gaps. | Preview the longest verse lines, speaker turns, and stage directions so intentional line breaks and whitespace stay legible. |
+| **9. Foreign Originals & Bilingual Study** | `Reflow` for monolingual reading; **Bilingual** (paired with **Notipal**) for paragraph-paired study editions. | Use stacked layout on Nomad or side-by-side landscape on Manta; test 1 chapter first to verify paragraph pairing. |
+| **10. Philosophy, History & Monographs** | `Reflow` + **Note** (`25%–33%` for brief glosses, `42%–50%` for structured argument maps) + dotted/dashed writing guides. | Balance margin ratio against body font size and total page count, then write and highlight in the stock Supernote reader. |
+| **11. Classical Literature & Vertical CJK** | **Vertical** mode with high-coverage CJK fallback fonts; optionally apply Simplified/Traditional script conversion in export options. | Check proper nouns, rare glyphs, brackets, dashes, and inline numbers. Keep original script untouched for textual criticism. |
+| **12. Technical EPUBs (Code, Tables, Lists)** | **Book** with generous line width; inspect Serif, Sans, and Mono font slots in the font dialog. | Preview the longest code block, widest table, and nested lists. If complex wide tables still wrap poorly, use the book's PDF edition in **Original** mode instead. |
+
+### PDF Scenarios
+
+| PDF Material / Symptom | Recommended Starting Point | What to Preview & Check |
+| :--- | :--- | :--- |
+| **13. Single-Column Prose PDFs with Tiny Type** | `Reflow` → **Book** using the existing text layer (no OCR needed when selectable text is clean). | Check paragraph joins, hyphenation, and whether running headers/footers leak into body text. Keep the source PDF handy for original page citations. |
+| **14. Two-Column Academic Papers & Journals** | `Original` → **Paper Columns** to linearize columns while preserving exact vector math and font glyphs. | Preview the abstract, 2-column body, full-width figures, cross-column tables, footnotes, and bibliography order. |
+| **15. Clean Image-Only Scanned PDFs** | `Original` + **OCR** to keep page layout while adding selectable text, or `Reflow` + **OCR** to resize type. | If the file has a broken old OCR layer, enable **OCR + Ignore source text layer** together, then test text selection on a few lines. |
+| **16. Yellowed, Faint, or Spine-Shadowed Scans** | `Original` + step-by-step **Clean background**, **Clarity**, **Ink darkness**, **Stroke weight**, and **Illustration contrast**. | Compare your worst scan page against a normal page so dark illustrations and thin strokes aren't over-processed. |
+| **17. Math, Physics & Engineering Textbooks** | `Original` single-page layout preserving native line spacing and figure-to-equation proximity; widen margins slightly for scratch work. | Preview multi-line equations, fine-line diagrams, and dense figure captions. Check pagination before forcing landscape output. |
+| **18. Datasheets, Pinouts & Wide-Table Manuals** | `Original` following source orientation (or landscape); crop conservatively and enable **Save page images** for Page Grid lookup. | Inspect edge units, pin labels, subscripts, and fine table rules (avoid excessive stroke weight). Use **Two-up** only when side-by-side spreads remain sharp. |
+| **19. Slide Decks & Lecture Handouts** | `Original` with 1-to-1 page correspondence — disable auto-trim, column splitting, and Two-up; keep native landscape orientation. | Check slide borders, bottom footnotes, and light-grey legend labels so every slide maps to exactly one output page. |
+| **20. Legal Statutes, Standards & Reports** | `Original` single-page with `0` header/footer cut and no auto-trim or splitting so source page numbers stay intact for citation. | Annotate and highlight on Supernote, then export via **Editable PDF Annotations** for desktop review. |
+
+### 5 Recommended Workflows
+
+1. **Workflow A — Tune Once, Reuse Everywhere *(Novels, Light Novels & Fiction)***
+   Open one representative EPUB in `Convert → Reflow → Book`, choose single-page or **Book Spread**, dial in font, size, line spacing, and margins, and preview a body page, a chapter opener, and an illustration or scene break. Save it as a personal preset, verify bookmarks and text selection in the Supernote reader, and reuse that preset across similar books.
+2. **Workflow B — Long-Haul Editions *(Web Serials, Classics & Omnibuses)***
+   Verify the source volume/chapter TOC in preview first, compare **Compact** vs. **Book** (adding a **Note** margin if needed), and spot-check early, middle, and footnote/illustration pages. Enable **Bookmarks** (plus **Footer progress** and **Save page images** if you want the Page Grid), then stick to that generated edition for long-term annotations.
+3. **Workflow C — Symptom-Driven PDF Triage**
+   Decide first whether you must resize type (`Reflow`) or preserve formulas, tables, and page correspondence (`Original`):
+   - *Tiny single-column prose* → `Reflow` (existing text layer)
+   - *Cramped 2-column paper* → `Original → Paper Columns`
+   - *Image-only scan* → `Original` or `Reflow` + **OCR** (add **Ignore source text layer** if legacy OCR is garbled)
+   - *Grey paper / spine shadow / faint ink* → `Original` + independent **Clean background**, **Clarity**, **Ink**, **Weight**, and **Illustration** sliders
+   - *Textbooks, datasheets & slides* → `Original` single-page layout
+4. **Workflow D — Close Reading, Handwriting & Editable Color Markup Export**
+   Generate a reading edition with room to think (`Reflow → Note` for ebooks, or `Original` with wider margins for fixed PDFs). Write notes, underline, and highlight in the native Supernote reader, then open DocuCraft in the Document app to run **Editable PDF Annotations** with ink-color remapping for desktop PDF apps.
+5. **Workflow E — Sample-First Bilingual Books *(with Notipal)***
+   Ensure **Notipal** is installed and configured with a translation provider, switch DocuCraft to **Bilingual**, and pick your target language plus **one chapter** (or a few PDF pages). Test stacked layout on Nomad or side-by-side landscape on Manta, verify proper nouns and paragraph pairing, and expand the chapter/page range once satisfied.
 
 ---
 
@@ -148,3 +218,4 @@ python3 scripts/check_plugin.py build/outputs/DocuCraft-{dev,release}.snplg
   - `android/app/src/main/assets/sample_paper.pdf`: excerpt (pages 127–133) from *"Automatically Tagging Constructions of Causation and Their Slot-Fillers"* by Jesse Dunietz, Lori Levin, and Jaime Carbonell (TACL 2017, © Association for Computational Linguistics).
   - `android/app/src/main/assets/sample_comic.pdf`: four pages from *Pepper&Carrot* by David Revoy ([www.peppercarrot.com](https://www.peppercarrot.com/), CC BY 4.0).
 - **Acknowledgements**: thanks to PrettyAct1381 (critical bug report), No_Ratio_2483 (detailed UI feedback), and 🌜WM🌛 (plugin icons and UI style inspiration).
+- **AI Coding Contributors**: refactored and developed with assistance from [OpenAI Codex](https://github.com/oai-codex) and [Google Antigravity](https://github.com/google-antigravity).
