@@ -284,7 +284,6 @@ fz_rect contourBounds(const MappedContours& contours) {
         !std::isfinite(bounds.x1) || !std::isfinite(bounds.y1)) {
         return fz_empty_rect;
     }
-    // PDF appearance matrices need a non-degenerate rectangle even for a dot.
     if (bounds.x1 - bounds.x0 < 0.01f) {
         bounds.x0 -= 0.5f;
         bounds.x1 += 0.5f;
@@ -368,14 +367,15 @@ void setContourAppearance(fz_context* ctx, pdf_page* page, pdf_annot* annot,
         fz_drop_device(ctx, device);
         device = nullptr;
 
-        // Ink annotation rectangles are derived properties in MuPDF's public
-        // API, so store the exact contour bounds in PDF page space directly.
         fz_matrix pageCtm;
         pdf_page_transform(ctx, page, nullptr, &pageCtm);
-        const fz_rect pdfBounds = fz_transform_rect(bounds, fz_invert_matrix(pageCtm));
+        const fz_matrix toPdf = fz_invert_matrix(pageCtm);
+        const fz_rect pdfBounds = fz_transform_rect(bounds, toPdf);
         pdf_dict_put_rect(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(Rect), pdfBounds);
+        fz_matrix appearance = fz_concat(fz_scale(1, -1), toPdf);
+        appearance.e = appearance.f = 0;
         pdf_set_annot_appearance_from_display_list(
-            ctx, annot, "N", nullptr, fz_identity, list);
+            ctx, annot, "N", nullptr, appearance, list);
     }
     fz_always(ctx) {
         fz_drop_path(ctx, path);
@@ -390,10 +390,10 @@ void setContourAppearance(fz_context* ctx, pdf_page* page, pdf_annot* annot,
 constexpr const char* kSupernoteIdPrefix = "hardcopy:sn:";
 
 constexpr uint32_t kInkTargetColors[4] = {
-    0x00000000u,  // original
-    0x002775A0u,  // blue
-    0x004E3531u,  // brown
-    0x0088979Bu,  // gray
+    0x00000000u,
+    0x002775A0u,
+    0x004E3531u,
+    0x0088979Bu,
 };
 
 int inkGrayBucket(uint32_t rgb) {
@@ -421,7 +421,7 @@ bool hasSupernoteIdPrefix(const char* value) {
     return std::strncmp(value, kSupernoteIdPrefix, std::strlen(kSupernoteIdPrefix)) == 0;
 }
 
-}  // namespace
+}
 
 ink_status_t exportPdfAnnotations(const std::filesystem::path& inputPdf,
                                   const std::filesystem::path& outputPdf,
@@ -458,9 +458,6 @@ ink_status_t exportPdfAnnotations(const std::filesystem::path& inputPdf,
         int centerlineFallback = 0;
         int removed = 0;
 
-        // Treat our stable /NM identifiers as a synchronized namespace. When a
-        // previously exported PDF is used as input again, strokes that vanished
-        // from Supernote are removed while matching UUIDs are updated in place.
         std::unordered_map<int, std::unordered_set<std::string>> currentIds;
         for (const PacketPage& srcPage : packetPages) {
             auto& ids = currentIds[srcPage.pageIndex];
@@ -497,7 +494,11 @@ ink_status_t exportPdfAnnotations(const std::filesystem::path& inputPdf,
             const fz_rect bounds = pdf_bound_page(ctx, page, FZ_CROP_BOX);
             const float xScale = (bounds.x1 - bounds.x0) / std::max(1, srcPage.pixelWidth);
             const float yScale = (bounds.y1 - bounds.y0) / std::max(1, srcPage.pixelHeight);
-            const float widthScale = std::max(0.01f, (xScale + yScale) * 0.5f);
+            const float widthScale = std::max(xScale, yScale);
+            const float padX = (widthScale * srcPage.pixelWidth - (bounds.x1 - bounds.x0)) * 0.5f;
+            const float padY = (widthScale * srcPage.pixelHeight - (bounds.y1 - bounds.y0)) * 0.5f;
+            const fz_rect inkBounds = {bounds.x0 - padX, bounds.y0 - padY,
+                                       bounds.x1 + padX, bounds.y1 + padY};
 
             for (const PacketStroke& src : srcPage.strokes) {
                 std::vector<int> counts;
@@ -511,7 +512,7 @@ ink_status_t exportPdfAnnotations(const std::filesystem::path& inputPdf,
                     if (seg.empty()) continue;
                     counts.push_back(static_cast<int>(seg.size()));
                     for (const PacketPoint& p : seg)
-                        points.push_back(mapPoint(p, srcPage.pixelWidth, srcPage.pixelHeight, bounds));
+                        points.push_back(mapPoint(p, srcPage.pixelWidth, srcPage.pixelHeight, inkBounds));
                 }
                 if (counts.empty() || points.empty()) continue;
 
@@ -541,12 +542,12 @@ ink_status_t exportPdfAnnotations(const std::filesystem::path& inputPdf,
                 };
                 const float opacity = src.penType == 11 ? markerOpacity : 1.0f;
                 const MappedContours contours = mapContours(
-                    src, srcPage.pixelWidth, srcPage.pixelHeight, bounds);
+                    src, srcPage.pixelWidth, srcPage.pixelHeight, inkBounds);
                 const float nominalWidth = contours.empty()
                     ? std::max(0.25f, src.thicknessPx * widthScale)
                     : estimateContourWidth(
                         src, contours, srcPage.pixelWidth, srcPage.pixelHeight,
-                        bounds, src.thicknessPx * widthScale);
+                        inkBounds, src.thicknessPx * widthScale);
                 pdf_set_annot_color(ctx, annot, 3, color);
                 pdf_set_annot_border_width(ctx, annot, nominalWidth);
                 pdf_set_annot_opacity(ctx, annot, opacity);
@@ -559,10 +560,6 @@ ink_status_t exportPdfAnnotations(const std::filesystem::path& inputPdf,
                     pdf_drop_obj(ctx, nmKey);
                 }
                 if (!contours.empty()) {
-                    // Preserve the standard /InkList for selection/editing while
-                    // installing the host's pressure-aware filled outline as /AP.
-                    // Setting the appearance last clears MuPDF's resynthesis flag,
-                    // so save(appearance=yes) keeps this exact vector form.
                     setContourAppearance(ctx, page, annot, contours, color, opacity);
                     ++outlined;
                 } else {
@@ -620,7 +617,7 @@ ink_status_t exportPdfAnnotations(const std::filesystem::path& inputPdf,
     return saved ? INK_OK : INK_ERR_WRITE_OUTPUT;
 }
 
-}  // namespace docucraft
+}
 
 #else
 
@@ -633,6 +630,6 @@ ink_status_t exportPdfAnnotations(const std::filesystem::path&,
     if (log) log->log(LogLevel::Error, "pdf-annot", "PDF input support is disabled");
     return INK_ERR_INVALID_OPTIONS;
 }
-}  // namespace docucraft
+}
 
 #endif

@@ -22,9 +22,7 @@ bool loadPdfOcrForParse(const std::filesystem::path& input, const Options& useOp
                         const char* jobId, ink_progress_cb progressCb, void* progressUserdata,
                         Logger* log, PdfOcrText* out, std::string* ocrKey);
 
-void prepareTextOptions(Options& opts, Logger* log);
-// Adds the document's CSS body margins (EPUB) to the page margins; false
-// when it has none.
+void prepareTextOptions(Options& opts, Logger* log, bool raster = false);
 bool applyCssPageMargins(const Document& doc, Options* opts);
 using FontBytes = std::shared_ptr<const std::vector<uint8_t>>;
 struct LoadedFontBytes {
@@ -32,4 +30,4 @@ struct LoadedFontBytes {
 };
 LoadedFontBytes loadFontBytes(const Options& o, Logger* log);
 
-}  // namespace docucraft
+}

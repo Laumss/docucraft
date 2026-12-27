@@ -1,5 +1,7 @@
 package me.laumss.docucraft.host
 
+import android.graphics.Matrix
+import android.graphics.RectF
 import android.util.SizeF
 import java.io.File
 import java.io.FileOutputStream
@@ -59,9 +61,6 @@ fun SupernoteSdkBridge.exportVectorPage(
                 AppLog.e(TAG, "vector render", errorValue)
                 failure = errorValue.message ?: Strings.t("vector_aborted")
             } finally {
-                // The bitmap is all that is needed from here on:
-                // hand the elements back to the host now so the next
-                // page's getElements runs while this page's PNG encodes.
                 assets.finish()
             }
             val renderMs = System.currentTimeMillis() - renderStart
@@ -101,12 +100,6 @@ fun SupernoteSdkBridge.exportVectorPage(
     }
 }
 
-/**
- * Render a PDF page for printing while keeping both host text-selection
- * styles and Supernote sidecar handwriting visible. The host compositor is
- * used only when the requested PDF is currently open in Reader; all other
- * sources fall back to deterministic local-PDF + Element rendering.
- */
 fun SupernoteSdkBridge.exportPdfPageWithAnnotations(
     path: String,
     page: Int,
@@ -123,17 +116,15 @@ fun SupernoteSdkBridge.exportPdfPageWithAnnotations(
         return
     }
     File(pngPath).parentFile?.mkdirs()
-    getMarkPagesQuiet(path) { markPages ->
-        if (!shouldReadPdfElements(page, markPages)) {
-            callHost("getPageSize", listOf(pdfAnnotationPath(path), page), retryForeground = !thumbnail) { sizeValue, _ ->
-                val hostSize = sizeValue as? SizeF
-                val pageW = hostSize?.width?.toInt()?.takeIf { it > 0 }
-                    ?: reactContext.resources.displayMetrics.widthPixels.coerceAtLeast(1)
-                val pageH = hostSize?.height?.toInt()?.takeIf { it > 0 }
-                    ?: reactContext.resources.displayMetrics.heightPixels.coerceAtLeast(1)
-                renderPdfBasePngWithTextMarks(
-                    path, page, pngPath, pageW, pageH, targetWidth,
-                ) { failure ->
+    getPdfElementPath(path, page) { elementPath ->
+        callHost("getPageSize", listOf(elementPath ?: path, page), retryForeground = false) { sizeValue, _ ->
+            val hostSize = sizeValue as? SizeF
+            val pageW = hostSize?.width?.toInt()?.takeIf { it > 0 }
+                ?: reactContext.resources.displayMetrics.widthPixels.coerceAtLeast(1)
+            val pageH = hostSize?.height?.toInt()?.takeIf { it > 0 }
+                ?: reactContext.resources.displayMetrics.heightPixels.coerceAtLeast(1)
+            if (elementPath == null) {
+                renderPdfBasePngWithTextMarks(path, page, pngPath, pageW, pageH, targetWidth) { failure ->
                     if (failure != null) {
                         callback(false, failure)
                         return@renderPdfBasePngWithTextMarks
@@ -143,26 +134,25 @@ fun SupernoteSdkBridge.exportPdfPageWithAnnotations(
                         postMain { callback(true, pngPath) }
                     }
                 }
+                return@callHost
             }
-            return@getMarkPagesQuiet
-        }
-
-        callHost("getPageSize", listOf(pdfAnnotationPath(path), page), retryForeground = !thumbnail) { sizeValue, _ ->
-            val hostSize = sizeValue as? SizeF
-            val pageW = hostSize?.width?.toInt()?.takeIf { it > 0 }
-                ?: reactContext.resources.displayMetrics.widthPixels.coerceAtLeast(1)
-            val pageH = hostSize?.height?.toInt()?.takeIf { it > 0 }
-                ?: reactContext.resources.displayMetrics.heightPixels.coerceAtLeast(1)
             AppLog.i(TAG, "PDF marked page ${page + 1} -> element overlay (${pageW}x$pageH)")
             renderPdfPageWithElements(
-                path, page, pngPath, pageW, pageH, callback, targetWidth, inkMap,
+                path, elementPath, page, pngPath, pageW, pageH, callback, targetWidth, inkMap,
                 textColor, textRemap, thumbnail,
             )
         }
     }
 }
 
-/** Returns an error message, or null after writing the base PDF page PNG. */
+internal fun pdfToInkCanvas(w: Int, h: Int, targetW: Int, targetH: Int) = Matrix().apply {
+    setRectToRect(
+        RectF(0f, 0f, w.toFloat(), h.toFloat()),
+        RectF(0f, 0f, targetW.toFloat(), targetH.toFloat()),
+        Matrix.ScaleToFit.CENTER,
+    )
+}
+
 private fun SupernoteSdkBridge.renderPdfBasePng(
     path: String,
     page: Int,
@@ -188,13 +178,14 @@ private fun SupernoteSdkBridge.renderPdfBasePng(
                 )
                 try {
                     bitmap.eraseColor(android.graphics.Color.WHITE)
+                    val pageMatrix = pdfToInkCanvas(pdfPage.width, pdfPage.height, targetW, targetH)
                     pdfPage.render(
-                        bitmap, null, null,
+                        bitmap, null, pageMatrix,
                         android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
                     )
                     if (textMarks.isNotEmpty()) {
                         val canvas = android.graphics.Canvas(bitmap)
-                        canvas.scale(targetW.toFloat() / pdfPage.width, targetH.toFloat() / pdfPage.height)
+                        canvas.concat(pageMatrix)
                         SupernoteTextMarks.draw(canvas, textMarks)
                         AppLog.i(TAG, "PDF local text marks: page=${page + 1} count=${textMarks.size} width=$targetW")
                     }
@@ -214,13 +205,6 @@ private fun SupernoteSdkBridge.renderPdfBasePng(
     messageOf(t)
 }
 
-/**
- * Render the PDF base with the host's text-selection layer when possible.
- * generateCurrentDocImage has no path parameter, so only use it after
- * confirming that the requested PDF is the currently open document. The
- * local PdfRenderer fallback combines the original PDF with sidecar text
- * marks when the host compositor is unavailable or another PDF is selected.
- */
 internal fun SupernoteSdkBridge.renderPdfBasePngWithTextMarks(
     path: String,
     page: Int,
@@ -249,14 +233,13 @@ internal fun SupernoteSdkBridge.renderPdfBasePngWithTextMarks(
         }
     }
 
-    getCurrentFilePath { currentPath, currentError ->
+    getCurrentFilePathQuiet { currentPath ->
         val sameDocument = currentPath != null && sameDocumentPath(currentPath, path)
         if (!sameDocument) {
             fallback(
-                "requested=${File(path).name} current=${currentPath ?: "<empty>"}" +
-                    (currentError?.let { " error=$it" } ?: ""),
+                "requested=${File(path).name} current=${currentPath ?: "<empty>"}",
             )
-            return@getCurrentFilePath
+            return@getCurrentFilePathQuiet
         }
 
         runCatching { File(outputPath).delete() }
@@ -268,7 +251,7 @@ internal fun SupernoteSdkBridge.renderPdfBasePngWithTextMarks(
                 SizeF(outputWidth.toFloat(), outputHeight.toFloat()),
                 1,
             ),
-            retryForeground = true,
+            retryForeground = false,
         ) { value, error ->
             val output = File(outputPath)
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -283,12 +266,11 @@ internal fun SupernoteSdkBridge.renderPdfBasePngWithTextMarks(
                 return@callHost
             }
 
-            getCurrentFilePath { finalPath, finalError ->
+            getCurrentFilePathQuiet { finalPath ->
                 if (finalPath == null || !sameDocumentPath(finalPath, path)) {
                     runCatching { output.delete() }
                     fallback(
-                        "document changed to ${finalPath ?: "<empty>"}" +
-                            (finalError?.let { " error=$it" } ?: ""),
+                        "document changed to ${finalPath ?: "<empty>"}",
                     )
                 } else {
                     AppLog.i(
@@ -303,7 +285,6 @@ internal fun SupernoteSdkBridge.renderPdfBasePngWithTextMarks(
     }
 }
 
-/** [pngPath] holds the full image for [page] of [path] before document text recoloring. */
 internal fun SupernoteSdkBridge.remapPdfText(path: String, page: Int, pngPath: String, map: IntArray) {
     runCatching {
         val boxes = DocConverter.pdfTextBoxes(path, page)
@@ -314,6 +295,7 @@ internal fun SupernoteSdkBridge.remapPdfText(path: String, page: Int, pngPath: S
 
 private fun SupernoteSdkBridge.renderPdfPageWithElements(
     path: String,
+    elementPath: String,
     page: Int,
     pngPath: String,
     pageW: Int,
@@ -326,22 +308,19 @@ private fun SupernoteSdkBridge.renderPdfPageWithElements(
     thumbnail: Boolean = false,
 ) {
     val templatePath = pngPath.replace(Regex("\\.png$", RegexOption.IGNORE_CASE), "_pdfbase.png")
-    // Recolor the body before compositing annotations to preserve black strokes in their original color.
     renderPdfBasePngWithTextMarks(path, page, templatePath, pageW, pageH, targetWidth) { baseFailure ->
         fun continueOnMain() = postMain {
             if (baseFailure != null) {
                 callback(false, baseFailure)
                 return@postMain
             }
-            enqueueElements(pdfAnnotationPath(path), page, highPriority = true, preview = thumbnail) { elements, error, release ->
+            enqueueElements(elementPath, page, highPriority = true, preview = thumbnail) { elements, error, release ->
                 if (elements == null) {
                     release()
                     try { File(templatePath).delete() } catch (error: Throwable) { AppLog.d("PageRendering", "Optional operation failed", error) }
                     callback(false, error ?: Strings.t("doc_ann_empty"))
                     return@enqueueElements
                 }
-                // Use generateLayerPreviewImage for annotations containing pasted images, as for
-                // note pages.
                 val hasPictures = elements.any { it.type == Element.TRAIL_TYPE_PICTURE }
                 val layerPreviewPath = pngPath.replace(
                     Regex("\\.png$", RegexOption.IGNORE_CASE), "_layer0.png",
@@ -419,7 +398,6 @@ private fun SupernoteSdkBridge.renderPdfPageWithElements(
                 }
             }
         }
-        // Decode, recolor and encode the full PNG on the render thread before returning to the main thread.
         val remap = textRemap?.takeIf { baseFailure == null && InkColorRemap.isActive(it) }
         if (remap != null) {
             renderExecutor.execute {
@@ -432,7 +410,6 @@ private fun SupernoteSdkBridge.renderPdfPageWithElements(
     }
 }
 
-/** Local PDF base for pages where sidecar annotations are explicitly disabled. */
 internal fun SupernoteSdkBridge.renderPlainPdf(
     path: String, page: Int, output: File, width: Int, remap: IntArray? = null,
 ): Pair<Int, Int> {

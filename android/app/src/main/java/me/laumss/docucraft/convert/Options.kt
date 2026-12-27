@@ -20,24 +20,20 @@ private fun boldFont() = font("NotoSansCJK-Bold.ttc", "NotoSansCJKsc-Bold.otf", 
 private fun italicFont() = font("Roboto-Italic.ttf", "NotoSerif-Italic.ttf", "NotoSans-Italic.ttf")
 private fun kaiFont() = font("NotoSerifCJK-Regular.ttc")
 
-/** Only the files actually resolved on this device, in addition to automatic selection. */
 internal fun systemFontPaths() = listOf(defaultFont(), kaiFont(), boldFont(), italicFont())
     .filter(String::isNotBlank).distinct()
 
 val resolutions = listOf(1440 to 1920, 1920 to 2560, 2400 to 3200)
 val qualitySteps = listOf(85, 90, 95, 100)
 
-/** The [resolutions] entry closest to the device's width; the middle one without a device. */
 fun deviceResolution(device: Pair<Int, Int>?): Int =
     device?.let { d -> resolutions.indices.minBy { abs(resolutions[it].first - d.first) } } ?: 1
 
-/** Next quality step in [qualitySteps] (85 -> 90 -> 95 -> 100 -> 85). */
 fun nextQualityStep(current: Int): Int {
     val idx = qualitySteps.indexOf(current)
     return qualitySteps[(idx + 1) % qualitySteps.size]
 }
 
-/** Exact output dimensions used for both conversion and exact-aspect preview thumbnails. */
 fun AppSettings.pageSize(mode: Mode, device: Pair<Int, Int>? = null, pdfSource: Boolean = false): Pair<Int, Int> {
     val (w, h) = when (mode) {
         Mode.PDF_RASTER -> device ?: resolutions[deviceResolution(null)]
@@ -55,7 +51,6 @@ fun AppSettings.pageSize(mode: Mode, device: Pair<Int, Int>? = null, pdfSource: 
     return if (rotate) h to w else w to h
 }
 
-/** Whether horizontal two-leaf book spread (`splitLandscape`) applies in [mode]. */
 fun AppSettings.usesBookSpread(mode: Mode): Boolean = when (mode) {
     Mode.REFLOW -> !convert.vertical && convert.split
     Mode.BILINGUAL_PDF -> !translate.columns && convert.split
@@ -63,14 +58,6 @@ fun AppSettings.usesBookSpread(mode: Mode): Boolean = when (mode) {
     else -> false
 }
 
-/**
- * Exact bitmap pixel dimensions rendered by preview. Matches [pageSize], except:
- * - when [usesBookSpread] is active, where the core previews a whole sheet: two portrait pages side by side,
- *   `(2 × portW + gap) × portH`. The bitmap has the size a landscape reader shows it at, the sheet height fitted to the
- *   short side `portW`, so it holds about as many pixels as one page;
- * - when [mode] is [Mode.PDF_RASTER] and [sourceLandscape] is true, where the core's `pdfAutoOrientation` swaps portrait
- *   output to landscape so landscape PDFs fill a landscape sheet without letterboxing.
- */
 fun AppSettings.previewPageSize(
     mode: Mode,
     device: Pair<Int, Int>? = null,
@@ -82,6 +69,10 @@ fun AppSettings.previewPageSize(
         val portW = minOf(w, h).coerceAtLeast(1)
         val portH = maxOf(w, h).coerceAtLeast(1)
         val gap = if (mode == Mode.PDF_RASTER) pdf.spreadGap else layoutFor(mode).spreadGap
+        if (mode != Mode.PDF_RASTER && gap < 0) {
+            val leaf = (portW * (100 + gap) + 50) / 100
+            return (2L * leaf * portW / portH).toInt().coerceAtLeast(1) to portW
+        }
         val gapPx = (portW * gap + if (gap < 0) -50 else 50) / 100
         return ((2L * portW + gapPx) * portW / portH).toInt().coerceAtLeast(1) to portW
     }
@@ -89,8 +80,6 @@ fun AppSettings.previewPageSize(
     return w to h
 }
 
-/** Sample rendering and conversion use the same complete page description.
- * Only actual jobs add the source identity, cache and output directories. */
 fun AppSettings.options(mode: Mode, device: Pair<Int, Int>? = null, pdfSource: Boolean = false): JSONObject {
     val (w, h) = pageSize(mode, device, pdfSource)
     val text = mode == Mode.REFLOW || mode == Mode.BILINGUAL_PDF
@@ -126,7 +115,7 @@ fun AppSettings.options(mode: Mode, device: Pair<Int, Int>? = null, pdfSource: B
         }
         if (usesBookSpread(mode)) {
             put("spreadGap", if (raster) pdf.spreadGap else layoutFor(mode).spreadGap)
-            put("spreadLeftOnTop", if (raster) pdf.spreadLeftOnTop else layoutFor(mode).spreadLeftOnTop)
+            if (raster) put("spreadLeftOnTop", pdf.spreadLeftOnTop)
         }
         if (text) with(layoutFor(mode)) {
             put("fontPath", fontPath.ifBlank { defaultFont() })

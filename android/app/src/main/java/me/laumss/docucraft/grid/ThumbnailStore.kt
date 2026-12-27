@@ -6,11 +6,6 @@ import java.util.concurrent.TimeUnit
 import me.laumss.docucraft.common.Dirs
 import me.laumss.docucraft.common.Strings
 
-/**
- * Persistent picker thumbnails stored below the plugin's private directory:
- * grayscale JPEG, one file per page and width (the grid asks for its cell width,
- * the long-press zoom for [PrintSession.THUMBNAIL_TARGET_WIDTH]).
- */
 class ThumbnailStore(pluginDir: String) {
     companion object {
         private const val CACHE_VERSION = "thumb_v2"
@@ -26,7 +21,7 @@ class ThumbnailStore(pluginDir: String) {
     fun pageFile(path: String, page: Int, annotations: Boolean, width: Int): File {
         val source = File(path)
         val mark = File("$path.mark")
-        val sidecar = if (annotations) "|${mark.lastModified()}|${mark.length()}" else ""
+        val sidecar = if (annotations) "|fit1|${mark.lastModified()}|${mark.length()}" else ""
         val identity = "$path|${source.lastModified()}|${source.length()}$sidecar"
         val documentDir = File(root, digest(identity))
         documentDir.mkdirs()
@@ -34,17 +29,12 @@ class ThumbnailStore(pluginDir: String) {
         return File(documentDir, "p${page + 1}_${suffix}_w$width.jpg")
     }
 
-    /** Call after a newly rendered or edited thumbnail has been committed. */
     fun markCreated(file: File) {
         val now = System.currentTimeMillis()
         file.setLastModified(now)
         file.parentFile?.setLastModified(now)
     }
 
-    /**
-     * Future thumbnail editors hand in their edited image; it is re-encoded at
-     * [width] and every other cached width of that page is dropped.
-     */
     fun replace(path: String, page: Int, annotations: Boolean, width: Int, editedPng: File): File {
         val target = pageFile(path, page, annotations, width)
         val prefix = "p${page + 1}_${if (annotations) "ann" else "base"}_w"
@@ -58,7 +48,6 @@ class ThumbnailStore(pluginDir: String) {
     }
 
     fun cleanupExpired(now: Long = System.currentTimeMillis()) = synchronized(ThumbnailCodec::class.java) {
-        // Older cache versions (thumb_v1: 720px PNG, full-size for .note) are dropped whole.
         root.parentFile?.listFiles()?.forEach {
             if (it.isDirectory && it.name.startsWith("thumb_v") && it.name != CACHE_VERSION) {
                 it.deleteRecursively()

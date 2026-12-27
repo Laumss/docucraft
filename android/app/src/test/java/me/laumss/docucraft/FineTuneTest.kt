@@ -35,12 +35,22 @@ class FineTuneTest {
         val restored = settings.convert.switchPreset("n")
         val b = AppSettings(convert = restored).options(Mode.REFLOW)
         assertEquals(-10, b.getInt("spreadGap"))
-        assertTrue(b.getBoolean("spreadLeftOnTop"))
+        assertFalse(b.has("spreadLeftOnTop"))
         assertFalse(b.has("noteSide"))
         val back = restored.editStyle("n", "Notes", "", PresetEffect.NOTE)
         assertEquals("note", AppSettings(convert = back).options(Mode.REFLOW).getString("preset"))
         assertEquals("left", back.noteSide)
         assertFalse(back.split)
+    }
+
+    @Test fun negativeGapNarrowsBothReflowPagesBeforePreview() {
+        val book = ConvertPrefs(resolution = 1).withSpread()
+        fun spread(gap: Int) = AppSettings(convert = book.copy(spreadGap = gap))
+        for (mode in listOf(Mode.REFLOW, Mode.BILINGUAL_PDF)) {
+            assertEquals(2563 to 1920, spread(-11).previewPageSize(mode))
+            assertEquals(3024 to 1920, spread(10).previewPageSize(mode))
+            assertFalse(FineTuneItem.SPREAD_TOP in FineTune.items(mode, spread(-11), true))
+        }
     }
 
     @Test fun pdfSpreadRestoresGapAndOrderIndependently() {
@@ -49,6 +59,7 @@ class FineTuneTest {
         val saved = AppSettings.decode(AppSettings(pdf = pdf).encode())
         assertFalse(saved.options(Mode.PDF_RASTER).has("spreadGap"))
         val restored = saved.copy(pdf = saved.pdf.switchPreset("p"))
+        assertTrue(FineTuneItem.SPREAD_TOP in FineTune.items(Mode.PDF_RASTER, restored, true))
         assertTrue(restored.options(Mode.PDF_RASTER).getBoolean("spreadLeftOnTop"))
         assertEquals(-5, restored.options(Mode.PDF_RASTER).getInt("spreadGap"))
         assertEquals(1462 to 1000, restored.previewPageSize(Mode.PDF_RASTER, 1000 to 1333))
@@ -93,7 +104,6 @@ class FineTuneTest {
         assertEquals(3, custom.scanClarity)
         assertEquals(1, custom.scanClean)
         assertEquals("darken", custom.preset)
-        // Switching to SPREAD enforces split=true, columns=false; switching away clears split.
         val toSpread = custom.switchPreset(PdfPreset.SPREAD)
         assertTrue(toSpread.split && !toSpread.columns)
         val backToClear = toSpread.switchPreset(PdfPreset.CLEAR)
@@ -182,14 +192,12 @@ class FineTuneTest {
         assertFalse(FineTuneItem.PARAGRAPH in vertical)
         assertEquals(8, horizontal.size)
         assertEquals(8, vertical.size)
-        // Spread preset activates splitLandscape and maps cleanly to publish baseline.
         val spread = AppSettings(convert = ConvertPrefs().withSpread())
         assertEquals("spread", spread.convert.activePresetKey())
         assertTrue(spread.usesBookSpread(Mode.REFLOW))
         assertEquals("publish", spread.options(Mode.REFLOW).getString("preset"))
         assertTrue(spread.options(Mode.REFLOW).getBoolean("splitLandscape"))
         assertEquals(0, FineTune.modified(Mode.REFLOW, spread, a5 = true))
-        // Landscape output is set on the primary screen and survives a fine-tune reset.
         val pdfSpread = AppSettings(pdf = PdfPrefs().withPreset(PdfPreset.SPREAD))
         assertTrue(pdfSpread.usesBookSpread(Mode.PDF_RASTER))
         val wide = AppSettings(pdf = PdfPrefs(landscape = true))
@@ -213,12 +221,10 @@ class FineTuneTest {
         c = c.switchPreset("web").copy(lineHeight = 2.1f)
         c = c.switchPreset("publish")
         assertEquals(16f, c.marginH, 1e-4f)
-        // Resetting publish restores publish only; web's edit stays intact.
         c = c.resetActivePreset()
         assertEquals(layoutPresets.getValue("publish").side, c.marginH, 1e-4f)
         c = c.switchPreset("web")
         assertEquals(2.1f, c.lineHeight, 1e-4f)
-        // Up to five custom reflow presets can be saved; a sixth is ignored.
         c = c.saveCustomStyle("自定义 1", desc = "夜间阅读", id = "c1")
             .saveCustomStyle("自定义 2", id = "c2")
             .saveCustomStyle("自定义 3", id = "c3")
@@ -231,7 +237,6 @@ class FineTuneTest {
         c = c.deleteCustomStyle("c5")
         assertEquals(4, c.customStyles.size)
         assertEquals("publish", c.preset)
-        // PDF custom styles copy the currently selected PDF style (including columns/tone) and support reset & delete.
         var p = PdfPrefs().switchPreset(PdfPreset.DARKEN).copy(marginH = 18f)
         p = p.saveCustomStyle("深度扫描", desc = "旧书专用", id = "p1")
         assertEquals("p1", p.activePresetKey())
@@ -252,7 +257,6 @@ class FineTuneTest {
         p = pEdited.deleteCustomStyle("p1")
         assertTrue(p.customStyles.isEmpty())
         assertEquals("clear", p.activePresetKey())
-        // Quality cycles 85 -> 90 -> 95 -> 100 -> 85.
         assertEquals(90, nextQualityStep(85))
         assertEquals(95, nextQualityStep(90))
         assertEquals(100, nextQualityStep(95))

@@ -100,8 +100,6 @@ void completeSourceRanges(const Files& files) {
             assert(j["blocks"][2 * i + 1].at("section") == i);
         }
     }
-    // Navigation can be deeper than the six visual heading levels. Several
-    // labels can also point at the same first block.
     doc.blocks.resize(3);
     doc.blocks[0].anchorIds = {"top"};
     doc.blocks[2].anchorIds = {"inside"};
@@ -127,6 +125,7 @@ void inlineRoundTrip(const Files& files) {
     Block table;
     table.kind = BlockKind::Table;
     table.rows = {{{TableCell{b.runs}}}};
+    table.rows.front().cells.front().align = TableAlign::Right;
     original.blocks.push_back(table);
     Block list;
     list.kind = BlockKind::UnorderedItem;
@@ -163,6 +162,8 @@ void inlineRoundTrip(const Files& files) {
     assert(translated[2].kind == InlineKind::Emphasis && translated[4].kind == InlineKind::Code);
     assert(translated.back().linkTarget == "target");
     check(doc.blocks.at(2).rows.at(0).cells.at(0).runs);
+    assert(doc.blocks[2].rows[0].cells[0].align == TableAlign::Right);
+    assert(doc.blocks[2].rowsDst[0].cells[0].align == TableAlign::Right);
     assert(doc.blocks[2].rowsDst[0].cells[0].runs[0].kind == InlineKind::Strong);
     assert(doc.blocks.at(3).runs.back().kind == InlineKind::Strong);
     assert(doc.blocks.at(5).runs[0].text == code.runs[0].text);
@@ -190,6 +191,76 @@ Block grid(int columns, int rows = 2) {
     return table;
 }
 
+void markdownTables(Options opts, FontSet fonts, Recorder& log) {
+    Document mdTable;
+    std::string tableText = "|Stage|Time|Count|Days|Notes|\n|:---:|:---|---:|---:|---|\n";
+    for (int i = 0; i < 20; ++i)
+        tableText += "|A|2025.01.22|789|4|one two three|\n";
+    assert(parseMarkdownFromString(tableText, &mdTable));
+    auto tableOpts = opts;
+    tableOpts.bilingual = false;
+    tableOpts.pageHeight = 390;
+    auto pages = HorizontalLayout(tableOpts, fonts, &log).run(mdTable).pages;
+    assert(pages.size() > 1);
+    for (const auto& page : pages) {
+        assert(page.rects.size() >= 10 && page.textSpans.size() == page.rects.size());
+        assert(page.textSpans[0].utf8 == "Stage");
+        assert(page.rects[0].w < 4 * opts.fontSize);
+        for (size_t j = 0; j < page.rects.size(); ++j) {
+            const auto& box = page.rects[j];
+            const auto& span = page.textSpans[j];
+            float first = box.x + box.w, last = box.x;
+            for (const auto& glyph : page.glyphs) {
+                if (glyph.y != span.baseline || glyph.x < box.x || glyph.x >= box.x + box.w) continue;
+                first = std::min(first, glyph.x);
+                last = std::max(last, glyph.x + glyph.advance);
+            }
+            assert(std::abs(first - span.x) < .01f && last > first);
+            float left = first - box.x, right = box.x + box.w - last;
+            if (j % 5 == 0) assert(std::abs(left - right) < .01f);
+            if (j % 5 == 2 || j % 5 == 3) assert(std::abs(right - (page.textSpans[1].x - page.rects[1].x)) < .01f);
+        }
+    }
+    mdTable.blocks.front().rows.resize(4);
+    Document consecutive = mdTable;
+    consecutive.blocks.push_back(mdTable.blocks.front());
+    float firstRows = 0;
+    for (int row = 0; row < 4; ++row) firstRows += pages[0].rects.at(row * 5).h;
+    tableOpts.pageHeight = int(96 + firstRows + opts.fontSize * .45 + pages[0].rects[0].h + 5);
+    const auto two = HorizontalLayout(tableOpts, fonts, &log).run(consecutive);
+    assert(two.pages.size() == 2 && two.pages[0].rects.size() == 20 && two.pages[1].rects.size() == 20);
+    Document section;
+    assert(parseMarkdownFromString("### Summary\n", &section));
+    mdTable.blocks.push_back(section.blocks.front());
+    auto& image = mdTable.images.emplace_back();
+    image.width = 1920;
+    image.height = 480;
+    auto& chart = mdTable.blocks.emplace_back();
+    chart.kind = BlockKind::Image;
+    chart.imageIndex = 0;
+    tableOpts.pageHeight = 420;
+    const auto report = HorizontalLayout(tableOpts, fonts, &log).run(mdTable);
+    assert(report.pages.size() == 2 && report.pages[0].rects.size() == 20);
+    assert(report.headings.at(0).pageIndex0 == 1 && report.pages[1].images.size() == 1);
+    assert(report.blockPageIndex.at(1) == report.blockPageIndex.at(2));
+
+    fz_context* ctx = fz_new_context(nullptr, nullptr, 0);
+    assert(ctx);
+    int size = 0, index = 0;
+    const auto* bytes = fz_lookup_cjk_font(ctx, FZ_ADOBE_GB, &size, &index);
+    FontFace cjk;
+    assert(bytes && cjk.openFromMemory(bytes, size, index));
+    fz_drop_context(ctx);
+    fonts.regular = &cjk;
+    tableOpts.pageWidth = 286;
+    Document chinese;
+    assert(parseMarkdownFromString("|说明|\n|---|\n|整理阅读材料，检查章节顺序|\n|请确认所有内容无误|\n", &chinese));
+    const auto result = HorizontalLayout(tableOpts, fonts, &log).run(chinese);
+    const auto& spans = result.pages.at(0).textSpans;
+    assert(spans.size() == 5 && spans[1].utf8 == "整理阅读材料，" && spans[2].utf8 == "检查章节顺序");
+    assert(spans[3].utf8 + spans[4].utf8 == "请确认所有内容无误" && spans[4].utf8.size() >= 6);
+}
+
 void bilingualGrid() {
     fz_context* ctx = fz_new_context(nullptr, nullptr, 0);
     assert(ctx);
@@ -208,6 +279,7 @@ void bilingualGrid() {
     opts.fontSize = 20;
     opts.marginTop = opts.marginBottom = opts.marginLeft = opts.marginRight = 48;
     Recorder log;
+    markdownTables(opts, fonts, log);
     Document doc;
     doc.blocks.push_back(grid(2));
     doc.blocks[0].rowsDst[0].cells[0].runs[0].text += " translation wrapping over at least two lines";
@@ -235,8 +307,6 @@ void bilingualGrid() {
     auto wide = HorizontalLayout(opts, fonts, &log).run(doc);
     assert(!wide.pages.empty() && log.messages.find("stacked") != std::string::npos);
     assert(wide.pages.front().rects.at(20).y > wide.pages.front().rects.at(0).y);
-    // A display fraction keeps its numerator and denominator on opposite
-    // sides of a real rule, also inside a right-to-left vertical book.
     Document equation;
     assert(parseMarkdownFromString(R"($$\frac{a^2}{\frac{b}{c}}$$)", &equation));
     auto checkFormula = [](const LayoutResult& layout) {
@@ -326,8 +396,6 @@ void linkedMath(const Files& files) {
     const std::string markup = R"([$x^2$](first) and [see \(z_3\)](second))";
     assert(parseMarkdownFromString(markup, &md));
     check(md, markup);
-    // A link-like substring in math, code, or escaped prose is part of
-    // the label. Only the closing bracket outside those spans ends it.
     std::vector<InlineRun> labels;
     decodeBilingualRuns(R"([\(G[t](v)\)](one) [`y](z)`](two) [\$q\](r)](three))", labels);
     assert(labels.size() == 5 && labels[0].mathSource == R"(\(G[t](v)\))" &&
@@ -468,7 +536,7 @@ Keep this paragraph.
     assert(extracted["blocks"][0]["text"] == R"(\frac{x}{y})");
 #endif
 }
-}  // namespace
+}
 
 int main() {
     Files files;

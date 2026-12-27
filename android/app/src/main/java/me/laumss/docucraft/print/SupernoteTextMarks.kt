@@ -10,22 +10,18 @@ import java.io.File
 import java.io.RandomAccessFile
 import org.json.JSONObject
 
-/** Text-selection annotations live in the current mark-file feature record, separately from ink pages. */
 internal object SupernoteTextMarks {
     data class Rect(val x0: Float, val y0: Float, val x1: Float, val y1: Float)
     data class Mark(val page: Int, val type: Int, val rgb: Int, val opacity: Float,
                     val id: String, val contents: String, val rects: List<Rect>)
     data class Snapshot(val present: Boolean, val marks: List<Mark>)
 
-    /** Same PDF-space appearance geometry as MuPDF's Highlight / Underline annotations. */
     fun draw(canvas: Canvas, marks: List<Mark>) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val path = Path()
         for (mark in marks) {
             paint.color = 0xff000000.toInt() or mark.rgb
             paint.alpha = (mark.opacity * 255).toInt().coerceIn(0, 255)
-            // For the binary-channel export palette, DARKEN matches multiply
-            // colour blending while preserving the opaque PDF destination.
             paint.xfermode = if (mark.type == 0) PorterDuffXfermode(PorterDuff.Mode.DARKEN) else null
             paint.style = if (mark.type == 0) Paint.Style.FILL else Paint.Style.STROKE
             for (rect in mark.rects) {
@@ -48,30 +44,68 @@ internal object SupernoteTextMarks {
         }
     }
 
+    private fun RandomAccessFile.uint(): Long = Integer.toUnsignedLong(Integer.reverseBytes(readInt()))
+
+    private fun RandomAccessFile.block(offset: Long, limit: Long = 64L * 1024 * 1024): String {
+        require(offset >= 0 && offset <= length() - 4) { "Invalid mark record offset" }
+        seek(offset)
+        val size = uint()
+        require(size <= limit && size <= length() - filePointer) { "Invalid mark record size" }
+        val bytes = ByteArray(size.toInt())
+        readFully(bytes)
+        return bytes.toString(Charsets.UTF_8)
+    }
+
+    private fun RandomAccessFile.footerOffset(): Long {
+        require(length() >= 12) { "Truncated Supernote mark file" }
+        seek(length() - 8)
+        val magic = ByteArray(4).also { readFully(it) }
+        require(magic.contentEquals("tail".toByteArray())) { "Unsupported Supernote mark footer" }
+        return uint()
+    }
+
+    private val footerEntry = Regex("<(PAGE[1-9][0-9]*|DIRTY|FILE_FEATURE):([0-9]+)>")
+
+    fun pageRecords(file: File): Set<Int>? = try {
+        RandomAccessFile(file, "r").use { input ->
+            val header = ByteArray(24).also { input.readFully(it) }
+            if (header.decodeToString() != "markSN_FILE_VER_20260016") return null
+            val offset = input.footerOffset()
+            val footer = input.block(offset, 1024 * 1024L)
+            if (input.filePointer != input.length() - 8) return null
+            val pages = mutableSetOf<Int>()
+            var feature = false
+            var pos = 0
+            while (pos < footer.length) {
+                val entry = footerEntry.matchAt(footer, pos) ?: return null
+                pos = entry.range.last + 1
+                val key = entry.groupValues[1]
+                if (key == "DIRTY") continue
+                val address = entry.groupValues[2].toLongOrNull() ?: return null
+                if (address !in 24L..(offset - 4)) return null
+                if (key == "FILE_FEATURE") feature = true
+                else pages.add((key.substring(4).toIntOrNull() ?: return null) - 1)
+            }
+            pages.takeIf { feature && it.isNotEmpty() }
+        }
+    } catch (_: java.io.IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
     fun read(file: File): Snapshot {
         if (!file.isFile) return Snapshot(false, emptyList())
         RandomAccessFile(file, "r").use { input ->
-            require(input.length() >= 12) { "Truncated Supernote mark file" }
-            fun uint(): Long = Integer.toUnsignedLong(Integer.reverseBytes(input.readInt()))
-            fun block(offset: Long): String {
-                require(offset >= 0 && offset <= input.length() - 4) { "Invalid mark record offset" }
-                input.seek(offset)
-                val size = uint()
-                require(size <= 64L * 1024 * 1024 && size <= input.length() - input.filePointer) { "Invalid mark record size" }
-                val bytes = ByteArray(size.toInt())
-                input.readFully(bytes)
-                return bytes.toString(Charsets.UTF_8)
-            }
             fun pointer(record: String, key: String): Long? =
-                Regex("<$key:(\\d+)>").find(record)?.groupValues?.get(1)?.toLong()
-            input.seek(input.length() - 8)
-            val magic = ByteArray(4).also { input.readFully(it) }
-            require(magic.contentEquals("tail".toByteArray())) { "Unsupported Supernote mark footer" }
-            val footer = block(uint())
+                Regex("<$key:([0-9]+)>").find(record)?.groupValues?.get(1)?.toLong()
+            val footer = input.block(input.footerOffset())
             val feature = pointer(footer, "FILE_FEATURE") ?: error("Mark feature record missing")
-            val highlight = pointer(block(feature), "HIGHLIGHTINFO") ?: 0
+            val highlight = pointer(input.block(feature), "HIGHLIGHTINFO") ?: 0
             if (highlight == 0L) return Snapshot(true, emptyList())
-            val encoded = block(highlight)
+            val encoded = input.block(highlight)
             if (encoded.isBlank()) return Snapshot(true, emptyList())
             return Snapshot(true, parse(String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)))
         }
@@ -99,7 +133,6 @@ internal object SupernoteTextMarks {
                     }
                 }
                 if (rects.isEmpty()) continue
-                // Match DocumentExportMupdf's export palette; PDF points already include text positioning.
                 val color = entry.optInt("colorType", if (type == 0) 0 else 4)
                 val rgb = when (color) { 0 -> 0xffff00; 1 -> 0x00ff00; 2 -> 0xff0000; 3 -> 0x0000ff; else -> 0x000000 }
                 val opacity = if (type == 1) 1f else when (color) { 0, 1 -> .4f; 2 -> .31f; 3 -> .5f; else -> .3f }

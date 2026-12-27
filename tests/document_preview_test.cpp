@@ -37,7 +37,6 @@ fs::path tempDir(const char* tag) {
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 }
 
-// One CJK font file for every fixture (MuPDF's built-in Han font).
 fs::path gFontDir;
 fs::path gFont;
 
@@ -78,7 +77,6 @@ struct Fixture {
         return path;
     }
 
-    // A raster PDF with a text layer, several pages long.
     fs::path pdf() const {
         std::string text;
         for (int i = 0; i < 40; ++i)
@@ -129,7 +127,6 @@ int dark(const Pixels& p) {
     return (int)std::count_if(p.begin(), p.end(), [](uint8_t v) { return v < 150; });
 }
 
-// Dark pixels of a W x H preview inside [x0, x1) x [y0, y1).
 int dark(const Pixels& p, int x0, int y0, int x1, int y1) {
     int n = 0;
     for (int y = y0; y < y1; ++y)
@@ -137,8 +134,6 @@ int dark(const Pixels& p, int x0, int y0, int x1, int y1) {
     return n;
 }
 
-// A book-spread sheet is two portrait pages side by side (2W x H). Fitted
-// into the portrait preview buffer it fills the middle half of the height.
 void assertSheet(const Pixels& p) {
     assert(dark(p, 0, 0, W, H / 4 - 4) == 0 && dark(p, 0, H * 3 / 4 + 4, W, H) == 0);
     assert(dark(p, 0, H / 4, W / 2, H * 3 / 4) > 100);
@@ -363,8 +358,6 @@ void rasterUnitsDiffer() {
     assert(page(pdf, opts, 0, 0, &first) == full);
 }
 
-// Page-image book spread: a preview unit is one output sheet holding two
-// source pages, so the outline counts sheets and names the pages they hold.
 void rasterSpreadPreviewsSheets() {
     Fixture f;
     const auto pdf = f.pdf();
@@ -411,8 +404,6 @@ void rasterSpreadPreviewsSheets() {
     assert(parses() == loaded);
 }
 
-// Flowing text with a book spread: each preview page of a chapter is a sheet
-// of two leaves, and a leaf has the size of a normal page.
 void reflowSpreadPreviewsSheets() {
     Fixture f;
     std::string text = "# 第一章\n\n";
@@ -426,11 +417,24 @@ void reflowSpreadPreviewsSheets() {
     assert(leaves >= 3);
     assert(sheets == (leaves + 1) / 2);
     assertSheet(sheet);
-    opts["spreadGap"] = -10;
-    const auto overlap = page(md, opts, 0, 0, &sheets);
-    assert(overlap != sheet);
+    opts["marginLeft"] = opts["marginRight"] = 40;
+    auto narrow = opts;
+    narrow["pageWidth"] = 384;
+    int narrowSheets = 0;
+    const auto expected = page(md, narrow, 0, 0, &narrowSheets);
+    opts["spreadGap"] = -20;
+    assert(page(md, opts, 0, 0, &sheets) == expected);
+    assert(sheets == narrowSheets);
     opts["spreadLeftOnTop"] = true;
-    assert(page(md, opts, 0, 0, &sheets) != overlap);
+    assert(page(md, opts, 0, 0, &sheets) == expected);
+    const auto out = f.dir / "narrow.pdf";
+    const auto images = f.dir / "images";
+    opts["pageImageDir"] = images.u8string();
+    assert(ink_convert(md.u8string().c_str(), out.u8string().c_str(), opts.dump().c_str(),
+                       "narrow", nullptr, nullptr, nullptr, nullptr) == INK_OK);
+    assert(pdfPageCount(out) == narrowSheets);
+    const auto manifest = json::parse(std::ifstream(fs::directory_iterator(images)->path() / "manifest.json"));
+    assert(manifest.at("leafWidth") == 384 && manifest.value("spreadGap", 0) == 0);
 }
 
 void notePreviewWindow() {
@@ -503,7 +507,10 @@ void noteRegionsAndSpreadExport() {
                 assert(previewPage(source.u8string().c_str(), opts.dump().c_str(), "bounds",
                     0, 0, W, H, preview.data(), W, &count, nullptr, fitted) == INK_OK);
                 assert(std::abs(fitted[0] - fitted[1] * (box.x1-box.x0) / H) < 2);
-            } else assert(box.x1 - box.x0 == W * (200 + gap) / 100);
+            } else {
+                const int width = gap < 0 ? 2 * 432 : 2 * W + 48;
+                assert(box.x1 - box.x0 == width);
+            }
             fz_drop_page(ctx, first);
             fz_drop_document(ctx, doc);
             fz_drop_context(ctx);
@@ -631,7 +638,6 @@ void comicImageUnits() {
     const auto left = page(cbz, split, 2, 1, &count);
     assert(count == 2 && right != left);
 
-    // Joined pages: both source images of a spread show the same sheet.
     const auto spreads = comicArchive(f, "spreads.cbz", {{300, 400}, {300, 400}, {300, 400}});
     auto joined = f.opts;
     joined["comicSpread"] = 2;
@@ -670,12 +676,10 @@ void comicOutlineReportsEmptyForImagelessSources() {
     const auto j = outline(blank, opts);
     assert(j.at("kind") == "pages" && j.at("units").empty());
 
-    // Formal conversion still refuses an imageless PDF instead of writing an empty archive.
     const fs::path out = f.dir / "out.cbz";
     assert(ink_convert(blank.u8string().c_str(), out.u8string().c_str(), opts.dump().c_str(),
                        "empty-comic-pdf", nullptr, nullptr, nullptr, nullptr) == INK_ERR_PARSE);
 
-    // Corrupt PDFs still fail to parse rather than looking like an empty comic.
     const fs::path corrupt = f.write("corrupt.pdf", "not a pdf");
     char* outJson = nullptr;
     assert(ink_preview_outline(corrupt.u8string().c_str(), opts.dump().c_str(), "corrupt",
@@ -685,7 +689,6 @@ void comicOutlineReportsEmptyForImagelessSources() {
 #endif
 
 #if DOCUCRAFT_TEST_EPUB
-// An EPUB whose spine lists the given XHTML files in order.
 fs::path writeEpub(const fs::path& epub, const std::vector<std::pair<std::string, std::string>>& files) {
     ZipWriter zip;
     assert(zip.open(epub));
@@ -911,7 +914,6 @@ void epubChapterLaysOutSpineDocument() {
     int first = 0, second = 0;
     page(epub, f.opts, 0, 0, &first);
     const auto mupdf = page(epub, f.opts, 1, 0, &second);
-    // Only the chapter's own spine document is laid out.
     assert(first == 1 && second >= 2 && dark(mupdf) > 100);
     auto legacy = f.opts;
     legacy["epubEngine"] = "legacy";
@@ -919,7 +921,6 @@ void epubChapterLaysOutSpineDocument() {
     assert(page(epub, legacy, 1, 0, &count) != mupdf && count >= 2);
 }
 
-// Two chapters in one XHTML file: each unit shows its own chapter.
 void epubUnitsSharingFileDiffer() {
     Fixture f;
     const fs::path epub = writeEpub(f.dir / "shared.epub", {
@@ -973,7 +974,6 @@ void previewDrawsEstimatedFooter() {
     assert(!bottomBandHasFooter(plain));
     assert(bottomBandHasFooter(drawn));
 
-    // Chapter 2 advances the estimated footer progress relative to chapter 1.
     const auto ch2 = page(path, withFooter, 1, 0, &countOn);
     assert(bottomBandHasFooter(ch2));
     auto countFill = [](const Pixels& p) {
@@ -1003,7 +1003,7 @@ void previewDrawsEstimatedFooter() {
 #endif
 }
 
-}  // namespace
+}
 
 int main() {
     writeFont();

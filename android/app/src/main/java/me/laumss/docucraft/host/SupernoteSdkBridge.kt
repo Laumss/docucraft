@@ -16,13 +16,6 @@ import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.PluginIdentity
 import me.laumss.docucraft.common.Strings
 
-/**
- * Kotlin-facing access to the SDK objects already loaded by PluginHost.
- *
- * Simple SDK calls enter HostCommonAPI with the current PluginAppAPI context.
- * Element calls retain their native List<Element> representation through the
- * renderer and use a priority queue to keep host trail-cache ownership clear.
- */
 class SupernoteSdkBridge(
     internal val reactContext: ReactApplicationContext,
 ) {
@@ -33,6 +26,8 @@ class SupernoteSdkBridge(
         private const val TRAIL_CACHE_RETRY_MS = 250L
         private const val TRAIL_CACHE_RETRY_COUNT = 60
         private const val PREVIEW_CACHE_RETRIES = 4
+        private const val PREVIEW_ELEMENT_TIMEOUT_MS = 12_000L
+        private const val ELEMENT_TIMEOUT_MS = 60_000L
         private const val HOST_API_CLASS = "com.ratta.supernote.pluginlib.api.HostCommonAPI"
         private const val HOST_CALLBACK_CLASS =
             "com.ratta.supernote.pluginlib.callback.RequestHostCallback"
@@ -50,8 +45,6 @@ class SupernoteSdkBridge(
     internal val renderExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread({ PluginIdentity.claim(); runnable.run() }, "DocuCraft-vector-render").apply { isDaemon = true }
     }
-    // PNG encoding of a rendered page runs here so renderExecutor is free for
-    // the next page while the previous one compresses.
     internal val compressExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread({ PluginIdentity.claim(); runnable.run() }, "DocuCraft-png-encode").apply { isDaemon = true }
     }
@@ -62,7 +55,6 @@ class SupernoteSdkBridge(
     @Volatile internal var closed = false
         private set
 
-    /** Generic host Ratta confirmation dialog (returns true when the confirm button is tapped). */
     fun showConfirmDialog(
         message: String,
         cancelLabel: String,
@@ -72,11 +64,10 @@ class SupernoteSdkBridge(
         invokePromise(
             "NativeUIUtils",
             "showRattaDialog",
-            listOf(message, cancelLabel, confirmLabel, true),
+            listOf(message, cancelLabel, confirmLabel, false),
         ) { value, _ -> callback(value == true) }
     }
 
-    /** [confirmLabel] overrides the default file action label. */
     fun showOpenResultDialog(
         resultType: String,
         confirmLabel: String? = null,
@@ -94,12 +85,6 @@ class SupernoteSdkBridge(
         ) { value, error -> callback(value as? Boolean, error) }
     }
 
-    /**
-     * Opens the host's file manager at [path] through sn-plugin-lib's `RTNFileUtils.openFilePath`
-     * ("Open file path in file manager"; not in the public API reference). The SDK starts
-     * com.ratta.supernote.inbox/.explorer.FileManagerMainActivity with `only_open_file` = [path],
-     * `folder_path` = the host's current file and `source_type` = 2.
-     */
     fun openInFileManager(path: String, callback: (Boolean, String?) -> Unit) {
         invokePromise("RTNFileUtils", "openFilePath", listOf(path)) { value, error ->
             if (error != null) AppLog.w(TAG, "openFilePath($path): $error")
@@ -150,7 +135,6 @@ class SupernoteSdkBridge(
         ) { value, error -> callback(value == true, error) }
     }
 
-    /** Turns the reader's current document to [page0] (0-based): HostCommonAPI.jumpToPage. */
     fun jumpToPage(
         page0: Int,
         onSubmitted: () -> Unit,
@@ -179,7 +163,6 @@ class SupernoteSdkBridge(
         }
     }
 
-    /** Match Loominary's host compatibility: current hosts can expose a no-arg close. */
     fun closePluginView(onResult: (Boolean) -> Unit = {}) {
         val completed = AtomicBoolean(false)
         fun finish(success: Boolean) {
@@ -279,7 +262,6 @@ class SupernoteSdkBridge(
             return
         }
         try {
-            // Hold the page queue until host removal and local recycle complete.
             reactContext.runOnNativeModulesQueueThread {
                 try {
                     val pluginApp = pluginAppCache ?: getPluginApp()
@@ -308,13 +290,14 @@ class SupernoteSdkBridge(
         isCurrent: () -> Boolean = { true },
         cacheAttempt: Int = 0,
         cacheRetries: Int = TRAIL_CACHE_RETRY_COUNT,
+        elementFileRetried: Boolean = false,
         callback: (Any?, String?) -> Unit,
     ) {
         if (closed) return
         val elements = methodName == "getElements"
-        fun retry(next: Int, cache: Int, delay: Long) {
+        fun retry(next: Int, cache: Int, delay: Long, fileRetried: Boolean = elementFileRetried) {
             mainHandler.postDelayed({
-                callHost(methodName, args, retryForeground, next, onInvoked, isCurrent, cache, cacheRetries, callback)
+                callHost(methodName, args, retryForeground, next, onInvoked, isCurrent, cache, cacheRetries, fileRetried, callback)
             }, delay)
         }
         fun fail(message: String) {
@@ -329,8 +312,12 @@ class SupernoteSdkBridge(
                 postMain { callback(null, null) }
                 return@runNative
             }
-            // A host may respond synchronously then throw, or deliver a duplicate binder callback.
             val settled = AtomicBoolean(false)
+            val timeout = if (elements) Runnable {
+                if (settled.compareAndSet(false, true) && !closed) {
+                    callback(null, Strings.t("elements_timeout"))
+                }
+            } else null
             try {
                 val pluginApp = getPluginApp()
                 if (elements && pluginApp.javaClass.methods.firstOrNull {
@@ -364,20 +351,26 @@ class SupernoteSdkBridge(
                     when (method.name) {
                         "onResponse" -> {
                             if (settled.compareAndSet(false, true)) {
+                                timeout?.let(mainHandler::removeCallbacks)
                                 try {
                                     val response = values?.firstOrNull()?.let(::HostResponse)
                                     if (!invocationComplete.get()) immediateSuccess.set(response?.isSuccess == true)
                                     if (response?.isSuccess != true) {
                                         fail(response?.message ?: Strings.t("host_callback_empty"))
                                     } else {
-                                        // readElementFromFile must stay on the Binder callback thread.
                                         val result = if (elements) ElementFileResponse.read(pluginApp, response.result)
                                             else response.result
                                         postMain { callback(result, null) }
                                     }
                                 } catch (error: Throwable) {
                                     immediateSuccess.set(false)
-                                    fail(messageOf(error))
+                                    if (elements && error is MissingElementData && !elementFileRetried) {
+                                        AppLog.w(TAG, "getElements page=${args.first()} returned null, requesting a fresh file")
+                                        retry(attempt, cacheAttempt, TRAIL_CACHE_RETRY_MS, fileRetried = true)
+                                    } else {
+                                        if (elements) AppLog.w(TAG, "getElements page=${args.first()} decode failed", error)
+                                        fail(messageOf(error))
+                                    }
                                 }
                             }
                             null
@@ -388,10 +381,14 @@ class SupernoteSdkBridge(
                         else -> null
                     }
                 }
+                if (timeout != null) {
+                    mainHandler.postDelayed(timeout, if (retryForeground) ELEMENT_TIMEOUT_MS else PREVIEW_ELEMENT_TIMEOUT_MS)
+                }
                 hostMethod.invoke(host, *(listOf(pluginApp) + args + proxy).toTypedArray())
                 invocationComplete.set(true)
                 if (onInvoked != null && immediateSuccess.get() != false) postMain(onInvoked)
             } catch (error: Throwable) {
+                timeout?.let(mainHandler::removeCallbacks)
                 if (settled.compareAndSet(false, true)) fail(messageOf(error))
             }
         }

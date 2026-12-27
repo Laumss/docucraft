@@ -23,7 +23,6 @@ import me.laumss.docucraft.ui.widgets.VerticalSpacing
 import me.laumss.docucraft.ui.widgets.tabCards
 import kotlin.math.roundToInt
 
-/** Parameter cells share a single slider or choice strip below the matrix. */
 internal object FineTuneMatrix {
     private sealed class ControlSpec(val item: FineTuneItem, val label: String) {
         class Range(
@@ -112,7 +111,6 @@ internal object FineTuneMatrix {
             })
         }
 
-        // 2. Single Full-Width Shared Supernote Precision Slider (or Choice Bar)
         val stacked = colCount == 1
         sharedHost?.removeAllViews()
         if (activeSpec != null) {
@@ -431,7 +429,6 @@ internal object FineTuneMatrix {
         val dec1: (Int) -> String = { if (it % 10 == 0) "${it / 10}" else "${it / 10f}" }
         val dec2: (Int) -> String = { (it / 20f).toString() }
         val pdfMode = mode == Mode.PDF_RASTER
-        val leftOnTop = if (pdfMode) p.spreadLeftOnTop else c.spreadLeftOnTop
         return when (item) {
             FineTuneItem.NOTE_SIDE -> ControlSpec.Choice(item, label,
                 noteSides.map { t("note_$it") }, noteSides.indexOf(c.noteSide)) { i ->
@@ -446,7 +443,9 @@ internal object FineTuneMatrix {
                 },
             )
             FineTuneItem.SPREAD_GAP -> ControlSpec.Range(item, label,
-                if (pdfMode) p.spreadGap else c.spreadGap, -20..20, { "$it%" }) { n ->
+                if (pdfMode) p.spreadGap else c.spreadGap, -20..20, {
+                    if (!pdfMode && it < 0) "${t("leaf_width")} ${100 + it}%" else "$it%"
+                }) { n ->
                 edit(false) {
                     if (pdfMode) copy(pdf = pdf.copy(spreadGap = n))
                     else copy(convert = convert.copy(spreadGap = n))
@@ -454,11 +453,8 @@ internal object FineTuneMatrix {
             }
             FineTuneItem.SPREAD_TOP -> ControlSpec.Choice(item, label,
                 listOf(t("note_left"), t("note_right")),
-                if (leftOnTop) 0 else 1) { i ->
-                edit(true) {
-                    if (pdfMode) copy(pdf = pdf.copy(spreadLeftOnTop = i == 0))
-                    else copy(convert = convert.copy(spreadLeftOnTop = i == 0))
-                }
+                if (p.spreadLeftOnTop) 0 else 1) { i ->
+                edit(true) { copy(pdf = pdf.copy(spreadLeftOnTop = i == 0)) }
             }
             FineTuneItem.MARGIN_H -> ControlSpec.Range(item, label, tenths(c.marginH), 0..420, dec1) { n ->
                 edit(false) { copy(convert = convert.copy(marginH = n / 10f)) }

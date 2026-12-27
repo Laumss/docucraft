@@ -4,7 +4,6 @@ import me.laumss.docucraft.convert.Mode
 import me.laumss.docucraft.convert.usesBookSpread
 import kotlin.math.abs
 
-/** Settings inside the fine-tune matrix. */
 enum class FineTuneItem(val labelKey: String) {
     MARGIN_H("margin_h"),
     MARGIN_V("margin_v"),
@@ -34,7 +33,6 @@ enum class FineTuneItem(val labelKey: String) {
     COMIC_DITHER("comic_dither"),
 }
 
-/** Layout changes use the active preset. Shared font size and main font use the app defaults. */
 object FineTune {
     private val spreadItems = listOf(FineTuneItem.SPREAD_GAP, FineTuneItem.SPREAD_TOP)
 
@@ -48,7 +46,7 @@ object FineTune {
                 add(FineTuneItem.NOTE_SIDE)
                 add(FineTuneItem.NOTE_SIZE)
             }
-            if (settings.usesBookSpread(mode)) addAll(spreadItems)
+            if (settings.usesBookSpread(mode)) add(FineTuneItem.SPREAD_GAP)
         }
         Mode.PDF_RASTER -> buildList {
             add(FineTuneItem.PDF_WEIGHT)
@@ -144,7 +142,7 @@ object FineTune {
         FineTuneItem.NOTE_SIDE -> s.convert.noteSide
         FineTuneItem.NOTE_SIZE -> s.convert.notePercent to s.convert.noteGap
         FineTuneItem.SPREAD_GAP -> if (mode == Mode.PDF_RASTER) s.pdf.spreadGap else s.convert.spreadGap
-        FineTuneItem.SPREAD_TOP -> if (mode == Mode.PDF_RASTER) s.pdf.spreadLeftOnTop else s.convert.spreadLeftOnTop
+        FineTuneItem.SPREAD_TOP -> s.pdf.spreadLeftOnTop
         FineTuneItem.MARGIN_H -> s.convert.marginH
         FineTuneItem.MARGIN_V -> s.convert.marginV
         FineTuneItem.LINE_HEIGHT -> with(s.convert) { if (vertical) verticalSpacing to paragraph else lineHeight }

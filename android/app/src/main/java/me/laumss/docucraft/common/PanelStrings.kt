@@ -101,6 +101,7 @@ internal val panelWords = mapOf(
     "preset_layout" to Words("布局效果", "Layout", "版面效果", "レイアウト"),
     "preset_plain" to Words("常规", "Standard", "一般", "標準"),
     "spread_gap" to Words("双页间距", "Page gap", "雙頁間距", "ページ間隔"),
+    "leaf_width" to Words("页宽", "Width", "頁寬", "ページ幅"),
     "spread_top" to Words("重叠时置顶", "On top", "重疊時置頂", "前面のページ"),
     "note_auto" to Words("随纸张", "By page", "隨紙張", "用紙連動"),
     "note_auto_hint" to Words("竖页在下，横页在右", "Bottom on portrait pages, right on landscape pages", "直頁在下，橫頁在右", "縦長は下、横長は右"),

@@ -60,38 +60,34 @@ double blockEstimateWeight(const Block& b) {
 
 #endif
 
-// One parse of the input file.
 struct PreviewParse {
     bool comic = false;
-    std::shared_ptr<const ComicDocument> images;   // comic: source images
-    std::shared_ptr<const Document> doc;           // flow document or one PDF page
+    std::shared_ptr<const ComicDocument> images;
+    std::shared_ptr<const Document> doc;
 #if DOCUCRAFT_HAS_TEXT_MODE
-    // Flow units; firstBlock..lastBlock is the unit's own range, without the
-    // sections after it. Markdown, bilingual inputs and individual PDF pages use one unit.
     std::vector<SourceSection> units;
-    std::vector<double> footerWeights;  // cumulative at unit boundaries
+    std::vector<double> footerWeights;
 #endif
-    bool textless = false;   // PDF page without text layer or OCR text
+    bool textless = false;
     EpubPreview epub;
-    bool epubMath = false;   // EPUB with math markup: legacy layout (as in dispatch.cpp)
+    bool epubMath = false;
     std::string pdfIdentity;
     int pdfPage = -1;
-    int pdfTotalPages = 0;   // PDF reflow: source document page count for footer estimate
+    int pdfTotalPages = 0;
 };
 
-// One laid-out unit.
 struct PreviewUnit {
-    std::mutex use;   // one render at a time (the MuPDF engine is not thread-safe)
+    std::mutex use;
 #if DOCUCRAFT_HAS_TEXT_MODE
-    std::shared_ptr<const Document> source;   // pictures and embedded fonts
-    Document doc;                             // unit blocks and any deferred EPUB pictures
+    std::shared_ptr<const Document> source;
+    Document doc;
     LayoutResult layout;
     int firstPage = 0;
     bool morePages = false;
     LoadedFontBytes fonts;
-    std::unique_ptr<MupdfEpubEngine> engine;  // EPUB through MuPDF: the spine document
+    std::unique_ptr<MupdfEpubEngine> engine;
 #endif
-    std::vector<Bitmap8> pages;               // PDF page images, comic sheets
+    std::vector<Bitmap8> pages;
 };
 
 PreviewCache& PreviewCache::instance() {
@@ -128,14 +124,11 @@ std::shared_ptr<const PreviewParse> PreviewCache::parse(const std::string& key) 
 void PreviewCache::storeParse(const std::string& key, std::shared_ptr<const PreviewParse> value,
                               uint64_t generation) {
     ++parses_;
-    // Released after the lock: freeing a large document takes a while.
     ParseList retired;
     std::shared_ptr<PreviewUnit> oldUnit;
     std::lock_guard<std::mutex> guard(mutex_);
     if (generation != generation_) return;
     retired.swap(parsed_);
-    // The second visible PDF page must not evict the first on every edit.
-    // Keep two pages on each side of the current pair, loaded on demand.
     if (value->pdfPage >= 0) {
         const int first = (value->pdfPage / 2) * 2 - 2;
         for (auto& entry : retired) {
@@ -146,7 +139,6 @@ void PreviewCache::storeParse(const std::string& key, std::shared_ptr<const Prev
         }
     }
     parsed_.emplace_back(key, std::move(value));
-    // A unit laid out from another parse would keep that document alive.
     if (unitKey_.compare(0, key.size(), key) != 0) {
         oldUnit.swap(unit_);
         unitKey_.clear();
@@ -179,7 +171,6 @@ std::vector<PdfOcrRequest> previewOcrPlan(const Options& opts, const std::string
     if (opts.pdfOcr) {
         PdfOcrRequest preview = formal;
         preview.compute = true;
-        // Empty keeps the results in memory; never the conversion cache.
         preview.cacheDir = fs::u8path(opts.previewOcrCacheDir);
         plan.push_back(std::move(preview));
     }
@@ -190,7 +181,6 @@ namespace {
 
 using nlohmann::json;
 
-// Do not forward arbitrary parser messages: they can contain archive paths or book text.
 class PreviewLogger final : public Logger {
 public:
     PreviewLogger(const char* job, PreviewTrace trace) : job_(job), trace_(trace) {}
@@ -224,10 +214,10 @@ struct Request {
     Options opts;
     bool epubOpening = false;
     bool noteWindow = false;
-    std::string optionsJson;  // as sent: identical JSON, identical pixels
+    std::string optionsJson;
     const char* jobId = nullptr;
     PreviewLogger* log = nullptr;
-    std::string identity;  // file identity (path, mtime, size) + sourceIdentity
+    std::string identity;
 };
 
 bool validSize(int width, int height) {
@@ -281,7 +271,6 @@ ink_status_t pdfPageCount(const fs::path& input, int* count) {
     return status;
 }
 
-// Checks `index` against the unit's page count, which is stored either way.
 ink_status_t pickPage(int pages, int index, int* count) {
     *count = pages;
     return pages == 0 || (index >= 0 && index < pages) ? INK_OK : INK_ERR_INVALID_OPTIONS;
@@ -323,7 +312,7 @@ ink_status_t loadParse(const Request& r, const Options& opts, const std::string&
         } else
 #endif
         {
-            status = parseComicInput(r.input, images.get(), r.log, /*allowEmpty=*/true);
+            status = parseComicInput(r.input, images.get(), r.log, true);
         }
         r.log->event("comic.parse status=%d images=%zu unreadable=%d", (int)status,
                      images->pages.size(), r.log->unreadable);
@@ -336,7 +325,6 @@ ink_status_t loadParse(const Request& r, const Options& opts, const std::string&
     {
 #if DOCUCRAFT_HAS_TEXT_MODE
         auto doc = std::make_shared<Document>();
-        // PDF: one page (Options::pdfPreviewSourcePage), OCR by previewOcrPlan.
         PdfOcrText ocr;
         std::string ocrKey;
         if (!loadPdfOcrForParse(r.input, opts, r.jobId, nullptr, nullptr, r.log, &ocr, &ocrKey))
@@ -346,8 +334,6 @@ ink_status_t loadParse(const Request& r, const Options& opts, const std::string&
         if (currentJobCancelled()) return INK_ERR_CANCELLED;
         if (status != INK_OK) return status;
         const int n = (int)doc->blocks.size();
-        // Markdown headings mark the outline, not page boundaries. Lay out
-        // the full document as in the text conversion pipeline.
         if (ext == ".pdf" || ext == ".md" || ext == ".markdown" || isBilingualJson(r.input)) {
             parsed->units.push_back({ext == ".pdf" ? std::string{} : doc->title, 1, 0, n - 1});
             if (ext == ".pdf") {
@@ -373,7 +359,6 @@ ink_status_t loadParse(const Request& r, const Options& opts, const std::string&
             double weight = 0;
             int block = 0;
             for (size_t i = 0; i < sections.size(); ++i) {
-                // Estimate once per parse, never walk the book on each page.
                 while (block < n && block < sections[i].firstBlock)
                     weight += blockEstimateWeight(doc->blocks[block++]);
                 parsed->footerWeights.push_back(weight);
@@ -409,7 +394,6 @@ size_t codepoints(const std::string& s) {
     return (size_t)std::count_if(s.begin(), s.end(), [](char c) { return ((unsigned char)c & 0xC0) != 0x80; });
 }
 
-// Text of the unit's own blocks.
 size_t unitChars(const Document& doc, const SourceSection& unit) {
     size_t chars = 0;
     for (int i = std::max(0, unit.firstBlock); i <= unit.lastBlock && i < (int)doc.blocks.size(); ++i) {
@@ -421,8 +405,6 @@ size_t unitChars(const Document& doc, const SourceSection& unit) {
     return chars;
 }
 
-// The unit's blocks for layout. Pictures keep their index and size; their
-// bytes stay in the parsed document, which the renderer reads.
 Document unitDocument(const Document& src, const SourceSection& unit) {
     Document doc;
     doc.title = src.title;
@@ -445,8 +427,6 @@ Document unitDocument(const Document& src, const SourceSection& unit) {
     return doc;
 }
 
-// The conversion's fonts for one unit. Embedded font bytes stay in the parsed
-// document. log: null after the first open of a unit, to warn once.
 bool openPreviewFonts(const LoadedFontBytes& bytes, const std::shared_ptr<const Document>& doc,
                       Logger* log, TextFonts* out) {
     std::vector<FontBytes> embedded;
@@ -456,8 +436,6 @@ bool openPreviewFonts(const LoadedFontBytes& bytes, const std::shared_ptr<const 
     return openTextFonts(bytes, *doc, embedded, log, out);
 }
 
-// The spine document the unit is, or "" when the unit shares its file with
-// another unit or spans several: MuPDF lays out whole files only.
 std::string wholeSpineDocument(const Document& doc, const SourceSection& unit) {
     const int first = unit.firstBlock, last = unit.lastBlock, n = (int)doc.blocks.size();
     if (first < 0 || last < first || last >= n) return {};
@@ -481,8 +459,6 @@ struct FooterEstimate {
     int total = 0;
 };
 
-// Estimates the book-level (page, total) for a previewed slice so turning on
-// footerProgress immediately previews the progress bar and page numbers.
 FooterEstimate estimatePreviewFooter(const PreviewParse& parsed, int unitIndex,
                                      int pageIndex, int unitPages,
                                      int pdfSourcePage = -1, int pdfTotalPages = 0) {
@@ -514,8 +490,6 @@ FooterEstimate estimatePreviewFooter(const PreviewParse& parsed, int unitIndex,
     return {page, total};
 }
 
-// The spine document holding the unit's first block, laid out by MuPDF as in
-// the conversion. INK_ERR_PARSE: MuPDF cannot open it, use the legacy layout.
 ink_status_t mupdfUnit(const Request& r, const Options& eff, const std::string& key,
                        const PreviewParse& parsed, int unitIndex,
                        const std::string& spinePath, int pageIndex, Bitmap8* out, int* count) {
@@ -527,7 +501,7 @@ ink_status_t mupdfUnit(const Request& r, const Options& eff, const std::string& 
         auto fresh = std::make_shared<PreviewUnit>();
         fresh->engine = std::make_unique<MupdfEpubEngine>();
         const bool opened = fresh->engine->open(r.input, eff, r.log, spinePath);
-        fresh->engine->setLogger(nullptr);   // the logger belongs to this call
+        fresh->engine->setLogger(nullptr);
         if (currentJobCancelled()) return INK_ERR_CANCELLED;
         if (!opened) return INK_ERR_PARSE;
         cache.storeUnit(key, fresh, generation);
@@ -584,8 +558,6 @@ ink_status_t mupdfUnit(const Request& r, const Options& eff, const std::string& 
     return INK_OK;
 }
 
-// A flow unit (or one PDF page in text reflow): the conversion's options
-// and layout, the unit's blocks only.
 ink_status_t flowUnit(const Request& r, const Options& base, const std::string& key,
                       const std::shared_ptr<const PreviewParse>& parsed, int unitIndex,
                       int pageIndex, Bitmap8* out, int* count,
@@ -636,8 +608,6 @@ ink_status_t flowUnit(const Request& r, const Options& base, const std::string& 
             convertDocumentZh(&fresh->doc, eff.zhConvert);
         }
 #if DOCUCRAFT_HAS_EPUB
-        // MuPDF reads its own resources. Only the legacy layout needs the
-        // dimensions and bytes of the pictures in this particular section.
         if (!parsed->epub.imagePaths.empty()) {
             ZipReader zip;
             bool opened = false;
@@ -676,7 +646,6 @@ ink_status_t flowUnit(const Request& r, const Options& base, const std::string& 
                 fresh->layout = layout.run(content);
             }
         }
-        // Layout stops early on cancel; a partial result is not kept.
         if (currentJobCancelled()) return INK_ERR_CANCELLED;
         cache.storeUnit(unitKey, fresh, generation);
         unit = std::move(fresh);
@@ -692,7 +661,6 @@ ink_status_t flowUnit(const Request& r, const Options& base, const std::string& 
         est = estimatePreviewFooter(*parsed, unitIndex, pageIndex, *count,
                                     pdfSourcePage, pdfTotalPages);
     }
-    // Android's opt-in window hides the denominator until the end is known.
     if (unit->morePages) *count = INT_MAX;
     const auto& pictures = parsed->epub.imagePaths.empty() ? unit->source->images : unit->doc.images;
     return raster.render(unit->layout.pages[(size_t)pageIndex], out, &pictures,
@@ -700,12 +668,10 @@ ink_status_t flowUnit(const Request& r, const Options& base, const std::string& 
                ? INK_OK : INK_ERR_RENDER;
 }
 
-// One source page of a PDF in text reflow, OCR as in previewOcrPlan.
 ink_status_t pdfTextUnit(const Request& r, int unit, int pageIndex, Bitmap8* out, int* count) {
     Options opts = r.opts;
     opts.pdfMode = PdfMode::Reflow;
     opts.pdfPreviewSourcePage = unit;
-    // OCR results depend on cache contents; the parse key only on asking for OCR.
     const std::string key = parseKey(r, opts) + (opts.pdfOcr ? "|ocr" : "");
     std::shared_ptr<const PreviewParse> parsed = PreviewCache::instance().parse(key);
     int totalPages = parsed ? parsed->pdfTotalPages : 0;
@@ -720,7 +686,6 @@ ink_status_t pdfTextUnit(const Request& r, int unit, int pageIndex, Bitmap8* out
     return flowUnit(r, opts, key, parsed, 0, pageIndex, out, count, unit, totalPages);
 }
 
-// One source page of a PDF in page-image mode (runPdfRasterReflow).
 ink_status_t pdfRasterUnit(const Request& r, int unit, int pageIndex, Bitmap8* out, int* count) {
     auto& cache = PreviewCache::instance();
     const std::string key = r.identity + "|raster|" + std::to_string(unit) + "|" + r.optionsJson;
@@ -736,7 +701,7 @@ ink_status_t pdfRasterUnit(const Request& r, int unit, int pageIndex, Bitmap8* o
         opts.pdfPreviewSourcePage = unit;
         opts.pdfMaxOutputPages = 0;
         opts.pageImageDir.clear();
-        prepareTextOptions(opts, r.log);   // as dispatch.cpp does before the raster path
+        prepareTextOptions(opts, r.log, true);
         auto fresh = std::make_shared<PreviewUnit>();
         const ink_status_t rendered = renderPdfRasterPages(r.input, opts, r.jobId, r.log, &fresh->pages);
         if (currentJobCancelled()) return INK_ERR_CANCELLED;
@@ -752,10 +717,6 @@ ink_status_t pdfRasterUnit(const Request& r, int unit, int pageIndex, Bitmap8* o
 #endif
 
 #if DOCUCRAFT_HAS_COMIC && DOCUCRAFT_HAS_DITHER
-// The source image that shares a sheet with `unit` when pages are joined
-// (Options::comicSpread), or -1. Follows ComicSheets: the cover and pages
-// wider than tall stay alone, the others pair up in order. Blank pages
-// count as pages here.
 int spreadPartner(const ComicDocument& comic, int unit) {
     int pending = -1;
     for (int j = 0; j < (int)comic.pages.size() && j <= unit + 1; ++j) {
@@ -776,8 +737,6 @@ int spreadPartner(const ComicDocument& comic, int unit) {
     return -1;
 }
 
-// Sheets the conversion makes from source image `unit` (with its partner
-// when pages are joined).
 ink_status_t comicUnit(const Request& r, const std::string& key,
                        const std::shared_ptr<const PreviewParse>& parsed, int unit,
                        int pageIndex, Bitmap8* out, int* count) {
@@ -885,20 +844,14 @@ bool isPdfRaster(const Request& r) {
     return lowerExt(r.input) == ".pdf" && !r.opts.comicMode && r.opts.pdfMode == PdfMode::Raster;
 }
 
-// Book spread as the conversion applies it (prepareTextOptions); `eff`
-// receives the leaf size and margins.
 bool bookSpread(const Request& r, Options* eff) {
     if (!r.opts.splitLandscape || r.opts.comicMode) return false;
     *eff = r.opts;
     if (isBilingualJson(r.input)) eff->bilingual = true;
-    prepareTextOptions(*eff, r.log);
+    prepareTextOptions(*eff, r.log, isPdfRaster(r));
     return eff->splitLandscape;
 }
 
-// One book-spread sheet. Page-image PDF: sheet `unit` holds source pages
-// 2*unit and 2*unit+1, one page each. Other inputs: page `pageIndex` of a
-// unit holds the unit's leaves 2*pageIndex and 2*pageIndex+1. The preview
-// pairs leaves within a unit; the conversion pairs them across the book.
 ink_status_t renderSheet(const Request& r, const Options& eff, int unit, int pageIndex,
                          Bitmap8* out, int* count) {
     Bitmap8 left, right;
@@ -942,7 +895,6 @@ ink_status_t outlineJson(const Request& r, std::string* text) {
         const ink_status_t status = pdfPageCount(r.input, &pages);
         if (status != INK_OK) return status;
 #if DOCUCRAFT_HAS_TEXT_MODE
-        // Page-image book spread: a unit is one sheet of two source pages.
         Options eff;
         if (isPdfRaster(r) && bookSpread(r, &eff)) pagesPerUnit = 2;
 #endif
@@ -996,7 +948,7 @@ void copyRows(const Bitmap8& page, int width, int height, uint8_t* gray, size_t 
         std::memcpy(gray + (size_t)y * stride, src->pixels.data() + (size_t)y * width, (size_t)width);
 }
 
-}  // namespace
+}
 
 ink_status_t previewOutline(const char* input, const char* optionsJson, const char* jobId,
                             char** outJson, PreviewTrace trace) try {
@@ -1043,7 +995,6 @@ ink_status_t previewPage(const char* input, const char* optionsJson, const char*
     *pageCount = count;
     if (status != INK_OK) return status;
     if (count == 0) {
-        // Nothing to show: white rows.
         for (int y = 0; y < height; ++y) std::memset(gray + (size_t)y * stride, 255, (size_t)width);
         return INK_OK;
     }
@@ -1058,4 +1009,4 @@ ink_status_t previewPage(const char* input, const char* optionsJson, const char*
     return INK_ERR_INTERNAL;
 }
 
-}  // namespace docucraft
+}

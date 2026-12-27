@@ -31,11 +31,6 @@
 
 namespace docucraft {
 
-// Font files are read into memory once per conversion and shared by the
-// layout face and every render worker's face. A face opened by path makes
-// FreeType read each glyph outline from the file on FT_Load_Glyph; on
-// Android's /storage/emulated/0 (FUSE) every such read is a slow round trip,
-// and the glyph cache only removes the repeats, not the first load per worker.
 FontBytes readFontFile(const std::string& path, Logger* log) {
     if (path.empty()) return nullptr;
     std::ifstream in(std::filesystem::u8path(path), std::ios::binary | std::ios::ate);
@@ -58,7 +53,7 @@ FontBytes wrapFontData(const std::vector<uint8_t>& data) {
 
 LoadedFontBytes loadFontBytes(const Options& o, Logger* log) {
     LoadedFontBytes f;
-    std::map<std::string, FontBytes> byPath;   // same file in two slots → one image
+    std::map<std::string, FontBytes> byPath;
     auto pick = [&](const std::vector<uint8_t>& data, const std::string& path) -> FontBytes {
         if (!data.empty()) return wrapFontData(data);
         if (path.empty()) return nullptr;
@@ -91,8 +86,6 @@ ink_status_t parseInput(const std::filesystem::path& in, Document* doc,
     std::string ext = lowerExt(in);
     bool parsed = false;
     if (isBilingualJson(in)) {
-        // Already clean text in both languages: no indent folding, no
-        // compact-text rules, no script conversion.
         return parseBilingual(in, doc, log) ? INK_OK : INK_ERR_PARSE;
     }
     if (ext == ".txt") {
@@ -129,13 +122,9 @@ ink_status_t parseInput(const std::filesystem::path& in, Document* doc,
     if (currentJobCancelled()) return INK_ERR_CANCELLED;
     if (!parsed) return INK_ERR_PARSE;
 
-    // Source indentation in prose becomes the selected layout indent exactly
-    // once. Markdown is syntax-aware and has already consumed its line starts.
     if (ext != ".md" && ext != ".markdown")
         normalizeSourceParagraphIndents(doc);
     if (currentJobCancelled()) return INK_ERR_CANCELLED;
-    // EPUB preview caches source blocks and applies these transforms to
-    // the selected section only. Export still transforms the whole document.
     if (epubPreview && ext == ".epub") return INK_OK;
     if (opts.preset == "web") normalizeCompactText(doc);
     if (opts.zhConvert != ZhConvert::None)
@@ -143,12 +132,6 @@ ink_status_t parseInput(const std::filesystem::path& in, Document* doc,
     return currentJobCancelled() ? INK_ERR_CANCELLED : INK_OK;
 }
 
-// OCR text for PDF text reflow: recognized when pdfOcr asks for it; an
-// earlier run's results (either PDF mode) are reused from the cache without
-// asking. With pdfPreviewSourcePage only that page is read, first from the
-// conversion cache and otherwise (pdfOcr) recognized into
-// previewOcrCacheDir (previewOcrPlan). Sets *ocrKey (parse cache key suffix)
-// when OCR text is used. False = cancelled.
 bool loadPdfOcrForParse(const std::filesystem::path& input, const Options& useOpts,
                         const char* jobId, ink_progress_cb progressCb, void* progressUserdata,
                         Logger* log, PdfOcrText* out, std::string* ocrKey) {
@@ -181,7 +164,6 @@ bool loadPdfOcrForParse(const std::filesystem::path& input, const Options& useOp
     request.cacheDir = pdfOcrCacheDir(useOpts.ocrCacheDir);
     if (request.compute || pdfOcrCacheExists(request.cacheDir, request.identity)) {
         if (!run(request, out)) return false;
-        // Two partial caches can cover different pages of the same source.
         *ocrKey = "|ocr";
         for (const auto& entry : *out)
             *ocrKey += "|" + std::to_string(entry.first);
@@ -219,9 +201,6 @@ void checkNotePagesAgainstDivider(const LayoutResult& layout, const Options& opt
 }
 
 bool applyCssPageMargins(const Document& doc, Options* opts) {
-    // CSS body margin+padding (EPUB): add on top of user page margins,
-    // capped at 15% of the page dimension per side so a pathological
-    // stylesheet can't crush the content area.
     if (!doc.hasCssPageMargin) return false;
     auto addCap = [&](int* margin, float em, int pageDim) {
         int add = (int)(em * opts->fontSize);
@@ -235,11 +214,7 @@ bool applyCssPageMargins(const Document& doc, Options* opts) {
     return true;
 }
 
-void prepareTextOptions(Options& effOpts, Logger* log) {
-    // Frontends rarely pass a monospace face (the Android app never does), so
-    // `font-family: monospace` text (Gutenberg .pgmonospaced verse, <pre>,
-    // <code>) fell back to the body font. MuPDF's built-in Nimbus Mono is the
-    // default; CJK and other missing glyphs still use the per-script fallback.
+void prepareTextOptions(Options& effOpts, Logger* log, bool raster) {
     if (effOpts.fontPathMono.empty() && effOpts.fontDataMono.empty()) {
         if (fz_context* fctx = fz_new_context(nullptr, nullptr, 0)) {
             int len = 0;
@@ -248,9 +223,6 @@ void prepareTextOptions(Options& effOpts, Logger* log) {
             fz_drop_context(fctx);
         }
     }
-    // Bilingual input (.bilingual.json) is always laid out horizontally. With
-    // the two-column pairing a book spread would halve the columns again;
-    // the stacked arrangement is a single column and keeps it.
     if (effOpts.bilingual) {
         effOpts.orientation = Orientation::HorizontalLtr;
         if (effOpts.splitLandscape && effOpts.bilingualSideBySide()) {
@@ -258,13 +230,9 @@ void prepareTextOptions(Options& effOpts, Logger* log) {
             log->log(LogLevel::Info, "pipeline", "bilingual: splitLandscape ignored");
         }
     }
-    // Ruled pages use one continuous baseline grid. Paragraph spacing is an
-    // additive gap on top of line-height, so fold it into the grid while the
-    // ruling option is active. The caller's stored value remains untouched and
-    // becomes effective again when ruling is disabled.
     if (effOpts.drawRuling && effOpts.orientation == Orientation::HorizontalLtr)
         effOpts.paragraphSpacing = 0.0;
-    applyBookSpread(&effOpts, log);
+    applyBookSpread(&effOpts, log, raster);
 }
 
 ink_status_t runTextPipeline(const std::filesystem::path& input,
@@ -279,9 +247,6 @@ ink_status_t runTextPipeline(const std::filesystem::path& input,
         return INK_ERR_INVALID_OPTIONS;
     }
 
-    // ── OCR (PDF pages without a text layer) ────────────────────────────
-    // Recognized when pdfOcr asks for it; an earlier run's results (either
-    // PDF mode) are reused from the cache without asking.
     std::string ocrKey;
 #if DOCUCRAFT_HAS_PDFIN
     PdfOcrText pdfOcrText;
@@ -293,7 +258,6 @@ ink_status_t runTextPipeline(const std::filesystem::path& input,
     const PdfOcrText* pdfOcrForParse = nullptr;
 #endif
 
-    // ── Parse ─────────────────────────────────────────────────────────────
     const std::string pKey = session.fileKey + "|" + parseFingerprint(input, useOpts) + ocrKey;
     if (!(session.kind == SessionKind::Text && session.parseKey == pKey &&
           session.text && !session.text->blocks.empty())) {
@@ -301,8 +265,6 @@ ink_status_t runTextPipeline(const std::filesystem::path& input,
         if (currentJobCancelled()) return INK_ERR_CANCELLED;
         Document parsed;
         const auto parseStatus = parseInput(input, &parsed, useOpts, log, pdfOcrForParse);
-        // Parsers stop early on cancel and leave a partial document behind;
-        // it must not reach the session cache.
         if (jobCancelled(jobId)) {
             log->log(LogLevel::Info, "pipeline", "cancelled");
             return INK_ERR_CANCELLED;
@@ -334,9 +296,6 @@ ink_status_t runTextPipeline(const std::filesystem::path& input,
         log->log(LogLevel::Info, "pipeline", "applied CSS body page margins");
     emit(progressCb, progressUserdata, jobId, INK_STAGE_PARSE, 100);
 
-    // ── Fonts ────────────────────────────────────────────────────────────
-    // One in-memory image per font file, shared by this layout face and the
-    // render workers' faces below.
     if (currentJobCancelled()) return INK_ERR_CANCELLED;
     const LoadedFontBytes fontBytes = loadFontBytes(useOpts, log);
     std::vector<FontBytes> embeddedBytes;
@@ -350,7 +309,6 @@ ink_status_t runTextPipeline(const std::filesystem::path& input,
     }
     const FontSet& fonts = layoutFonts.set;
 
-    // ── Layout ───────────────────────────────────────────────────────────
     const std::string lKey = pKey + "|" + layoutFingerprint(useOpts);
     if (!(session.layoutKey == lKey && session.layout && !session.layout->pages.empty())) {
         emit(progressCb, progressUserdata, jobId, INK_STAGE_LAYOUT, 0);
@@ -367,8 +325,6 @@ ink_status_t runTextPipeline(const std::filesystem::path& input,
             HorizontalLayout hl(useOpts, fonts, log);
             built = hl.run(doc);
         }
-        // Layout polls the cancel mark between blocks and returns a partial
-        // result; don't cache it.
         if (jobCancelled(jobId)) {
             log->log(LogLevel::Info, "pipeline", "cancelled");
             return INK_ERR_CANCELLED;
@@ -404,7 +360,6 @@ ink_status_t runTextPipeline(const std::filesystem::path& input,
         log->log(LogLevel::Info, "pipeline", buf);
     }
 
-    // ── Render + Encode + PDF ────────────────────────────────────────────
     emit(progressCb, progressUserdata, jobId, INK_STAGE_RENDER, 0);
 #if !DOCUCRAFT_HAS_PARALLEL
     PageRaster raster(useOpts, fonts, log);
@@ -418,8 +373,6 @@ ink_status_t runTextPipeline(const std::filesystem::path& input,
     }
     pdf.setMetadata(doc.title, doc.author);
     pdf.setReversedPageLabels(useOpts.reversePages);
-    // Test aid (Options::pageImageDir). Declared before the render pool so
-    // the pool joins, and every queued save() ends, before its destructor.
     auto pageImages = PageImageDump::create(useOpts, output, input, log);
     if (pageImages) pdf.setFileId(pageImages->id());
 
@@ -441,8 +394,6 @@ ink_status_t runTextPipeline(const std::filesystem::path& input,
         std::vector<std::unique_ptr<FontFace>> embedded;
         FontSet set;
     };
-    // Each worker gets its own FT_Face (FreeType faces are not thread-safe)
-    // over the shared file images loaded above.
     auto openShared = [](FontFace* face, const FontBytes& bytes) {
         return bytes && face->openFromMemory(bytes);
     };
@@ -487,7 +438,6 @@ ink_status_t runTextPipeline(const std::filesystem::path& input,
     };
     std::atomic<uint64_t> rasterMs{0}, rasterCpuMs{0};
     std::atomic<uint64_t> encodeMs{0}, encodeCpuMs{0};
-    // Where the raster time goes (microseconds, summed over workers).
     std::atomic<uint64_t> stClear{0}, stDecor{0}, stGlyphs{0}, stImages{0}, stTone{0}, stStroke{0};
     uint64_t pdfWriteMs = 0;
     int flatePages = 0, jpegPages = 0;
@@ -687,10 +637,6 @@ ink_status_t runTextPipeline(const std::filesystem::path& input,
         return INK_ERR_WRITE_OUTPUT;
     }
     if (useOpts.embedBookmarks) {
-        // Prefer imported outline from source document (PDF) if available;
-        // then parsed EPUB navigation, then headings discovered during layout.
-        // A near-empty EPUB nav (one "license" entry) loses to the headings
-        // the layout found when those are clearly more complete.
         const auto epubOutline = epubOutlineForLayout(doc, layout);
         const bool headingsRicher = epubOutline.size() <= 2
             && layout.headings.size() >= 6;
@@ -751,8 +697,6 @@ bool openTextFonts(const LoadedFontBytes& bytes, const Document& doc,
                 f.bold = slot;
                 set.families.push_back(std::move(f));
             } else if (!src.italic) {
-                // An italic face never replaces an upright one already bound
-                // to this family (legacy layout has no italic slot).
                 (src.bold ? it->bold : it->normal) = slot;
             }
         }
@@ -761,4 +705,4 @@ bool openTextFonts(const LoadedFontBytes& bytes, const Document& doc,
     return true;
 }
 
-}  // namespace docucraft
+}

@@ -19,8 +19,6 @@ std::string lowerExt(const std::filesystem::path& p) {
     return e;
 }
 
-// "<name>.bilingual.json": paired source/translation blocks for the
-// side-by-side layout (parser/bilingual_parser.h).
 bool isBilingualJson(const std::filesystem::path& p) {
     std::string n = p.filename().u8string();
     for (char& c : n) c = (char)std::tolower((unsigned char)c);
@@ -36,7 +34,7 @@ void emit(ink_progress_cb cb, void* ud, const char* job, ink_stage_t s, int pct)
 int renderWorkers(const Options& opts, int pageCount) {
     const int hardwareThreads = std::max(1, (int)std::thread::hardware_concurrency());
 #ifdef __ANDROID__
-    constexpr int autoLimit = 4;  // Keep the device's existing CPU and memory budget.
+    constexpr int autoLimit = 4;
 #else
     constexpr int autoLimit = 8;
 #endif
@@ -87,8 +85,6 @@ std::vector<HeadingAnchor> epubOutlineForLayout(const Document& doc,
     return result;
 }
 
-// Letters and digits of s, ASCII lowercased; used to match a bookmark title
-// against the text of the block it points at.
 std::string outlineMatchKey(const std::string& s, size_t limit) {
     std::string key;
     for (size_t i = 0; i < s.size() && key.size() < limit;) {
@@ -97,9 +93,9 @@ std::string outlineMatchKey(const std::string& s, size_t limit) {
         if (c < 0x80) {
             if (std::isalnum(c)) key.push_back((char)std::tolower(c));
         } else {
-            const bool punct = (c == 0xE2 && i + 1 < s.size() && (unsigned char)s[i + 1] < 0x82)   // U+2000..U+207F
-                || (c == 0xE3 && i + 1 < s.size() && (unsigned char)s[i + 1] == 0x80)            // U+3000..U+303F
-                || (c == 0xEF && i + 1 < s.size() && (unsigned char)s[i + 1] == 0xBC);           // U+FF00..U+FF3F
+            const bool punct = (c == 0xE2 && i + 1 < s.size() && (unsigned char)s[i + 1] < 0x82)
+                || (c == 0xE3 && i + 1 < s.size() && (unsigned char)s[i + 1] == 0x80)
+                || (c == 0xEF && i + 1 < s.size() && (unsigned char)s[i + 1] == 0xBC);
             if (!punct) key.append(s, i, len);
         }
         i += len;
@@ -107,10 +103,6 @@ std::string outlineMatchKey(const std::string& s, size_t limit) {
     return key;
 }
 
-// Imported PDF bookmarks point at source pages. PDF text reflow tags each
-// block with its source page (Block::sourceSpineIndex); a bookmark goes to
-// the output page of the block on its source page that starts with its
-// title, else to the first block of that source page.
 std::vector<HeadingAnchor> pdfOutlineForLayout(const Document& doc, const LayoutResult& layout) {
     bool mapped = false;
     for (const auto& b : doc.blocks) mapped |= b.sourceSpineIndex >= 0;
@@ -182,8 +174,6 @@ std::vector<PdfLink> legacyLinksForPage(const Document& doc,
                                      ? target : target.substr(0, hash);
         const std::string fragment = hash == std::string::npos
                                    ? std::string() : target.substr(hash + 1);
-        // The block holding the #fragment anchor; the file's first block when
-        // there is no fragment or it is not found.
         int targetPage = -1;
         for (size_t bi = 0; bi < doc.blocks.size()
                           && bi < layout.blockPageIndex.size(); ++bi) {
@@ -231,15 +221,16 @@ void shiftGlyphsAndLinksLeft(std::vector<PlacedGlyph>* glyphs,
     }
 }
 
-void applyBookSpread(Options* o, Logger* log) {
+void applyBookSpread(Options* o, Logger* log, bool raster) {
     if (!o || !o->splitLandscape) return;
-    // Each leaf is a whole portrait page; the sheet is two of them side by
-    // side (2*portW x portH). A reader in landscape fits the sheet height to
-    // the screen and scrolls across.
     const int portW = std::min(o->pageWidth, o->pageHeight);
     const int portH = std::max(o->pageWidth, o->pageHeight);
     o->pageWidth = std::max(1, portW);
     o->pageHeight = std::max(1, portH);
+    if (!raster && o->spreadGap < 0) {
+        o->pageWidth = std::max(1, (int)std::lround(o->pageWidth * (100.0 + o->spreadGap) / 100));
+        o->spreadGap = 0;
+    }
     auto spreadInnerMargin = [](int outer, int leafW) -> int {
         const int raw = (int)std::lround(outer * 0.28);
         const int maxInner = std::max(16, leafW / 12);
@@ -255,7 +246,7 @@ void applyBookSpread(Options* o, Logger* log) {
             o->marginBottom = margins.bottom;
         }
     } else {
-        const int minimum = o->pdfMode == PdfMode::Raster ? 0 : 1;
+        const int minimum = raster ? 0 : 1;
         const int outer = std::clamp(std::max(o->marginLeft, o->marginRight), minimum, std::max(1, o->pageWidth / 3));
         o->marginLeft = outer;
         o->marginRight = spreadInnerMargin(outer, o->pageWidth);
@@ -300,9 +291,6 @@ Bitmap8 joinSpreadLeaves(const Bitmap8* left, Bitmap8* right, const Options& o,
     return sheet;
 }
 
-// CPU time of the calling thread. The render timing logs print it next to
-// wall time: wall far above cpu means the workers were descheduled (device
-// background cgroup, throttling), not that the code was slow.
 uint64_t threadCpuMs() {
 #if defined(_WIN32)
     return 0;
@@ -313,10 +301,6 @@ uint64_t threadCpuMs() {
 #endif
 }
 
-// A fixed chunk of ALU work and a fixed memset, timed, plus the cpufreq
-// readings where sysfs exposes them. Logged before and after each parallel
-// render so a device log shows whether the cores ran at full clock: the
-// same code at the same clock gives the same numbers on every run.
 std::string cpuProbe() {
     using Clock = std::chrono::steady_clock;
     auto ms = [](Clock::duration d) {
@@ -329,7 +313,7 @@ std::string cpuProbe() {
         x = x * 6364136223846793005ULL + 1442695040888963407ULL;
     const auto t1 = Clock::now();
     std::vector<uint8_t> mem(16u << 20);
-    std::memset(mem.data(), 0, mem.size());          // page the buffer in
+    std::memset(mem.data(), 0, mem.size());
     const auto t2 = Clock::now();
     std::memset(mem.data(), (int)(x & 0x7F) | 1, mem.size());
     const auto t3 = Clock::now();
@@ -355,15 +339,6 @@ std::string cpuProbe() {
     return buf;
 }
 
-// Text pages without pictures are stored as 4-bit Flate: the panel shows 16
-// grey levels anyway, the stream is about 4x smaller than JPEG q90, encodes
-// about 3x faster and inflates faster on the device. Pages with pictures keep
-// JPEG so photos are not banded. Falls back to JPEG when Flate is unavailable.
-//
-// "With pictures" means pictures covering at least this share of the page.
-// Books use small images as ornaments (a 52x49 divider glyph in one EPUB
-// turned 62 of 296 text pages into 1 MB JPEGs); 16 grey levels are enough
-// for those, and the panel shows 16 levels regardless.
 constexpr double kJpegImageAreaMin = 0.02;
 
 double imageAreaFraction(const PageGlyphs& page, int pageW, int pageH) {
@@ -416,4 +391,4 @@ SpreadSink makeSpreadSink(StreamingPdfWriter& pdf, const Options& o) {
 }
 #endif
 
-}  // namespace docucraft
+}

@@ -324,6 +324,7 @@ internal val sharedWords = mapOf(
     "elements_releasing" to Words("元素缓存正在释放，请稍后重试", "Element cache is releasing. Try again shortly.", "元素快取正在釋放，請稍後重試", "要素キャッシュを解放中です。しばらくしてからもう一度試してください。"),
     "host_callback_empty" to Words("宿主回调为空", "Host callback was empty", "宿主回呼為空", "ホストコールバックが空です"),
     "element_path_empty" to Words("元素数据路径为空", "Element data path is empty", "元素資料路徑為空", "要素データのパスが空です"),
+    "elements_timeout" to Words("读取页面元素超时", "Timed out reading page elements", "讀取頁面元素逾時", "ページ要素の読み取りがタイムアウトしました"),
     "elements_deser_empty" to Words("元素反序列化返回空值", "Element deserialize returned nothing", "元素反序列化回傳空值", "要素のデシリアライズが空の値を返しました"),
     "core_empty_output" to Words("核心完成，但输出为空", "Core finished but the output was empty", "核心完成，但輸出為空", "コア処理は完了しましたが出力が空です"),
     "thumb_save_failed" to Words("缩略图保存失败", "Could not save thumbnail", "縮圖儲存失敗", "サムネイルを保存できませんでした"),

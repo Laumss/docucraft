@@ -10,7 +10,7 @@ foreach(test IN ITEMS
     bilingual_parser epub_footnotes night_invert page_background page_order
     pdf_columns pdf_line_spacing pdf_reading_order pdf_tables pdf_text_gaps
     pdf_tone_layers pdf_vertical_rules pwg ruling_pattern stroke_expand
-    text_normalizer text_render zh_convert cancel_in_flight sample_preview document_preview)
+    text_normalizer text_render mermaid_chart zh_convert cancel_in_flight sample_preview document_preview)
     docucraft_test(${test}_test)
 endforeach()
 
