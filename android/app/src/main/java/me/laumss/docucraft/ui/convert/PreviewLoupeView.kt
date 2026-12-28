@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import me.laumss.docucraft.host.HcScale
+import android.os.SystemClock
 import java.io.ByteArrayOutputStream
 import kotlin.math.hypot
 import kotlin.math.max
@@ -97,8 +98,7 @@ internal object LoupeGeometry {
  * Split thumbnail + magnified detail preview modeled on Mosaic's OverviewMap interaction:
  * - Overview at left or below shows the full page with a draggable viewport box.
  * - Detail at right or above shows the live crop and accepts drag panning.
- * - Both panes follow the finger with plain invalidates; [onDragStateChanged] lets the panel hold the system's
- *   full-screen auto refresh for the drag ([me.laumss.docucraft.host.DragFullAuto]), as Super Document's viewfinder does.
+ * - The panes share a throttled redraw. The panel holds A2 refresh until the drag ends.
  */
 internal class PreviewLoupeView(
     ctx: Context,
@@ -111,6 +111,14 @@ internal class PreviewLoupeView(
     private var centerY: Float = 0.42f
     private var dragOrigin: LoupeGeometry.ViewportRect? = null
     private var dragging: Boolean = false
+    private var framePosted = false
+    private var lastMotionFrame = 0L
+    private val motionFrame = Runnable {
+        framePosted = false
+        lastMotionFrame = SystemClock.uptimeMillis()
+        overviewPane.invalidate()
+        detailPane.invalidate()
+    }
     private val splitBox = LinearLayout(ctx).apply { gravity = Gravity.CENTER }
 
     var layoutMode: LoupeLayoutMode = LoupeLayoutMode.SIDE_BY_SIDE
@@ -216,11 +224,27 @@ internal class PreviewLoupeView(
         detailPane.invalidate()
     }
 
+    private fun requestMotionFrame() {
+        val now = SystemClock.uptimeMillis()
+        val wait = (70L - (now - lastMotionFrame)).coerceAtLeast(0L)
+        if (framePosted) return
+        if (wait == 0L) {
+            lastMotionFrame = now
+            overviewPane.invalidate()
+            detailPane.invalidate()
+        } else {
+            framePosted = true
+            postDelayed(motionFrame, wait)
+        }
+    }
+
     fun cancelDrag() {
         if (!dragging) return
         dragging = false
         dragOrigin = null
         onDragStateChanged(false)
+        removeCallbacks(motionFrame)
+        framePosted = false
         overviewPane.invalidate()
         detailPane.invalidate()
     }
@@ -265,12 +289,15 @@ internal class PreviewLoupeView(
         if (prev.cx == next.cx && prev.cy == next.cy) return
         centerX = next.cx
         centerY = next.cy
-        overviewPane.invalidate()
-        detailPane.invalidate()
+        if (dragging) requestMotionFrame() else {
+            overviewPane.invalidate()
+            detailPane.invalidate()
+        }
     }
 
     override fun onDetachedFromWindow() {
         cancelDrag()
+        removeCallbacks(motionFrame)
         detailPane.clearQualityCache()
         super.onDetachedFromWindow()
     }

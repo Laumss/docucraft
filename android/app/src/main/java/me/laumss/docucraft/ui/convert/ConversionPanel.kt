@@ -92,7 +92,7 @@ internal class ConversionPanel(ctx: PanelContext, module: PanelSurfaceHost, host
         onSheetChanged = { revealDocument(); syncFullscreen() },
     )
     private val drag = DragA2(ctx) { rootView }
-    private val loupeAuto = DragFullAuto.onMain(ctx, "preview-loupe")
+    private val loupeA2 = DragA2(ctx, "preview-loupe") { rootView }
     private val frame get() = rootView as? ConversionFrame
     private data class Retry(val count: Int, val message: String, val answer: (Boolean) -> Unit)
 
@@ -245,12 +245,12 @@ internal class ConversionPanel(ctx: PanelContext, module: PanelSurfaceHost, host
     private fun endDrag() {
         drag.set(false)
         layout?.loupe?.cancelDrag()
-        loupeAuto.endNow()
+        loupeA2.set(false)
         preview.dragging = false
     }
 
     private fun setLoupeAutoRefresh(active: Boolean) {
-        if (active) loupeAuto.begin() else loupeAuto.end()
+        loupeA2.set(active)
     }
 
     override fun clearContent(preserveDocumentSource: Boolean) {
