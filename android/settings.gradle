@@ -7,3 +7,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "DocuCraft"
 include ":app"
+include ":standalone"

@@ -1,0 +1,53 @@
+import groovy.json.JsonSlurper
+
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+
+def metadata = new JsonSlurper().parse(rootProject.file("../PluginConfig.json"))
+android {
+    namespace "me.laumss.docucraft"
+    compileSdk 35
+    ndkVersion "27.3.13750724"
+    defaultConfig {
+        applicationId "me.laumss.docucraft.standalone"
+        minSdk 27
+        targetSdk 35
+        versionCode metadata.versionCode.toInteger()
+        versionName metadata.versionName
+        ndk { abiFilters "arm64-v8a" }
+        externalNativeBuild.cmake {
+            arguments "-DANDROID_STL=c++_static", "-DDOCUCRAFT_ENABLE_OCR=OFF",
+                      "-DDOCUCRAFT_DOCX=ON", "-DDOCUCRAFT_MOBI=ON"
+            targets "docucraft_jni"
+        }
+    }
+    externalNativeBuild.cmake {
+        path file("../app/src/main/cpp/CMakeLists.txt")
+        version "3.22.1"
+    }
+    sourceSets.main {
+        assets.srcDir "../app/src/main/assets"
+        java.srcDir layout.buildDirectory.dir("generated/shared")
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}
+dependencies {
+    testImplementation "junit:junit:4.13.2"
+}
+
+// Share portable sources only. Exclude the plugin entry point, printing and host SDK.
+def shared = tasks.register("syncShared", Sync) {
+    from "../app/src/main/java/me/laumss/docucraft"
+    include "common/**", "convert/**", "settings/**", "translate/**", "companion/**", "notipal/**",
+            "host/DragA2.kt", "grid/PageSources.kt", "grid/PageImages.kt", "ui/convert/**", "ui/widgets/**", "ui/picker/PickerFormats.kt",
+            "host/Panel.kt", "host/PanelJobLifetime.kt", "host/PanelRoute.kt", "host/HcScale.kt",
+            "host/DragFullAuto.kt"
+    exclude "ui/convert/PdfScopeGrid.kt", "ui/widgets/Qr*.kt"
+    into layout.buildDirectory.dir("generated/shared")
+}
+tasks.named("preBuild").configure { dependsOn shared }

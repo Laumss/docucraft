@@ -1,5 +1,6 @@
 package me.laumss.docucraft.ui.convert
 
+import me.laumss.docucraft.host.STANDALONE
 import me.laumss.docucraft.convert.Mode
 import me.laumss.docucraft.convert.Modes
 
@@ -9,13 +10,13 @@ internal enum class Tab(val label: String) {
 }
 
 internal object ModeTabs {
-    private val all = listOf(Tab.REFLOW, Tab.RASTER, Tab.COMIC, Tab.IMAGES, Tab.BILINGUAL)
+    private val all = listOf(Tab.REFLOW, Tab.RASTER, Tab.COMIC, Tab.IMAGES) + if (STANDALONE) emptyList() else listOf(Tab.BILINGUAL)
 
     /** The tabs a selection of [paths] offers, in order; every tab before a file is chosen. */
     fun tabs(paths: List<String>, translatable: (String) -> Boolean = { Modes.choices(it, true).isNotEmpty() }): List<Tab> {
         val path = paths.firstOrNull() ?: return all
         val tabs = Modes.choices(path).map(::tabOf)
-        val bilingual = paths.size == 1 && Modes.ext(path) !in Modes.images && translatable(path)
+        val bilingual = !STANDALONE && paths.size == 1 && Modes.ext(path) !in Modes.images && translatable(path)
         return if (bilingual) tabs + Tab.BILINGUAL else tabs
     }
 

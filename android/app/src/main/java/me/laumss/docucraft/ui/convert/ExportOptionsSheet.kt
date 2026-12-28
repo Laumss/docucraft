@@ -1,5 +1,6 @@
 package me.laumss.docucraft.ui.convert
 
+import me.laumss.docucraft.host.STANDALONE
 import android.content.Context
 import android.graphics.Color
 import android.text.TextUtils
@@ -140,7 +141,7 @@ internal class ExportOptionsSheet(
                     supernoteSwitchRow(ctx, t("bookmarks"), c.bookmarks) { v -> edit { copy(convert = convert.copy(bookmarks = v)) } },
                     supernoteSwitchRow(ctx, t("footer_progress"), c.footer) { v -> edit { copy(convert = convert.copy(footer = v)) } },
                 ))
-                if (isPdfSource && currentItem != null) {
+                if (!STANDALONE && isPdfSource && currentItem != null) {
                     val it = currentItem!!
                     body.addView(twoColRow(
                         supernoteSwitchRow(ctx, t("pdf_ocr"), it.ocr) { v -> editItem(v, it.ignoreText) },
@@ -173,7 +174,7 @@ internal class ExportOptionsSheet(
             Mode.PDF_RASTER -> {
                 val p = settings.pdf
                 val it = currentItem
-                if (it != null) {
+                if (!STANDALONE && it != null) {
                     body.addView(twoColRow(
                         supernoteSwitchRow(ctx, t("pdf_ocr"), it.ocr) { v -> editItem(v, it.ignoreText) },
                         supernoteSwitchRow(ctx, t("pdf_ignore_text"), it.ignoreText) { v -> editItem(it.ocr, v) },
@@ -191,7 +192,7 @@ internal class ExportOptionsSheet(
                 ))
             }
             Mode.BILINGUAL_TXT -> {
-                if (isPdfSource && currentItem != null) {
+                if (!STANDALONE && isPdfSource && currentItem != null) {
                     val it = currentItem!!
                     body.addView(twoColRow(
                         supernoteSwitchRow(ctx, t("pdf_ocr"), it.ocr) { v -> editItem(v, it.ignoreText) },

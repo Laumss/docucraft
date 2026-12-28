@@ -24,7 +24,7 @@ import android.view.View
 import android.widget.LinearLayout
 import me.laumss.docucraft.common.PluginIdentity
 import me.laumss.docucraft.ui.widgets.HcPanelBar
-import com.facebook.react.bridge.ReactApplicationContext
+import me.laumss.docucraft.host.PanelContext
 import me.laumss.docucraft.host.EinkRefresh
 import me.laumss.docucraft.host.HcScale
 import me.laumss.docucraft.ui.widgets.HcWidgets
@@ -94,7 +94,7 @@ internal class BackgroundImageEditor(
     @Volatile private var released = false
     private var saving = false
     private fun setDragRefresh(active: Boolean) {
-        if (active) (ctx as? ReactApplicationContext)?.let { EinkRefresh.apply(it, cropView, EinkRefresh.MODE_A2, "bg-crop") }
+        if (active) (ctx as? PanelContext)?.let { EinkRefresh.apply(it, cropView, EinkRefresh.MODE_A2, "bg-crop") }
         else EinkRefresh.reset("bg-crop")
     }
 

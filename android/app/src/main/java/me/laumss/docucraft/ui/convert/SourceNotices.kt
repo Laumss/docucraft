@@ -1,5 +1,6 @@
 package me.laumss.docucraft.ui.convert
 
+import me.laumss.docucraft.host.STANDALONE
 import me.laumss.docucraft.common.Strings
 import me.laumss.docucraft.convert.*
 import me.laumss.docucraft.translate.Scope
@@ -27,7 +28,7 @@ internal class SourceNotices(
     }
 
     fun rendered(item: ConversionItem, sheet: PreviewSheet) {
-        if (sheet.pages != 0 || item.ocr || Modes.ext(item.source.path) != "pdf") return
+        if (STANDALONE || sheet.pages != 0 || item.ocr || Modes.ext(item.source.path) != "pdf") return
         val message = when (ModeTabs.tabOf(item.mode)) {
             Tab.REFLOW -> "reflow_pdf_ocr"
             Tab.BILINGUAL -> "bi_pdf_ocr"

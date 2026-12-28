@@ -5,7 +5,6 @@ import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.*
 import android.widget.*
-import com.facebook.react.bridge.ReactApplicationContext
 import me.laumss.docucraft.common.*
 import me.laumss.docucraft.convert.*
 import me.laumss.docucraft.host.*
@@ -15,7 +14,7 @@ import me.laumss.docucraft.ui.picker.*
 import me.laumss.docucraft.ui.widgets.*
 import java.io.File
 
-internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost, host: PanelHost) :
+internal class ConversionPanel(ctx: PanelContext, module: PanelSurfaceHost, host: PanelHost) :
     Panel(ctx, module, host) {
     override val workflow = PanelWorkflow.CONVERSION
     override val retainJobsOnHide = true
@@ -385,7 +384,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
     private fun select(paths: List<String>, bilingual: Boolean, restore: Mode? = null) {
         if (paths.isEmpty() || session.isBusy) return
         resetSource(bilingual, useCurrent = false)
-        paths.singleOrNull()?.takeIf { ctx.hasActiveReactInstance() }?.let { path ->
+        paths.singleOrNull()?.takeIf { ctx.canCaptureReader() }?.let { path ->
             preview.captureReader(path) { done -> module.sdkBridge.readPreviewPosition(path, done) }
         }
         loading = true
@@ -853,7 +852,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
                 }
             }
             val earlier = previous
-            if (earlier != null && earlier.paths != item?.paths) {
+            if (earlier != null && earlier.paths != item?.paths && (!STANDALONE || earlier.available())) {
                 sourceAction(t("use_previous_conversion_source")) {
                     select(earlier.paths, earlier.mode == Mode.BILINGUAL_TXT || earlier.mode == Mode.BILINGUAL_PDF)
                 }
@@ -989,7 +988,7 @@ internal class ConversionPanel(ctx: ReactApplicationContext, module: PanelSurfac
             val parent = frame ?: return@submit
             if (item !== current) return@submit
             result.onSuccess { (tree, count) ->
-                val grid = if (pages && count > 0) PdfScopeGrid(ctx,module,item.source.path,count) else null
+                val grid = if (pages && count > 0) scopeGrid(ctx,module,item.source.path,count) else null
                 val sheet = ScopeSelection(ctx, tree, count, pages, item.scope, grid = grid) { scope ->
                     parent.removeView(chapters?.view)
                     chapters = null

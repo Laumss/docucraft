@@ -8,21 +8,10 @@ import me.laumss.docucraft.ui.picker.PagePickerGridGeometry
 import me.laumss.docucraft.ui.print.PrintSource
 import me.laumss.docucraft.ui.print.PrintThumbnails
 
-internal fun parsePageRange(value: String, count: Int): Set<Int>? {
-    if (value.isBlank()) return emptySet()
-    val result = sortedSetOf<Int>()
-    for (part in value.split(',', '，', '、')) {
-        val ends = part.split('-', '–', '－')
-        if (ends.size > 2) return null
-        val start = ends.first().trim().toIntOrNull() ?: return null
-        val end = ends.last().trim().toIntOrNull() ?: return null
-        if (start !in 1..count || end !in start..count) return null
-        result.addAll(start-1 until end)
-    }
-    return result
-}
+internal fun scopeGrid(ctx: Context, module: PanelSurfaceHost, path: String, count: Int): ScopeGrid? =
+    PdfScopeGrid(ctx, module, path, count)
 
-internal class PdfScopeGrid(ctx: Context, module: PanelSurfaceHost, path: String, count: Int) : LinearLayout(ctx) {
+internal class PdfScopeGrid(ctx: Context, module: PanelSurfaceHost, path: String, count: Int) : ScopeGrid(ctx) {
     private val thumbnails = PrintThumbnails(module)
     private val source = PrintSource(path,count,0,external = true)
     private val cells = mutableMapOf<Int,HcPagePickerCell>()
@@ -32,7 +21,7 @@ internal class PdfScopeGrid(ctx: Context, module: PanelSurfaceHost, path: String
 
     init { orientation = VERTICAL }
 
-    fun bind(pages: List<Int>, selection: Set<Int>, click: (Int) -> Unit) {
+    override fun bind(pages: List<Int>, selection: Set<Int>, click: (Int) -> Unit) {
         selected = selection
         toggle = click
         if (ids != pages) {

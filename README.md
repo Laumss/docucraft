@@ -6,6 +6,17 @@ A fast document typesetting, PDF enhancement, page grid, and direct LAN printing
 ![Book Reflow and PDF Studio](https://raw.githubusercontent.com/Laumss/docucraft/assets/docucraft-row2-slides-3-4-en.webp)
 ![Manga Craft, Page Grid, Bilingual and Editable Color Markups](https://raw.githubusercontent.com/Laumss/docucraft/assets/docucraft-row3-slides-5-6-en.webp)
 
+## Using DocuCraft on other E Ink devices
+
+Two experimental versions are available from source. The Supernote features described below apply to the Supernote plugin.
+
+- **[Standalone Android app](android/standalone)**. Choose this version to save a new PDF or CBZ. It shares the Supernote conversion panel, preview and presets. Use the system picker to open a document or up to 30 images, then choose where to save the result. It works offline and does not include OCR, bilingual output, printing or Supernote handwriting tools. See [Build the standalone APK](#build-the-standalone-apk).
+- **[KOReader plugin](koreader/docucraft.koplugin)**. Choose this version to adjust the book you are reading. Copy the entire `docucraft.koplugin` folder into KOReader’s `plugins` directory and restart KOReader. Open a PDF and go to **Tools → DocuCraft · PDF 优化** for documents or **Tools → DocuCraft · 漫画** for comics. CBZ and CBR books opened with MuPDF use the comics entry. The controls are currently in Chinese. Adjust cropping, facing pages and reading direction per book. KOReader renders the original pages and handles dithering. The plugin does not rewrite the file.
+
+### Help test on more E Ink devices
+
+As the main maintainer, I have limited access to different E Ink readers. The initial device tests used a Supernote Nomad. If you have another reader, please [share a device report](https://github.com/Laumss/docucraft/issues) or [contribute a fix](CONTRIBUTING.md). Include the model, firmware, Android or KOReader version, file type, steps and what you saw. Screenshots or short logs with private information removed are especially helpful for refresh delays, file picker issues and pages that crop incorrectly.
+
 ## Why DocuCraft?
 
 Supernote is great to write on, which makes its reading and printing quirks even harder to ignore. Tweak an EPUB and the layout breaks. Darken a faint scanned PDF and the diagrams turn into solid black blobs. Double-page manga spreads are unreadable on a Nomad and weirdly giant on a Manta. Image templates leave stubborn white bars along the edges, and printing a note still means juggling files on a computer.
@@ -186,6 +197,19 @@ python tests/run_pdf_regression.py seams build/windows-mingw-gui/cli/docucraft-c
 The GUI invokes `docucraft-cli.exe` from its own directory or an adjacent `cli` folder. When distributing Windows binaries, bundle the required MinGW runtime DLLs. Companion pairing tokens are stored in `%LOCALAPPDATA%\DocuCraft\gui_settings.json` — do not share that file.
 
 PC Companion uses UDP 53421 for discovery and TCP 53421 by default (falling back to TCP 43421 if Windows blocks or occupies 53421, displaying the active port in the UI).
+
+### Build the standalone APK
+
+The app requires Android 8.1 or later, an arm64-v8a device and a system file picker. Use the Android SDK, NDK, CMake and JDK versions in the Supernote build section below. The standalone build does not require OCR models.
+
+```bash
+python3 scripts/setup_deps.py --no-ocr
+bash scripts/build_mupdf.sh --target android-arm64-v8a
+bash android/gradlew -p android :standalone:testDebugUnitTest :standalone:assembleDebug
+python3 scripts/check_standalone.py android/standalone/build/outputs/apk/debug/standalone-debug.apk
+```
+
+Install `android/standalone/build/outputs/apk/debug/standalone-debug.apk` on the reader. Its package ID is `me.laumss.docucraft.standalone`, so it can coexist with the Supernote plugin.
 
 ### Android arm64-v8a Supernote Plugin (`.snplg`)
 

@@ -1,5 +1,6 @@
 package me.laumss.docucraft.convert
 
+import me.laumss.docucraft.host.STANDALONE
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -347,7 +348,7 @@ internal class DocumentPreview(
             else -> draw(item.source.path, options, run, at.unit, at.page, size, twoPages, unitCount,
                 stepUnit = true, fraction = at.fraction).let { sheet ->
                 val textless = sheet.pages == 0 && isPdf(item.source) && item.mode == Mode.REFLOW && !item.ocr
-                if (textless) sheet.copy(note = Strings.t("preview_needs_ocr")) else sheet
+                if (textless) sheet.copy(note = Strings.t(if (STANDALONE) "no_pdf_text" else "preview_needs_ocr")) else sheet
             }
         }
     }

@@ -10,18 +10,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
-import com.facebook.react.bridge.ReactApplicationContext
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import me.laumss.docucraft.MainActivity
 import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.Strings
 
 /** Panel: shared native surface lifecycle and host integration. */
 abstract class Panel(
-    protected val ctx: ReactApplicationContext,
+    protected val ctx: PanelContext,
     protected val module: PanelSurfaceHost,
     host: PanelHost,
 ) {
@@ -314,8 +309,8 @@ abstract class Panel(
     }
 
     protected fun applyPanelOrientation(orientation: Int) {
-        ctx.currentActivity?.let { activity ->
-            if (orientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED || activity is MainActivity) {
+        ctx.panelActivity()?.let { activity ->
+            if (orientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED || ctx.ownsOrientation()) {
                 if (activity.requestedOrientation != orientation) activity.requestedOrientation = orientation
             }
         }
@@ -363,31 +358,9 @@ abstract class Panel(
             "",
         )
 
-    protected fun nextDocumentOutput(
-        sourcePath: String,
-        extension: String,
-        stem: String = baseName(sourcePath),
-    ): File {
-        val source = File(sourcePath)
-        val directory = source.parentFile ?: File(PanelSurfaceHost.OUT_DIR)
-        directory.mkdirs()
-        val date = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-        // Strip an existing date prefix before naming output from a previously converted file.
-        val cleanStem = stem.replace(Regex("^(?:\\d{8}_)+"), "")
-            .ifBlank { "document" }
-        val prefix = "${date}_${cleanStem}"
-        var candidate = File(directory, "$prefix.$extension")
-        var index = 1
-        while (candidate.exists()) {
-            candidate = File(directory, "${prefix}_$index.$extension")
-            index++
-        }
-        return candidate
-    }
-
     /** Use <stem>.<extension> under EXPORT without a date prefix and handle filename collisions. */
     protected fun nextExportOutput(stem: String, extension: String): File {
-        val directory = File(PanelSurfaceHost.OUT_DIR)
+        val directory = module.exportDirectory()
         var candidate = File(directory, "$stem.$extension")
         var index = 1
         while (candidate.exists()) {

@@ -109,7 +109,7 @@ internal class ScopeSelection(
     private val pages: Boolean,
     initial: Scope,
     private val single: Boolean = false,
-    private val grid: PdfScopeGrid? = null,
+    private val grid: ScopeGrid? = null,
     private val finish: (Scope?) -> Unit,
 ) {
     private val selected = (if (pages) (initial as? Scope.Pages)?.pages else (initial as? Scope.Sections)?.let(tree::resolve))

@@ -1,7 +1,6 @@
 package me.laumss.docucraft.ui.convert
 
 import android.os.Handler
-import java.io.File
 import java.util.concurrent.Executors
 import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.PluginIdentity
@@ -9,7 +8,8 @@ import me.laumss.docucraft.common.Strings.t
 import me.laumss.docucraft.convert.ConversionBatch
 import me.laumss.docucraft.convert.ConversionItem
 import me.laumss.docucraft.convert.ConversionSession
-import me.laumss.docucraft.grid.PageGridCache
+import me.laumss.docucraft.host.exportDirectory
+import me.laumss.docucraft.host.forgetPages
 import me.laumss.docucraft.grid.PageImages
 import me.laumss.docucraft.host.PanelSurfaceHost
 import me.laumss.docucraft.settings.AppSettings
@@ -40,14 +40,13 @@ internal class ConversionWorker(private val module: PanelSurfaceHost, private va
                         runCatching { PageImages.cleanupFailed(PageImages.rootDir(ctx)) }
                             .onSuccess { ids ->
                                 if (ids.isNotEmpty()) handler.post {
-                                    ids.forEach(PageGridCache::forget)
-                                    module.onPageImagesDeleted()
+                                    module.forgetPages(ids)
                                 }
                             }.onFailure { AppLog.w("PageImages", "Cleanup before conversion failed", it) }
                     }
                     val pages = if (options.general.pageImages) PageImages.rootDir(ctx) else null
                     ConversionBatch.run(
-                        ctx, batch, options, ticket, usePc, dimensions, File(PanelSurfaceHost.OUT_DIR), pages,
+                        ctx, batch, options, ticket, usePc, dimensions, module.exportDirectory(), pages,
                         { pos, stage, pct ->
                             val prefix = if (batch.size > 1) "${pos + 1}/${batch.size}  " else ""
                             handler.post { report(prefix + t(stageKey(stage)) + "  $pct%") }

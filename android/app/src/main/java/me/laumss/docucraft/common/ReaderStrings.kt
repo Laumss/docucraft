@@ -137,6 +137,7 @@ internal val readerWords = mapOf(
     "page_grid_none" to Words("这个 PDF 没有保存页面图片。DocuCraft 在本机转换生成的 PDF 才有", "This PDF has no saved page images. Only PDFs that DocuCraft converts on this device have them", "這個 PDF 沒有儲存頁面圖片。DocuCraft 在本機轉換產生的 PDF 才有", "このPDFにはページ画像が保存されていません。DocuCraftが本機で変換したPDFにのみ含まれます"),
     "page_grid_jump_failed" to Words("翻页失败：%s", "Could not turn to the page: %s", "翻頁失敗：%s", "ページ移動に失敗しました: %s"),
     "preview_source_missing" to Words("文件已不存在", "File no longer exists", "檔案已不存在", "ファイルが見つかりません"),
+    "no_pdf_text" to Words("此页无文字层，请切换到原页模式", "No text layer. Switch to raster mode.", "此頁無文字層，請切換到原頁模式", "テキストがありません。画像モードに切り替えてください。"),
     "preview_needs_ocr" to Words("这一页没有文字层，开启 OCR 后可预览", "This page has no text layer. Turn on OCR to preview it", "這一頁沒有文字層，開啟 OCR 後可預覽", "このページにはテキストがありません。OCR をオンにするとプレビューできます"),
     "preview_reading" to Words("读取中", "Reading", "讀取中", "読み込み中"),
     "preview_recognizing" to Words("识别中", "Recognizing", "辨識中", "認識中"),
