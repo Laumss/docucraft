@@ -854,29 +854,48 @@ bool bookSpread(const Request& r, Options* eff) {
 
 ink_status_t renderSheet(const Request& r, const Options& eff, int unit, int pageIndex,
                          Bitmap8* out, int* count) {
+    // Render the footer once after joining the two leaves.
+    Request leafRequest = r;
+    leafRequest.opts.footerProgress = false;
     Bitmap8 left, right;
     int leaves = 0, more = 0;
+    int footerTotal = 0;
     ink_status_t status = INK_OK;
     if (isPdfRaster(r)) {
         int pages = 0;
         status = pdfPageCount(r.input, &pages);
         if (status != INK_OK) return status;
         if (unit < 0 || 2 * unit >= pages) return INK_ERR_INVALID_OPTIONS;
-        status = renderUnit(r, 2 * unit, 0, &left, &leaves);
+        status = renderUnit(leafRequest, 2 * unit, 0, &left, &leaves);
         if (status == INK_OK && 2 * unit + 1 < pages)
-            status = renderUnit(r, 2 * unit + 1, 0, &right, &more);
+            status = renderUnit(leafRequest, 2 * unit + 1, 0, &right, &more);
         if (status != INK_OK) return status;
+        footerTotal = (pages + 1) / 2;
         const ink_status_t picked = pickPage(1, pageIndex, count);
         if (picked != INK_OK) return picked;
     } else {
         if (pageIndex < 0) return INK_ERR_INVALID_OPTIONS;
-        status = renderUnit(r, unit, 2 * pageIndex, &left, &leaves);
+        status = renderUnit(leafRequest, unit, 2 * pageIndex, &left, &leaves);
         *count = (leaves + 1) / 2;
+        footerTotal = *count;
         if (status != INK_OK || leaves == 0) return status;
-        if (2 * pageIndex + 1 < leaves) status = renderUnit(r, unit, 2 * pageIndex + 1, &right, &more);
+        if (2 * pageIndex + 1 < leaves) status = renderUnit(leafRequest, unit, 2 * pageIndex + 1, &right, &more);
         if (status != INK_OK) return status;
     }
     *out = joinSpreadLeaves(leaves > 0 ? &left : nullptr, more > 0 ? &right : nullptr, eff, isPdfRaster(r));
+    if (eff.footerProgress && count && *count > 0) {
+        FontFace regular, fallback;
+        const bool regOk = !eff.fontData.empty()
+            ? regular.openFromMemory(eff.fontData.data(), eff.fontData.size())
+            : (!eff.fontPath.empty() && regular.open(eff.fontPath));
+        const bool fbOk = !eff.fontDataFallback.empty()
+            ? fallback.openFromMemory(eff.fontDataFallback.data(), eff.fontDataFallback.size())
+            : (!eff.fontPathFallback.empty() && fallback.open(eff.fontPathFallback));
+        if (regOk) {
+            drawFooterProgress(*out, eff, &regular, fbOk ? &fallback : nullptr,
+                               (isPdfRaster(r) ? unit : pageIndex) + 1, footerTotal);
+        }
+    }
     return INK_OK;
 }
 #endif

@@ -48,8 +48,11 @@ void finishMupdfPage(Bitmap8* bitmap, const std::vector<ImageRect>& pictures, co
     if (background)
         compositePageBackground(bitmap->pixels.data(), bitmap->width, bitmap->height,
                                 background->pixels.data(), pictures);
-    if (footerLeft && footerRight && totalPages > 0)
-        drawFooterStrips(*bitmap, opts, *footerLeft, *footerRight, pageNumber, totalPages);
+    if (footerLeft && footerRight && totalPages > 0 &&
+        (!opts.splitLandscape || (pageNumber & 1) != 0))
+        drawFooterStrips(*bitmap, opts, *footerLeft, *footerRight,
+                         opts.splitLandscape ? (pageNumber + 1) / 2 : pageNumber,
+                         opts.splitLandscape ? (totalPages + 1) / 2 : totalPages);
     applyNightInvert(bitmap->pixels.data(), bitmap->width, bitmap->height, opts.whiteText);
 }
 
@@ -422,7 +425,8 @@ ink_status_t runEpubMupdfPipeline(const std::filesystem::path& input,
             // FreeType work stays on this owning thread; workers only blit.
             const double fp = footerFontPx(opts);
             std::string left, right;
-            formatFooterLabels(pageIndex0 + 1, pageCount, &left, &right);
+            formatFooterLabels(opts.splitLandscape ? pageIndex0 / 2 + 1 : pageIndex0 + 1,
+                               opts.splitLandscape ? (pageCount + 1) / 2 : pageCount, &left, &right);
             prepared->footerLeft = renderFooterStrip(
                 left, fp, false, footerReg, footerFb, false);
             prepared->footerRight = renderFooterStrip(

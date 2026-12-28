@@ -4,6 +4,7 @@ import me.laumss.docucraft.convert.Mode
 import me.laumss.docucraft.convert.usesBookSpread
 import kotlin.math.abs
 
+import kotlin.math.roundToInt
 enum class FineTuneItem(val labelKey: String) {
     MARGIN_H("margin_h"),
     MARGIN_V("margin_v"),
@@ -34,6 +35,22 @@ enum class FineTuneItem(val labelKey: String) {
 }
 
 object FineTune {
+    internal fun marginRange(item: FineTuneItem): IntRange = when (item) {
+        FineTuneItem.MARGIN_H, FineTuneItem.MARGIN_V -> 0..420
+        FineTuneItem.PDF_MARGIN_H, FineTuneItem.PDF_MARGIN_V -> 0..500
+        else -> error("Not a margin: $item")
+    }
+
+    internal fun marginTenths(item: FineTuneItem, s: AppSettings): Int {
+        val raw = when (item) {
+            FineTuneItem.MARGIN_H -> s.convert.marginH
+            FineTuneItem.MARGIN_V -> s.convert.marginV
+            FineTuneItem.PDF_MARGIN_H -> s.pdf.marginH
+            FineTuneItem.PDF_MARGIN_V -> s.pdf.marginV
+            else -> error("Not a margin: $item")
+        }
+        return (raw * 10).roundToInt().coerceIn(marginRange(item))
+    }
     private val spreadItems = listOf(FineTuneItem.SPREAD_GAP, FineTuneItem.SPREAD_TOP)
 
     fun hasFonts(mode: Mode) = mode == Mode.REFLOW || mode == Mode.BILINGUAL_PDF
@@ -143,8 +160,8 @@ object FineTune {
         FineTuneItem.NOTE_SIZE -> s.convert.notePercent to s.convert.noteGap
         FineTuneItem.SPREAD_GAP -> if (mode == Mode.PDF_RASTER) s.pdf.spreadGap else s.convert.spreadGap
         FineTuneItem.SPREAD_TOP -> s.pdf.spreadLeftOnTop
-        FineTuneItem.MARGIN_H -> s.convert.marginH
-        FineTuneItem.MARGIN_V -> s.convert.marginV
+        FineTuneItem.MARGIN_H, FineTuneItem.MARGIN_V,
+        FineTuneItem.PDF_MARGIN_H, FineTuneItem.PDF_MARGIN_V -> marginTenths(item, s)
         FineTuneItem.LINE_HEIGHT -> with(s.convert) { if (vertical) verticalSpacing to paragraph else lineHeight }
         FineTuneItem.PARAGRAPH -> s.convert.paragraph
         FineTuneItem.INDENT -> s.convert.indent
@@ -159,8 +176,6 @@ object FineTune {
         FineTuneItem.PDF_FILL -> s.pdf.fill
         FineTuneItem.PDF_PICTURE -> s.pdf.picture
         FineTuneItem.PDF_WATERMARK -> s.pdf.watermark
-        FineTuneItem.PDF_MARGIN_H -> s.pdf.marginH
-        FineTuneItem.PDF_MARGIN_V -> s.pdf.marginV
         FineTuneItem.PDF_SPACING -> s.pdf.spacing
         FineTuneItem.COMIC_TONE -> s.comic.tone
         FineTuneItem.COMIC_DITHER -> s.comic.dither

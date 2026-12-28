@@ -6,6 +6,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FineTuneTest {
+    @Test fun narrowMarginsRemainEditableBelowPresetValues() {
+        val base = AppSettings()
+        assertEquals(0..420, FineTune.marginRange(FineTuneItem.MARGIN_H))
+        assertEquals(0..500, FineTune.marginRange(FineTuneItem.PDF_MARGIN_V))
+        val narrow = base.copy(convert = base.convert.copy(marginH = 3.5f, marginV = 1.5f))
+        assertEquals(35, FineTune.marginTenths(FineTuneItem.MARGIN_H, narrow))
+        assertEquals(15, FineTune.marginTenths(FineTuneItem.MARGIN_V, narrow))
+        for (mode in listOf(Mode.REFLOW, Mode.BILINGUAL_PDF)) {
+            assertTrue(FineTune.changedKeys(mode, narrow, false).containsAll(listOf("margin_h", "margin_v")))
+        }
+        for (split in listOf(false, true)) {
+            val zero = base.copy(pdf = base.pdf.copy(split = split, marginH = 0f, marginV = 0f))
+            assertEquals(0, FineTune.marginTenths(FineTuneItem.PDF_MARGIN_H, zero))
+            assertEquals(0, FineTune.marginTenths(FineTuneItem.PDF_MARGIN_V, zero))
+            assertTrue(FineTune.changedKeys(Mode.PDF_RASTER, zero, false).containsAll(listOf("margin_h", "margin_v")))
+        }
+    }
     @Test fun scanLevelsFollowPdfPresetsAndCustomStyles() {
         val pdf = PdfPrefs(scanClarity = 8, scanClean = 7).saveCustomStyle("Scan", id = "scan")
             .switchPreset(PdfPreset.DARKEN)

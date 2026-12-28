@@ -428,6 +428,10 @@ internal object FineTuneMatrix {
         fun tenths(v: Float) = (v * 10).roundToInt()
         val dec1: (Int) -> String = { if (it % 10 == 0) "${it / 10}" else "${it / 10f}" }
         val dec2: (Int) -> String = { (it / 20f).toString() }
+        fun margin(onChange: (Int) -> Unit) = ControlSpec.Range(
+            item, label, FineTune.marginTenths(item, s),
+            FineTune.marginRange(item), dec1, onChange,
+        )
         val pdfMode = mode == Mode.PDF_RASTER
         return when (item) {
             FineTuneItem.NOTE_SIDE -> ControlSpec.Choice(item, label,
@@ -456,10 +460,10 @@ internal object FineTuneMatrix {
                 if (p.spreadLeftOnTop) 0 else 1) { i ->
                 edit(true) { copy(pdf = pdf.copy(spreadLeftOnTop = i == 0)) }
             }
-            FineTuneItem.MARGIN_H -> ControlSpec.Range(item, label, tenths(c.marginH), 0..420, dec1) { n ->
+            FineTuneItem.MARGIN_H -> margin { n ->
                 edit(false) { copy(convert = convert.copy(marginH = n / 10f)) }
             }
-            FineTuneItem.MARGIN_V -> ControlSpec.Range(item, label, tenths(c.marginV), 0..420, dec1) { n ->
+            FineTuneItem.MARGIN_V -> margin { n ->
                 edit(false) { copy(convert = convert.copy(marginV = n / 10f)) }
             }
             FineTuneItem.LINE_HEIGHT -> if (c.vertical) {
@@ -518,10 +522,10 @@ internal object FineTuneMatrix {
                     edit(true) { copy(pdf = pdf.copy(spacing = levels[n])) }
                 }
             }
-            FineTuneItem.PDF_MARGIN_H -> ControlSpec.Range(item, label, tenths(p.marginH), 0..500, dec1) { n ->
+            FineTuneItem.PDF_MARGIN_H -> margin { n ->
                 edit(false) { copy(pdf = pdf.copy(marginH = n / 10f)) }
             }
-            FineTuneItem.PDF_MARGIN_V -> ControlSpec.Range(item, label, tenths(p.marginV), 0..500, dec1) { n ->
+            FineTuneItem.PDF_MARGIN_V -> margin { n ->
                 edit(false) { copy(pdf = pdf.copy(marginV = n / 10f)) }
             }
             FineTuneItem.COMIC_TONE -> ControlSpec.Range(item, label, comic.tone, -10..10, { "$it" }) { n ->

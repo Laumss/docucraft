@@ -396,6 +396,15 @@ void testComicPdfReversePages() {
 }  // namespace
 
 int main() {
+    for (const auto& preset : {"publish", ""}) {
+        docucraft::Options opts;
+        std::string error;
+        nlohmann::json config = {{"preset", preset}, {"pageWidth", 1920}, {"pageHeight", 2560},
+            {"marginLeftU", 3.5}, {"marginTopU", 1.5}, {"marginRightU", 0}, {"marginBottomU", 0}};
+        expect(docucraft::parseOptions(config.dump(), &opts, &error), "parse custom margins");
+        expect(opts.marginLeft == 35 && opts.marginTop == 15 && opts.marginRight == 0 && opts.marginBottom == 0,
+               "explicit narrow and zero margins override preset defaults");
+    }
     {
         docucraft::Options opts;
         std::string error;

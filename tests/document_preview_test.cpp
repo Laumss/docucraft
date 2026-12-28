@@ -417,6 +417,13 @@ void reflowSpreadPreviewsSheets() {
     assert(leaves >= 3);
     assert(sheets == (leaves + 1) / 2);
     assertSheet(sheet);
+    auto progress = opts;
+    progress["footerProgress"] = true;
+    const auto firstSheet = page(md, progress, 0, 0, &sheets);
+    const auto secondSheet = page(md, progress, 0, 1, &sheets);
+    const int band = W * (3 * H / 4 - 12);
+    assert(!std::equal(firstSheet.begin() + band, firstSheet.begin() + band + W * 12,
+                       secondSheet.begin() + band));
     opts["marginLeft"] = opts["marginRight"] = 40;
     auto narrow = opts;
     narrow["pageWidth"] = 384;

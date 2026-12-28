@@ -380,10 +380,15 @@ bool PageRaster::render(const PageGlyphs& page, Bitmap8* out,
     // Reader-style footer: drawn after contrast/stroke/background so body
     // darkening never thickens or crushes the subtle gray progress bar and
     // page numbers, and before night-invert so dark mode inverts them cleanly.
-    if (opts_.footerProgress && totalPages > 0) {
-        const int pageNum = pageNumberOverride > 0 ? pageNumberOverride : page.pageNumber;
+    if (opts_.footerProgress && totalPages > 0 &&
+        (!opts_.splitLandscape || (page.pageNumber & 1) != 0)) {
+        const int rawPage = pageNumberOverride > 0 ? pageNumberOverride : page.pageNumber;
+        const int pageNum = opts_.splitLandscape
+            ? (rawPage + 1) / 2 : rawPage;
+        const int pageTotal = opts_.splitLandscape
+            ? (totalPages + 1) / 2 : totalPages;
         drawFooterProgress(*out, opts_, fonts_.faceFor(FontSlot::Regular),
-                           fonts_.fallback, pageNum, totalPages);
+                           fonts_.fallback, pageNum, pageTotal);
     }
     applyNightInvert(out->pixels.data(), out->width, out->height, opts_.whiteText);
     mark(&RasterStageUs::stroke);

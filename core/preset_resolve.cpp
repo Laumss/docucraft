@@ -31,8 +31,7 @@ bool resolvePresetOverrides(const OptionOverrides& ov, Options* io,
     if (ov.firstLineIndentChars >= 0.0) io->firstLineIndentChars = ov.firstLineIndentChars;
     if (ov.paragraphSpacingPx   >= 0.0) io->paragraphSpacing     = ov.paragraphSpacingPx;
 
-    // A raster spread fits the cropped source into the requested box.
-    // Text presets' readability floors would swallow the entire low end of both sliders.
+    // Only unset margins inherit the preset minimum. Explicit margins may be zero.
     const bool rasterSpread = io->preset.empty() && io->splitLandscape && io->pdfMode == PdfMode::Raster;
     const int minHorizontal = rasterSpread ? 0 : std::max(1,
         horizontalMarginUToPx(kMinHorizontalMarginU, io->pageWidth, io->pageHeight));
@@ -45,10 +44,10 @@ bool resolvePresetOverrides(const OptionOverrides& ov, Options* io,
     const bool explicitBottom = ov.marginBottomU >= 0.0 || ov.marginBottomPx >= 0;
 
     if (io->preset.empty()) {
-        io->marginTop = std::max(minVertical, io->marginTop);
-        io->marginRight = std::max(minHorizontal, io->marginRight);
-        io->marginBottom = std::max(minVertical, io->marginBottom);
-        io->marginLeft = std::max(minHorizontal, io->marginLeft);
+        if (!explicitTop) io->marginTop = std::max(minVertical, io->marginTop);
+        if (!explicitRight) io->marginRight = std::max(minHorizontal, io->marginRight);
+        if (!explicitBottom) io->marginBottom = std::max(minVertical, io->marginBottom);
+        if (!explicitLeft) io->marginLeft = std::max(minHorizontal, io->marginLeft);
         return true;
     }
 
@@ -85,11 +84,6 @@ bool resolvePresetOverrides(const OptionOverrides& ov, Options* io,
         inset = (region.before ? region.divider : extent - region.divider) + gap;
     }
 
-    // Every caller gets the same page-relative lower bounds.
-    io->marginTop = std::max(minVertical, io->marginTop);
-    io->marginRight = std::max(minHorizontal, io->marginRight);
-    io->marginBottom = std::max(minVertical, io->marginBottom);
-    io->marginLeft = std::max(minHorizontal, io->marginLeft);
     return true;
 }
 
