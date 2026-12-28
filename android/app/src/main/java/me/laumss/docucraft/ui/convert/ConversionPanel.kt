@@ -417,13 +417,18 @@ internal class ConversionPanel(ctx: PanelContext, module: PanelSurfaceHost, host
 
     private fun pick() {
         if (session.isBusy) return
+        val multi = !translation && prefs.general.multiDocument
         picker?.show(
             t("pick_doc_title"),
             imageExtensions = if (translation) emptySet() else PickerFormats.images,
             docExtensions = if (translation) PickerFormats.documents - setOf("zip", "cbz") else PickerFormats.documents,
             allowImageMulti = true,
-            allowDocMulti = !translation,
-            emptyHint = t(if (translation) "pick_file_default" else "pick_doc_hint")
+            allowDocMulti = multi,
+            emptyHint = t(when {
+                translation -> "pick_file_default"
+                multi -> "pick_doc_hint"
+                else -> "pick_doc_single"
+            })
         ) { paths ->
             val request = currentFileRequestId
             module.invalidateDocumentFilePermissions()

@@ -10,8 +10,8 @@ import me.laumss.docucraft.grid.PageImages
 import me.laumss.docucraft.settings.AppSettings
 import me.laumss.docucraft.translate.*
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import me.laumss.docucraft.settings.GeneralPrefs
+import me.laumss.docucraft.settings.outputFile
 import java.util.Locale
 import java.util.concurrent.CancellationException
 
@@ -42,22 +42,18 @@ internal class ConversionItem(
      * [options] applies to this item. For right-to-left PDF comics, the core writes page labels so
      * Super Document shows reading order. CBZ can only use physical page numbers.
      */
-    fun destination(export: File, options: org.json.JSONObject): File {
+    fun destination(export: File, options: org.json.JSONObject, general: GeneralPrefs = GeneralPrefs()): File {
         val ext = when (mode) {
             Mode.COMIC -> if (options.optBoolean("reversePages", false)) "pdf" else "cbz"
             Mode.BILINGUAL_TXT -> "txt"
             else -> "pdf"
         }
-        val stem = source.nameWithoutExtension
-        if (mode == Mode.BILINGUAL_TXT) return Dirs.available(File(export,"$stem.bilingual.txt"))
-        val date = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())
         val suffix = when {
-            mode == Mode.BILINGUAL_PDF -> ".bilingual"
+            mode == Mode.BILINGUAL_PDF || mode == Mode.BILINGUAL_TXT -> ".bilingual"
             paths.size > 1 -> "_x${paths.size}"
             else -> ""
         }
-        val clean = stem.replace(Regex("^(?:\\d{8}_)+"),"").ifBlank { "document" }
-        return Dirs.available(File(source.parentFile ?: export,"${date}_$clean$suffix.$ext"))
+        return general.outputFile(source, export, ext, suffix)
     }
 }
 
@@ -140,7 +136,7 @@ internal object ConversionBatch {
         val result = execute(items,ticket) { index,item ->
             val input = item.source
             val options = item.options(settings, device)
-            val dest = item.destination(export, options)
+            val dest = item.destination(export, options, settings.general)
             val progress = { stage: String, pct: Int -> report(index,stage,pct) }
             val sink = Progress { stage,pct -> progress(stage.toString(),pct) }
             val pc = remote && !item.localOnly

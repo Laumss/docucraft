@@ -59,6 +59,12 @@ When you need to hand an annotated PDF to a colleague or keep editing on a lapto
 
 ---
 
+## Supernote conversion settings
+
+By default, tapping a document opens its preview. Turn on **Select multiple documents for conversion** in DocuCraft Settings to confirm a batch before previewing it. Image selection still supports multiple files, and bilingual conversion takes one document at a time.
+
+**Save to** lets you choose the source folder (default) or the EXPORT folder. **File name** offers `Date_Name` (default), `Name` and `Name_Date`. Dates use YYYYMMDD, and duplicate names receive a number.
+
 ## Reading Scenarios & Recommended Workflows
 
 DocuCraft gives you manual, predictable controls rather than opaque auto-magic. The guide below maps everyday EPUB / MOBI / AZW3 and PDF materials to the right mode, parameters, and preview checks.

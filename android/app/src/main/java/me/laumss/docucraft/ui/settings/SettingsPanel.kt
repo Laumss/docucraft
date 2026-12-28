@@ -5,6 +5,8 @@ import me.laumss.docucraft.common.Strings
 import me.laumss.docucraft.host.*
 import me.laumss.docucraft.settings.AppSettings
 import me.laumss.docucraft.settings.GeneralPrefs
+import me.laumss.docucraft.settings.ExportName
+import me.laumss.docucraft.ui.widgets.choiceRow
 import me.laumss.docucraft.grid.PageImages
 import me.laumss.docucraft.grid.PageGridCache
 import me.laumss.docucraft.common.PluginIdentity
@@ -110,6 +112,20 @@ class SettingsPanel(
         val scroll = HcScrollHost(ctx)
         val content = scroll.content.apply { setPadding(dp(28), dp(20), dp(28), dp(28)) }
 
+        val current = general
+        val rules = ExportName.values()
+        content.addView(row(t("settings_export_name"), hintText(t("settings_name_hint")), null))
+        content.addView(choiceRow(ctx, rules.map { t(it.label) }, rules.indexOf(current.exportName)) { index ->
+            update { copy(exportName = rules[index]) }
+        })
+        content.addView(row(t("settings_export_folder"), null, null))
+        content.addView(choiceRow(ctx, listOf(t("settings_folder_source"), t("settings_folder_export")),
+            if (current.exportFolder) 1 else 0) { index ->
+            update { copy(exportFolder = index == 1) }
+        })
+        content.addView(switchRow(t("settings_multi_document"), t("settings_multi_hint"), current.multiDocument) { on ->
+            update { copy(multiDocument = on) }
+        })
         content.addView(HcWidgets.colHeader(ctx, t("settings_sec_pages")))
         content.addView(switchRow(
             t("settings_page_images"),

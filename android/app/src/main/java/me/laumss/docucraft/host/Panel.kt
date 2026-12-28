@@ -10,7 +10,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
-import java.io.File
 import me.laumss.docucraft.common.AppLog
 import me.laumss.docucraft.common.Strings
 
@@ -357,18 +356,6 @@ abstract class Panel(
             Regex("\\.(note|mark|pdf|epub|txt|docx|mobi|azw3|kf8|prc|md|markdown|cbz|zip|jpg|jpeg|png|webp)$", RegexOption.IGNORE_CASE),
             "",
         )
-
-    /** Use <stem>.<extension> under EXPORT without a date prefix and handle filename collisions. */
-    protected fun nextExportOutput(stem: String, extension: String): File {
-        val directory = module.exportDirectory()
-        var candidate = File(directory, "$stem.$extension")
-        var index = 1
-        while (candidate.exists()) {
-            candidate = File(directory, "${stem}_$index.$extension")
-            index++
-        }
-        return candidate
-    }
 
     abstract val workflow: PanelWorkflow
     open val entrySection: Int get() = 1

@@ -1,12 +1,41 @@
 package me.laumss.docucraft
 
 import me.laumss.docucraft.convert.*
+import me.laumss.docucraft.settings.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
 class ConversionBatchTest {
+    @Test fun bilingualTextUsesTheSameDefaultLocationAndDateAsPdf() {
+        val item = ConversionItem(listOf("/Document/Book.epub"), Mode.BILINGUAL_TXT)
+        val output = item.destination(File("/EXPORT"), org.json.JSONObject())
+        assertEquals(File("/Document"), output.parentFile)
+        assertTrue(output.name.matches(Regex("[0-9]{8}_Book[.]bilingual[.]txt")))
+    }
+
+    @Test fun exportRulesPreserveSourcesAndDisambiguateRepeatedNames() {
+        val root = Files.createTempDirectory("export-options").toFile()
+        try {
+            val src = File(root, "Paper.pdf").apply { writeText("source") }
+            val export = File(root, "EXPORT").apply { mkdirs() }
+            val original = GeneralPrefs(exportName = ExportName.ORIGINAL)
+            val pdf = ConversionItem(listOf(src.path), Mode.PDF_RASTER)
+            val options = pdf.options(AppSettings())
+            assertEquals(File(root, "Paper_1.pdf"), pdf.destination(export, options, original))
+            assertEquals("source", src.readText())
+            File(export, "Paper.pdf").writeText("existing")
+            assertEquals(File(export, "Paper_1.pdf"), pdf.destination(export, options, original.copy(exportFolder = true)))
+            assertEquals(File(export, "Paper_1.pdf"), original.outputFile(src, export, "pdf", temporary = true))
+            val last = original.copy(exportName = ExportName.DATE_LAST)
+            val images = ConversionItem(listOf("images/Page_20250101.png", "images/B.jpg"), Mode.IMAGE_PDF)
+            assertTrue(images.destination(export, options, last).name.matches(Regex("Page_[0-9]{8}_x2[.]pdf")))
+            val previous = File(root, "20240101_20250101_Paper.pdf")
+            assertTrue(GeneralPrefs().outputFile(previous, export, "pdf").name.matches(Regex("[0-9]{8}_Paper[.]pdf")))
+            assertEquals(GeneralPrefs(), AppSettings.decode("""{"general":{"exportName":"unknown"}}""").general)
+        } finally { root.deleteRecursively() }
+    }
     @Test fun cancelProtectsCompletedFiles() {
         val root = Files.createTempDirectory("selection").toFile()
         try {

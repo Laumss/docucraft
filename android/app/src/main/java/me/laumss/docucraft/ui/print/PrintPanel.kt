@@ -22,6 +22,7 @@ import me.laumss.docucraft.print.IppPrintClient
 import me.laumss.docucraft.print.PdfAnnotationExporter
 import me.laumss.docucraft.print.PrintSession
 import me.laumss.docucraft.settings.AppSettings
+import me.laumss.docucraft.settings.outputFile
 import me.laumss.docucraft.ui.convert.ConversionProgressDialog
 import me.laumss.docucraft.ui.picker.HcFilePickerDialog
 import me.laumss.docucraft.ui.picker.PickerFormats
@@ -584,6 +585,9 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
         screen.paperPrompt = null
     }
 
+    private fun pdfOutput(source: PrintSource) = AppSettings.load(ctx).general.outputFile(
+        File(source.path), File(PanelSurfaceHost.OUT_DIR), "pdf", temporary = source.external,
+    )
     private fun exportPdf(sendToPc: Boolean) {
         val screen = ui ?: return
         if (busy || loading) return
@@ -592,7 +596,7 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
         if (sendToPc && (!AppSettings.load(ctx).general.enableCompanion || CompanionClient.getBoundPeer(ctx) == null))
             return status(t("need_bind_pc"))
         val id = beginJob(document)
-        val output = nextExportOutput("DocuCraft_${options.paper}_${options.layout}_${System.currentTimeMillis()}", "pdf")
+        val output = pdfOutput(sources.first { it.included && it.selected.isNotEmpty() })
         status(t("layout_pdf_pages", options.pages.size))
         session = PrintSession(module).also { task ->
             task.exportPdf(options, output, { update(id, it) }) { result ->
@@ -649,7 +653,7 @@ internal class PrintPanel(ctx: ReactApplicationContext, module: PanelSurfaceHost
                 }
                 val cache = Dirs.cache(ctx, "annotations")
                 val staged = File(cache, "${UUID.randomUUID()}.pdf")
-                val output = nextExportOutput(File(file.path).nameWithoutExtension, "pdf")
+                val output = pdfOutput(file)
                 PdfAnnotationExporter.export(file.path, staged.path, cache, pages,
                     author = prefs.author, markerOpacity = prefs.opacity, inkMap = prefs.inkMap()) { ok, message ->
                     background({

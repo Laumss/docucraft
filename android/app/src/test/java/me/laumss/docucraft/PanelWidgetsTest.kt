@@ -31,6 +31,26 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], manifest = Config.NONE, application = Application::class, qualifiers = "w768dp-h1024dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PanelWidgetsTest {
+    @Test fun exportPreferencesSaveImmediately() {
+        val ctx = BridgeReactContext(RuntimeEnvironment.getApplication())
+        val host = PanelSurfaceHost(ctx, {}) { _, _, _ -> error("Unexpected panel") }
+        try {
+            val root = mount(SettingsPanel(ctx, host, PanelHost.DOCUMENT))
+            fun saved() = org.json.JSONObject(me.laumss.docucraft.settings.AppSettings.load(ctx).encode())
+                .getJSONObject("general")
+            assertFalse(saved().getBoolean("multiDocument"))
+            root.tap(Strings.t("settings_name_original"))
+            root.tap(Strings.t("settings_folder_export"))
+            root.tap(Strings.t("settings_multi_document"))
+            assertEquals("ORIGINAL", saved().getString("exportName"))
+            assertTrue(saved().getBoolean("exportFolder"))
+            assertTrue(saved().getBoolean("multiDocument"))
+            root.tap(Strings.t("settings_multi_document"))
+            assertFalse(saved().getBoolean("multiDocument"))
+        } finally {
+            host.invalidate()
+        }
+    }
     @Test fun actionLabelIsDrawnWithinTheRightEdgeOnDarkHeader() {
         Strings.setLocale("en")
         val context = RuntimeEnvironment.getApplication()

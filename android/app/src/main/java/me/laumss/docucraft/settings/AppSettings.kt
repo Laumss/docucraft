@@ -597,15 +597,24 @@ data class TranslatePrefs(
 data class GeneralPrefs(
     val enableCompanion: Boolean = false,
     val pageImages: Boolean = false,
+    val exportName: ExportName = ExportName.DATE_FIRST,
+    val exportFolder: Boolean = false,
+    val multiDocument: Boolean = false,
 ) {
     internal fun json() = JSONObject().apply {
         put("enableCompanion", this@GeneralPrefs.enableCompanion)
         put("pageImages", this@GeneralPrefs.pageImages)
+        put("exportName", exportName.name)
+        put("exportFolder", exportFolder)
+        put("multiDocument", multiDocument)
     }
 
     internal fun read(json: JSONObject) = copy(
         enableCompanion = json.optBoolean("enableCompanion", enableCompanion),
         pageImages = json.optBoolean("pageImages", pageImages),
+        exportName = ExportName.values().firstOrNull { it.name == json.optString("exportName") } ?: exportName,
+        exportFolder = json.optBoolean("exportFolder", exportFolder),
+        multiDocument = json.optBoolean("multiDocument", multiDocument),
     )
 }
 

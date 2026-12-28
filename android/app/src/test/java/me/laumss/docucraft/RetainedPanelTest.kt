@@ -78,6 +78,49 @@ class RetainedPanelTest {
         drain(getField(queue, "executor"))
     }
 
+    @Test fun conversionPickerConfirmsOneDocumentButKeepsOrderedImageSelection() {
+        val root = mount(panel)
+        val dir = File(ctx.filesDir, "picker").apply { mkdirs() }
+        val names = listOf("a.txt", "b.txt", "c.png", "d.png")
+        names.forEach { File(dir, it).writeText("sample") }
+        val picker = getField<me.laumss.docucraft.ui.picker.HcFilePickerDialog>(panel, "picker")
+        fun tapFile(name: String) {
+            val item = getField<List<Any>>(picker, "items").single { getField<String>(it, "name") == name }
+            callInstanceMethod<Unit>(picker, "onCellTap", ClassParameter.from(item.javaClass, item))
+        }
+        for (multi in listOf(false, true)) {
+            if (multi) AppSettings(general = GeneralPrefs(multiDocument = true)).save(ctx)
+            callInstanceMethod<Unit>(panel, "loadSettings")
+            callInstanceMethod<Unit>(panel, "pick")
+            var picked = emptyList<String>()
+            setField(picker, "onPicked", { paths: List<String> -> picked = paths })
+            callInstanceMethod<Unit>(picker, "navigateTo", ClassParameter.from(String::class.java, dir.path))
+            for (attempt in 1..200) {
+                root.measure(View.MeasureSpec.makeMeasureSpec(1536, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(2048, View.MeasureSpec.EXACTLY))
+                root.layout(0, 0, 1536, 2048)
+                shadowOf(Looper.getMainLooper()).idle()
+                if (!getField<Boolean>(picker, "listingPending") && getField<List<*>>(picker, "items").size == 4) break
+                Thread.sleep(5)
+            }
+            assertFalse(getField<Boolean>(picker, "listingPending"))
+            if (!multi) {
+                tapFile("d.png")
+                tapFile("c.png")
+                assertTrue(picked.isEmpty())
+                assertEquals(listOf("d.png", "c.png"), getField<me.laumss.docucraft.ui.picker.PickerSelection>(
+                    picker, "selection").paths.map { File(it).name })
+            }
+            tapFile("a.txt")
+            if (multi) {
+                assertTrue(picked.isEmpty())
+                tapFile("b.txt")
+                callInstanceMethod<Unit>(picker, "confirm")
+            }
+            assertEquals(names.take(if (multi) 2 else 1), picked.map { File(it).name })
+        }
+    }
+
     @Test fun missingTranslationReplacementInvalidatesPriorSource() {
         val root = mount(panel)
         panel.onCurrentFilePath(0,source.path)
