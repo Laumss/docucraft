@@ -4,10 +4,21 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 
 def metadata = new JsonSlurper().parse(rootProject.file("../PluginConfig.json"))
+def ndkHome = System.getenv("ANDROID_NDK_HOME")
+def signing = ["PATH", "PASSWORD", "ALIAS", "KEY_PASSWORD"].collectEntries {
+    [(it): System.getenv("DOCUCRAFT_KEYSTORE_${it}")]
+}
+if (signing.values().any() && !signing.values().every()) {
+    throw new GradleException("Set all DOCUCRAFT_KEYSTORE_{PATH,PASSWORD,ALIAS,KEY_PASSWORD} variables")
+}
+
 android {
     namespace "me.laumss.docucraft"
     compileSdk 35
     ndkVersion "27.3.13750724"
+    if (ndkHome && file(ndkHome).parentFile?.name != "ndk") {
+        ndkPath ndkHome
+    }
     defaultConfig {
         applicationId "me.laumss.docucraft.standalone"
         minSdk 27
@@ -35,6 +46,21 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    signingConfigs {
+        if (signing.PATH) {
+            production {
+                storeFile file(signing.PATH)
+                storePassword signing.PASSWORD
+                keyAlias signing.ALIAS
+                keyPassword signing.KEY_PASSWORD
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signing.PATH ? signingConfigs.production : signingConfigs.debug
+        }
+    }
 }
 dependencies {
     testImplementation "junit:junit:4.13.2"
